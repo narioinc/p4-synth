@@ -30,7 +30,12 @@ curl -X POST --data-binary @build/my_cool_synth.bin "http://p4-synth.local/api/o
 
 ---
 
-## 2. Reference Synth: `P4-Granular` (`examples/p4-granular/`)
+## 2. Included Reference Synths (`examples/`)
+
+### Flagship Default: `P4-NOVA` (`examples/p4-nova/` & `firmware/p4-base/`)
+The flagship 4-track groovebox & microSD workstation that ships as the default firmware with P4-1 Synth (VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Hybrid Drums, 16-step Sequencer + Euclidean `GEN` + `ARP`, Direct-to-SD Stereo Tape Recorder, 5-page interactive touch UI, 31 controls). See the full [P4-NOVA Guide](../p4-nova/overview).
+
+### Reference Synth: `P4-Granular` (`examples/p4-granular/`)
 
 A complete, self-contained **PSRAM 16-Grain Cloud & Ambient Pad Synthesizer** built directly on Layer 1:
 - **32 MB PSRAM Grain Buffer**: Automatically loads the first WAV file in `/samples/` on your microSD card (or synthesizes a lush 4-second harmonic chord pad if no SD card is inserted).

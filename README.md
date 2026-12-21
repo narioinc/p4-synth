@@ -83,7 +83,7 @@ void app_main(void) {
 
 ## 🎛️ Included Default Showcase: **P4-NOVA**
 
-Flash the default firmware (`firmware/p4-base`) and your ~$30 board immediately becomes **P4-NOVA** — a 4-track Layer 1 groovebox & workstation built entirely on `sdk/layer1`:
+Flash the default firmware (`firmware/p4-base`, also available as a standalone example in [`examples/p4-nova/`](examples/p4-nova/)) and your ~$30 board immediately becomes **P4-NOVA** — a 4-track Layer 1 groovebox & workstation built entirely on `sdk/layer1`:
 - **4 Simultaneous Engines**: **VA-Poly** (PolyBLEP + SVF), **4-Op FM** (multiple algorithms + feedback), **PSRAM WAV Sampler** (loads from microSD `/samples`), and **8-Voice Hybrid Drum Machine**.
 - **Sequencer & Performance**: 16-step per-track sequencer, Euclidean pattern generator (`GEN`), Arpeggiator (`ARP`), Swing, Live `REC`, and **Direct-to-SD 48 kHz Stereo Tape Recorder** (`TAPE`).
 - **Master Stereo FX**: PSRAM Ping-Pong Delay + Stereo Reverb.
