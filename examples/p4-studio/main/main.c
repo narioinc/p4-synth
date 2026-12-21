@@ -291,7 +291,11 @@ static void on_surface_event(const p4_surface_event_t *sev, void *ctx)
         CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB, CTRL_GAIN
     };
     if (sev->type == P4_SURF_EVT_KNOB && sev->index < 8) {
-        p4_ctrl_set_value(knob_map[sev->index], sev->value, P4_CTRL_SRC_USB_MIDI);
+        uint16_t cid = knob_map[sev->index];
+        float val = sev->is_relative ? (p4_ctrl_get_value(cid) + sev->value) : sev->value;
+        if (val < 0.0f) val = 0.0f;
+        if (val > 1.0f) val = 1.0f;
+        p4_ctrl_set_value(cid, val, P4_CTRL_SRC_USB_MIDI);
     } else if (sev->type == P4_SURF_EVT_PAD_DOWN) {
         uint8_t pad = sev->index & 7u;
         if (pad < 4) {
