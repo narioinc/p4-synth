@@ -74,6 +74,7 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] **Web UI Studio Enhancements**: Full-screen Virtual Display (`⛶`), interactive pointer/touch canvas (`p4_touch`), and mobile/tablet responsive layout
 
 ### Phase 10 — Packaging, Releases & Community Ecosystem
-- [ ] **Automated GitHub Releases**: Tag-triggered CI publishing pre-built `.bin` bundles for P4, C6, and showcase synths
-- [ ] **Layer 1 Reference Synths**: *P4-Poly* (16-voice VA/Wavetable), *P4-Granular* (PSRAM cloud synth), *P4-FM8* (8-op SIMD FM)
-- [ ] **Reference Carrier PCB & Enclosure**: KiCad schematic for physical encoders, faders, TRS MIDI, and attached LCD on Waveshare Rev 1.2
+- [x] **Automated GitHub Releases (`.github/workflows/release.yml`)**: Tag-triggered CI building and publishing pre-built `.bin` bundles (`p4-nova`, `p4-granular`, `p4-synth-esp32c6`) with SHA256 checksums
+- [x] **1-Command Synth Project Scaffolder (`tools/p4-new/p4_new.py`)**: Generates a complete Layer 1 ESP-IDF synth project with Core 1 audio, Web UI controls, USB-MIDI, `p4_touch`, and 3-slot OTA
+- [x] **Layer 1 Reference Synth — *P4-Granular* (`examples/p4-granular/`)**: PSRAM 16-grain Hann-windowed stereo cloud synth with SD WAV loading, live waveform/grain visualizer, and Touch XY scrubber
+- [ ] **Additional Reference Synths & Hardware Carrier**: *P4-FM8* (8-op SIMD FM) and open-source KiCad carrier PCB / enclosure for Waveshare Rev 1.2

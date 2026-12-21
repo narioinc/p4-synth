@@ -1,0 +1,80 @@
+name: Build & Publish P4-1 Synth Firmware Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-webui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Build Web UI Bundle
+        run: |
+          cd webui
+          npm ci
+          npm run build
+      - name: Upload bundled Web UI HTML
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-bundle
+          path: firmware/c6-radio/main/webui_bundle.html
+
+  build-firmwares:
+    needs: build-webui
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-bundle
+          path: firmware/c6-radio/main
+      - name: Build ESP32-P4 P4-NOVA (Default Showcase)
+        run: |
+          cd firmware/p4-base
+          idf.py -DIDF_TARGET=esp32p4 build
+          mkdir -p ../../release-artifacts
+          cp build/p4_synth_base.bin ../../release-artifacts/p4-nova-esp32p4.bin
+      - name: Build ESP32-P4 P4-Granular (Reference Synth)
+        run: |
+          cd examples/p4-granular
+          idf.py -DIDF_TARGET=esp32p4 build
+          cp build/p4_granular.bin ../../release-artifacts/p4-granular-esp32p4.bin
+      - name: Build ESP32-C6 Wi-Fi 6 + Web UI Companion
+        run: |
+          cd firmware/c6-radio
+          idf.py -DIDF_TARGET=esp32c6 build
+          cp build/p4_synth_c6_radio.bin ../../release-artifacts/p4-synth-esp32c6.bin
+      - name: Generate SHA256 Checksums
+        run: |
+          cd release-artifacts
+          sha256sum *.bin > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bins
+          path: release-artifacts/*
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build-firmwares
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-bins
+          path: release-artifacts
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*
