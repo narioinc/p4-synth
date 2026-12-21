@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "p4synth_fm1/fm1_virt.h"
+#include "fm1_led_anim.h"
 
 #define FM1_NCOL 11u
 #define FM1_NKEY 41u
@@ -44,7 +45,3 @@ static inline uint32_t fm1_input_note_edges(void) { fm1_input_scan(); return fm1
 static inline void fm1_led_key(uint32_t id, int on) { fm1_virt_led_set((int)id, on ? 255 : 0); }
 static inline void fm1_led_glow(uint32_t id, int on) { fm1_virt_led_set((int)id, on ? 64 : 0); }
 static inline void fm1_led_clear(void) { for (int i = 0; i < 14; i++) fm1_virt_led_set(i, 0); }
-static inline int fm1_led_anim_on(void) { return 0; }
-static inline void fm1_led_anim_start(int dim) { (void)dim; }
-static inline void fm1_led_anim_step(void) { }
-static inline void fm1_led_anim_stop(void) { }

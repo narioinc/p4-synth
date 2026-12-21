@@ -5,4 +5,5 @@ idf_component_register(
         "include"
     REQUIRES
         layer1
+        esp_partition
 )

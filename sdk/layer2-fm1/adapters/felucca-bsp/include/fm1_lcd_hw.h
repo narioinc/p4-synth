@@ -12,3 +12,5 @@ static inline void fm1_lcd_send_data(const void *p, uint32_t n) { felucca_p4_lcd
 static inline void fm1_lcd_wait(void) { }
 static inline void fm1_lcd_deselect(void) { }
 static inline void fm1_lcd_backlight(int on) { (void)on; }
+static inline void fm1_padled_send(const void *p, uint32_t n) { (void)p; (void)n; }
+static inline int  fm1_padled_done(void) { return 1; }

@@ -210,6 +210,8 @@ static void trig_va(uint8_t note, float vel, bool on)
         v->note = note;
         v->vel = vel;
         v->freq = midi_to_hz(note);
+        v->svf_lp = 0.0f;
+        v->svf_bp = 0.0f;
         v->env_st = ENV_ATK;
         v->age = ++s_voice_age;
     } else {
@@ -277,6 +279,8 @@ static void trig_sampler(uint8_t note, float vel, bool on)
         float ratio = powf(2.0f, ((float)note - 60.0f) * (1.0f / 12.0f));
         v->step = ratio * ((float)w->sample_rate * s_inv_sr);
         v->pos = s_proj.tracks[NOVA_TRK_SAMPLER].shape * (float)(w->num_frames / 2u);
+        v->svf_lp = 0.0f;
+        v->svf_bp = 0.0f;
         v->env_st = ENV_ATK;
         v->age = ++s_voice_age;
     } else {
@@ -766,13 +770,14 @@ void nova_engine_render(
     const nova_track_cfg_t *t_drm = &s_proj.tracks[NOVA_TRK_DRUMS];
     const p4_wav_sample_t *smp_wav = get_active_sampler_wav();
 
-    float va_cut = 120.0f * powf(120.0f, t_va->cutoff);
-    float va_f   = 2.0f * sinf(3.14159265f * fminf(va_cut * s_inv_sr, 0.42f));
-    float va_q   = 1.0f - t_va->reso * 0.88f;
+    /* Clamp Chamberlin SVF frequency coefficient <= 0.85 so it is unconditionally stable at all Cutoff/Reso settings */
+    float va_cut = 100.0f * powf(70.0f, t_va->cutoff);
+    float va_f   = 2.0f * sinf(3.14159265f * fminf(va_cut * s_inv_sr, 0.14f));
+    float va_q   = 1.0f - t_va->reso * 0.82f;
 
-    float smp_cut = 140.0f * powf(100.0f, t_smp->cutoff);
-    float smp_f   = 2.0f * sinf(3.14159265f * fminf(smp_cut * s_inv_sr, 0.42f));
-    float smp_q   = 1.0f - t_smp->reso * 0.80f;
+    float smp_cut = 120.0f * powf(60.0f, t_smp->cutoff);
+    float smp_f   = 2.0f * sinf(3.14159265f * fminf(smp_cut * s_inv_sr, 0.14f));
+    float smp_q   = 1.0f - t_smp->reso * 0.78f;
 
     uint32_t dly_samples = (uint32_t)((float)s_sr * (60.0f / s_proj.bpm) * 0.75f); /* Dotted 8th ping-pong */
     if (dly_samples >= DELAY_MAX_SAMPLES) dly_samples = DELAY_MAX_SAMPLES - 1u;

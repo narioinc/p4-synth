@@ -9,6 +9,7 @@ static inline uint8_t fm1_usb_sie_data(void) { return 0; }
 static inline void fm1_usb_ep_txbuf(uint32_t ep, void *b) { (void)ep; (void)b; }
 static inline void fm1_usb_ep_rxbuf(uint32_t ep, void *b) { (void)ep; (void)b; }
 static inline void fm1_usb_ep4_txbuf(void *b) { (void)b; }
+static inline void fm1_usb_ep4_rxbuf(void *b) { (void)b; }
 static inline void fm1_usb_ep_enable(uint32_t mask) { (void)mask; }
 static inline void fm1_usb_ep0_send(const void *b, uint32_t n) { (void)b; (void)n; }
 static inline void fm1_usb_ep_send(uint32_t ep, const void *b, uint32_t n) { (void)ep; (void)b; (void)n; }

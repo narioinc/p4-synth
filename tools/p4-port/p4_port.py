@@ -13,6 +13,7 @@ import argparse
 import glob
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,109 @@ def resolve_source(source: str) -> pathlib.Path:
         return dest.resolve()
     print(f"Error: source not found: {source}", file=sys.stderr)
     sys.exit(1)
+
+
+def discover_custom_sections(scan_dirs: list[pathlib.Path]) -> tuple[list[str], list[str]]:
+    """Scan upstream C/H sources for __attribute__((section(...))) so ESP-IDF ldgen
+    automatically places any JieLi custom sections with zero manual .lf maintenance."""
+    sec_re = re.compile(r'section\s*\(\s*"([^"]+)"\s*\)')
+    std_prefixes = (".text", ".rodata", ".data", ".bss", ".noinit", ".iram", ".dram", ".flash", ".rtc", ".init", ".fini")
+    text_secs: set[str] = set()
+    bss_secs: set[str] = set()
+
+    for d in scan_dirs:
+        if not d.exists():
+            continue
+        for f in d.rglob("*"):
+            if f.suffix not in (".c", ".h"):
+                continue
+            try:
+                content = f.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for m in sec_re.finditer(content):
+                sec = m.group(1).strip()
+                if not sec or any(sec == p or sec.startswith(p + ".") for p in std_prefixes):
+                    continue
+                low = sec.lower()
+                if any(k in low for k in ("text", "xt", "code", "rodata")):
+                    text_secs.add(sec)
+                else:
+                    bss_secs.add(sec)
+
+    return sorted(text_secs), sorted(bss_secs)
+
+
+def write_auto_lf(lf_path: pathlib.Path, mapping_name: str, scan_dirs: list[pathlib.Path],
+                  extra_text: list[str] | None = None, extra_bss: list[str] | None = None) -> None:
+    text_secs, bss_secs = discover_custom_sections(scan_dirs)
+    text_set = sorted(set(text_secs) | set(extra_text or []))
+    bss_set = sorted(set(bss_secs) | set(extra_bss or []))
+
+    lines = []
+    scheme_entries = []
+    if text_set:
+        lines.append("[sections:fm1_auto_text]\nentries:")
+        for s in text_set:
+            lines.append(f"    {s}+")
+        lines.append("")
+        scheme_entries.append("    fm1_auto_text -> flash_text")
+    if bss_set:
+        lines.append("[sections:fm1_auto_bss]\nentries:")
+        for s in bss_set:
+            lines.append(f"    {s}+")
+        lines.append("")
+        scheme_entries.append("    fm1_auto_bss -> dram0_bss")
+
+    if not scheme_entries:
+        lf_path.write_text("# No custom upstream sections detected\n", encoding="utf-8")
+        return
+
+    lines.append("[scheme:fm1_auto_default]\nentries:")
+    lines.extend(scheme_entries)
+    lines.append(f"\n[mapping:{mapping_name}]\narchive: libmain.a\nentries:\n    * (fm1_auto_default)\n")
+    lf_path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"p4-port v2 auto-ldgen: {len(text_set)} code sections, {len(bss_set)} data/bss sections -> {lf_path.name}")
+
+
+def run_upstream_generators(repo_dir: pathlib.Path, gen_dir: pathlib.Path, gen_py: str) -> None:
+    """Dynamically execute upstream tools/build.py:generate() into out-of-tree gen_dir
+    (zero upstream edits, zero hardcoded generator tables!). Falls back to known scripts."""
+    build_py = repo_dir / "tools" / "build.py"
+    if build_py.exists() and not any(gen_dir.glob("*.h")):
+        runner = (
+            "import importlib.util, pathlib, sys\n"
+            f"bp = pathlib.Path({str(build_py)!r})\n"
+            "spec = importlib.util.spec_from_file_location('upstream_build', bp)\n"
+            "mod = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(mod)\n"
+            "if hasattr(mod, 'generate'):\n"
+            f"    mod.GEN = pathlib.Path({str(gen_dir)!r})\n"
+            f"    mod.OUT = pathlib.Path({str(gen_dir.parent)!r})\n"
+            "    mod.generate()\n"
+            "    sys.exit(0)\n"
+            "sys.exit(2)\n"
+        )
+        res = subprocess.run([gen_py, "-c", runner], cwd=str(repo_dir), check=False)
+        if res.returncode == 0 and any(gen_dir.glob("*.h")):
+            print(f"p4-port v2: dynamically ran upstream tools/build.py:generate() -> {gen_dir}")
+            return
+
+    # Fallback for repos without tools/build.py:generate()
+    tools_dir = repo_dir / "tools"
+    gen_cmds = [
+        ("gen_font.py",       [str(gen_dir / "felucca_font.h")],    gen_dir / "felucca_font.h"),
+        ("gen_icons.py",      [str(gen_dir / "felucca_icons.h")],   gen_dir / "felucca_icons.h"),
+        ("gen_samples.py",    [str(gen_dir / "felucca_samples.h")], gen_dir / "felucca_samples.h"),
+        ("gen_drumkits.py",   [str(gen_dir / "felucca_drumkits.h")],gen_dir / "felucca_drumkits.h"),
+        ("gen_logo.py",       [str(gen_dir / "sloop_logo.h")],      gen_dir / "sloop_logo.h"),
+        ("gen_tables.py",     [str(gen_dir / "felucca_tables.h")],  gen_dir / "felucca_tables.h"),
+        ("gen_fm6_patches.py",[str(gen_dir / "felucca_fm6.h")],     gen_dir / "felucca_fm6.h"),
+    ]
+    for script_name, extra_args, sentinel in gen_cmds:
+        sp = tools_dir / script_name
+        if sp.exists() and not sentinel.exists():
+            subprocess.run([gen_py, str(sp), *extra_args], cwd=str(repo_dir), check=False)
 
 
 def collect_sloop3_sources(repo_dir: pathlib.Path) -> list[pathlib.Path]:
@@ -123,29 +227,14 @@ void app_main(void)
     for s in upstream_srcs:
         src_lines.append(f'        "{s}"')
 
-    # Map upstream JieLi custom sections (.lowbss, .bootbss, tw_xt, twlow, .xtext.seq)
-    # into ESP-IDF's .flash.text and .dram0.bss via official ldgen fragment (zero upstream edits!)
-    (main_dir / "p4_sloop3.lf").write_text("""[sections:fm1_text]
-entries:
-    tw_xt+
-    .xtext.seq+
-
-[sections:fm1_bss]
-entries:
-    .lowbss+
-    twlow+
-    .bootbss+
-
-[scheme:fm1_default]
-entries:
-    fm1_text -> flash_text
-    fm1_bss -> dram0_bss
-
-[mapping:p4_sloop3_sections]
-archive: libmain.a
-entries:
-    * (fm1_default)
-""", encoding="utf-8")
+    # Auto-discover all upstream JieLi custom sections (zero manual .lf maintenance!)
+    write_auto_lf(
+        main_dir / "p4_sloop3.lf",
+        "p4_sloop3_sections",
+        [repo_dir / "engine", repo_dir / "seq", repo_dir / "app", repo_dir / "fw", repo_dir / "core"],
+        extra_text=["tw_xt", ".xtext.seq"],
+        extra_bss=[".lowbss", "twlow", ".bootbss"],
+    )
 
     (main_dir / "CMakeLists.txt").write_text(f"""idf_component_register(
     SRCS
@@ -188,40 +277,10 @@ def generate_felucca_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, app
     gen_dir.mkdir(parents=True, exist_ok=True)
     virt_dir.mkdir(parents=True, exist_ok=True)
 
-    # Run upstream table/asset generators into out-of-tree gen_dir (zero edits to upstream repo!)
-    tools_dir = repo_dir / "tools"
+    # Dynamically invoke upstream tools/build.py:generate() out-of-tree (zero upstream edits!)
     venv_pythons = sorted(glob.glob(os.path.expanduser("~/.espressif/tools/python/*/venv/bin/python")))
     gen_py = venv_pythons[-1] if venv_pythons else sys.executable
-    gen_cmds = [
-        # SLOOP 1 / Felucca 1.x generators
-        ("gen_font.py",       [str(gen_dir / "felucca_font.h")],    gen_dir / "felucca_font.h"),
-        ("gen_icons.py",      [str(gen_dir / "felucca_icons.h")],   gen_dir / "felucca_icons.h"),
-        ("gen_samples.py",    [str(gen_dir / "felucca_samples.h")], gen_dir / "felucca_samples.h"),
-        ("gen_drumkits.py",   [str(gen_dir / "felucca_drumkits.h")],gen_dir / "felucca_drumkits.h"),
-        ("gen_logo.py",       [str(gen_dir / "sloop_logo.h")],      gen_dir / "sloop_logo.h"),
-        # Shared Felucca / JIANT generators
-        ("gen_tables.py",     [str(gen_dir / "felucca_tables.h")],  gen_dir / "felucca_tables.h"),
-        ("gen_fm6_patches.py",[str(gen_dir / "felucca_fm6.h")],     gen_dir / "felucca_fm6.h"),
-        # JIANT FM generators
-        ("gen_aa_font.py",    [str(gen_dir / "ui_fonts.h"), "--preset", "jiant-lab"], gen_dir / "ui_fonts.h"),
-        ("gen_px_font.py",    [str(gen_dir / "ui_font_x.h")],       gen_dir / "ui_font_x.h"),
-        ("gen_aa_icons.py",   [str(gen_dir / "ui_icons.h")],        gen_dir / "ui_icons.h"),
-        ("gen_aa_keycaps.py", [str(gen_dir / "ui_keycaps.h")],      gen_dir / "ui_keycaps.h"),
-        ("gen_ui_palettes.py",[str(gen_dir / "ui_palettes.h")],     gen_dir / "ui_palettes.h"),
-        ("gen_ui_shapes.py",  [str(gen_dir / "ui_shapes.h")],       gen_dir / "ui_shapes.h"),
-        ("gen_lyrics.py",     [str(gen_dir / "felucca_lyrics.h")],  gen_dir / "felucca_lyrics.h"),
-        ("gen_drum_maps.py",  [
-            str(repo_dir / "firmware" / "src" / "gen_tables.c"),
-            str(repo_dir / "firmware" / "src" / "song_dice.c"),
-            str(gen_dir / "gen_drum_maps.h"),
-            str(gen_dir / "dice_bars.h"),
-            str(gen_dir / "gen_bass.h"),
-        ], gen_dir / "gen_drum_maps.h"),
-    ]
-    for script_name, extra_args, sentinel in gen_cmds:
-        sp = tools_dir / script_name
-        if sp.exists() and not sentinel.exists():
-            subprocess.run([gen_py, str(sp), *extra_args], cwd=str(repo_dir), check=False)
+    run_upstream_generators(repo_dir, gen_dir, gen_py)
 
     # Real virt/src directory with per-file symlinks so relative #include "../hal/fm1_*.h"
     # resolves to virt/hal (our P4 Layer 2 headers) rather than upstream/firmware/hal!
@@ -286,29 +345,13 @@ void fm1_p4_run(void)
 }}
 """, encoding="utf-8")
 
-    (main_dir / "p4_felucca.lf").write_text("""[sections:felucca_text]
-entries:
-    .rt_text+
-    .ram_text+
-    .c1_text+
-    .hot_text+
-
-[sections:felucca_bss]
-entries:
-    .lowram+
-    .lowbuf+
-    .pool+
-
-[scheme:felucca_default]
-entries:
-    felucca_text -> flash_text
-    felucca_bss -> dram0_bss
-
-[mapping:p4_felucca_sections]
-archive: libmain.a
-entries:
-    * (felucca_default)
-""", encoding="utf-8")
+    write_auto_lf(
+        main_dir / "p4_felucca.lf",
+        "p4_felucca_sections",
+        [repo_dir / "firmware" / "src", gen_dir],
+        extra_text=[".rt_text", ".ram_text", ".c1_text", ".hot_text"],
+        extra_bss=[".lowram", ".lowbuf", ".pool"],
+    )
 
     (main_dir / "CMakeLists.txt").write_text(f"""idf_component_register(
     SRCS

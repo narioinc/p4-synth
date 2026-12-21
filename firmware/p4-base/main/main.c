@@ -32,14 +32,10 @@ static void on_midi_event(const p4_event_t *evt, const uint8_t raw[4], void *ctx
     (void)ctx;
     if (evt->type == P4_EVT_CC) {
         p4_controls_handle_midi_cc((uint8_t)evt->id, evt->value);
+    } else if (evt->type == P4_EVT_NOTE_ON) {
+        ESP_LOGI(TAG, "USB-MIDI NOTE ON ch=%u note=%u vel=%.2f",
+                 (unsigned)evt->channel, (unsigned)evt->id, evt->value);
     }
-}
-
-static void on_webui_key(bool note_on, uint8_t channel, uint8_t note, float velocity, void *ctx)
-{
-    (void)channel;
-    (void)ctx;
-    nova_engine_note_event(note_on, note, velocity);
 }
 
 static void serial_cmd_task(void *arg)
@@ -113,7 +109,7 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_usb_midi_start(&midi_cfg));
 
     /* 7. Bring up 4-bit SDIO link to onboard ESP32-C6 (p4-synth.local Web UI + Virtual Display) */
-    p4_sdio_link_set_key_cb(on_webui_key, NULL);
+    /* Note: p4_sdio_link already posts Web Piano KEY_EVENTs directly to p4_audio_post_event() */
     ESP_ERROR_CHECK(p4_sdio_link_start());
     xTaskCreatePinnedToCore(serial_cmd_task, "serial_cmd", 4096, NULL, 3, NULL, 0);
 

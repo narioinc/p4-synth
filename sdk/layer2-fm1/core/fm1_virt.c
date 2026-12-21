@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_heap_caps.h"
+#include "esp_partition.h"
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "esp_timer.h"
@@ -237,9 +238,10 @@ void fm1_virt_lcd_flush(void)
 }
 
 /* ============================================================================
- * Virtual 1 MB NOR Flash (PSRAM-backed)
+ * Virtual 1 MB NOR Flash (Persistent 'fm1_stor' SPI Flash + PSRAM XIP Mirror)
  * ============================================================================ */
 static uint8_t *s_flash = NULL;
+static const esp_partition_t *s_flash_part = NULL;
 
 uint8_t *fm1_virt_flash_base(void) { return s_flash; }
 
@@ -254,6 +256,9 @@ int fm1_virt_flash_erase_sector(uint32_t addr)
 {
     if (!s_flash || (addr & 4095U) || addr >= FM1_VIRT_FLASH_SIZE) return -1;
     memset(s_flash + addr, 0xFF, 4096);
+    if (s_flash_part && addr + 4096U <= s_flash_part->size) {
+        esp_partition_erase_range(s_flash_part, addr, 4096);
+    }
     return 0;
 }
 
@@ -263,6 +268,9 @@ int fm1_virt_flash_program(uint32_t addr, const void *src, uint32_t len)
     const uint8_t *p = (const uint8_t *)src;
     for (uint32_t i = 0; i < len; i++) {
         s_flash[addr + i] &= p[i];
+    }
+    if (s_flash_part && addr + len <= s_flash_part->size) {
+        esp_partition_write(s_flash_part, addr, s_flash + addr, len);
     }
     return 0;
 }
@@ -323,7 +331,13 @@ esp_err_t fm1_virt_init(fm1_adapter_family_t family, const char *app_name)
     if (!s_flash) {
         s_flash = (uint8_t *)heap_caps_malloc(FM1_VIRT_FLASH_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!s_flash) return ESP_ERR_NO_MEM;
-        memset(s_flash, 0xFF, FM1_VIRT_FLASH_SIZE);
+        s_flash_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "fm1_stor");
+        if (s_flash_part && s_flash_part->size >= FM1_VIRT_FLASH_SIZE) {
+            esp_partition_read(s_flash_part, 0, s_flash, FM1_VIRT_FLASH_SIZE);
+            ESP_LOGI(TAG, "Loaded persistent 1 MB FM-1 flash partition 'fm1_stor' into PSRAM XIP mirror");
+        } else {
+            memset(s_flash, 0xFF, FM1_VIRT_FLASH_SIZE);
+        }
     }
 
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
