@@ -1,0 +1,54 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "esp_err.h"
+#include "esp_lcd_panel_ops.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @brief Pin & bus configuration for a physical SPI ST7789 240x240 RGB565 LCD.
+ */
+typedef struct {
+    int spi_host;           /*!< SPI host (e.g. SPI2_HOST) */
+    int gpio_sclk;
+    int gpio_mosi;
+    int gpio_cs;
+    int gpio_dc;
+    int gpio_rst;           /*!< -1 if unused */
+    int gpio_bl;            /*!< Backlight GPIO (-1 if always on) */
+    uint32_t pclk_hz;       /*!< SPI clock in Hz (default 40 MHz) */
+    uint16_t width;         /*!< Default 240 */
+    uint16_t height;        /*!< Default 240 */
+    bool invert_colors;     /*!< Typically true for IPS ST7789 panels */
+    bool swap_xy;
+    bool mirror_x;
+    bool mirror_y;
+} p4_st7789_config_t;
+
+/**
+ * @brief Initialize an SPI ST7789 display and register it as a Layer 1 display sink.
+ *        Runs simultaneously alongside the browser Virtual Display!
+ */
+esp_err_t p4_display_attach_st7789(const p4_st7789_config_t *cfg);
+
+/**
+ * @brief Wrap any initialized esp_lcd_panel_handle_t (including Waveshare 4"/5"/7"
+ *        MIPI-DSI IPS displays or custom RGB/SPI panels) as a Layer 1 display sink.
+ *
+ *        If the physical panel is larger than the 240x240 synth framebuffer,
+ *        offset_x / offset_y centers or positions the synth viewport on screen.
+ */
+esp_err_t p4_display_attach_esp_lcd_panel(const char *name,
+                                          esp_lcd_panel_handle_t panel,
+                                          uint16_t panel_w,
+                                          uint16_t panel_h,
+                                          int offset_x,
+                                          int offset_y);
+
+#ifdef __cplusplus
+}
+#endif

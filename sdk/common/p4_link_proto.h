@@ -32,6 +32,7 @@ typedef enum {
     P4_LINK_MSG_PING      = 0x07, /* Bidirectional heartbeat / schema request */
     P4_LINK_MSG_LOG       = 0x08, /* C6 -> P4: short UTF-8 status/log line */
     P4_LINK_MSG_SET_WIFI  = 0x09, /* P4 -> C6: p4_link_set_wifi_t (saves NVS + reconnects) */
+    P4_LINK_MSG_TOUCH_EVENT = 0x0A, /* C6 -> P4: p4_link_touch_event_t (Virtual Display touch) */
 } p4_link_msg_type_t;
 
 typedef struct __attribute__((packed)) {
@@ -84,6 +85,14 @@ typedef struct __attribute__((packed)) {
     char ssid[33];
     char pass[65];
 } p4_link_set_wifi_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  pointer_id;
+    uint8_t  pressed;  /* 1 = down/move, 0 = up */
+    int16_t  x;
+    int16_t  y;
+    uint16_t pressure; /* 0..4095 */
+} p4_link_touch_event_t;
 
 #ifdef __cplusplus
 }

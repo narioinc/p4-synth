@@ -3,6 +3,7 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_controls.h"
+#include "p4synth/p4_touch.h"
 #include "p4_link_proto.h"
 
 #include <string.h>
@@ -320,6 +321,12 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
             .value = ke.value,
         };
         p4_audio_post_event(&ev);
+    } else if (hdr->type == P4_LINK_MSG_TOUCH_EVENT && hdr->len >= sizeof(p4_link_touch_event_t)) {
+        s_web_client_connected = true;
+        p4_link_touch_event_t te;
+        memcpy(&te, payload, sizeof(te));
+        p4_touch_inject_point(P4_TOUCH_SRC_WEBUI, te.pointer_id, te.x, te.y,
+                              (float)te.pressure / 4095.0f, te.pressed != 0);
     } else if (hdr->type == P4_LINK_MSG_PING) {
         s_web_client_connected = true;
         s_send_schema = true;

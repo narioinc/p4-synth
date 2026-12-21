@@ -24,6 +24,7 @@ const sidebars = {
         'layer1/controls-widgets',
         'layer1/controls-hardware',
         'layer1/display-graphics',
+        'layer1/touch-input',
         'layer1/usb-midi',
         'layer1/sdcard-storage',
         'layer1/sdio-link',

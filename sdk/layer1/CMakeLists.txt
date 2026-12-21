@@ -6,7 +6,9 @@ idf_component_register(
         "dsp/p4_dsp_poly.c"
         "midi/p4_usb_midi.c"
         "controls/p4_controls.c"
+        "input/p4_touch.c"
         "display/p4_display.c"
+        "display/p4_display_sinks.c"
         "net/p4_sdio_link.c"
         "storage/p4_sdcard.c"
     INCLUDE_DIRS
@@ -19,6 +21,9 @@ idf_component_register(
         esp_driver_i2s
         esp_driver_i2c
         esp_driver_gpio
+        esp_driver_spi
+        esp_adc
+        esp_lcd
         esp_driver_sdmmc
         sdmmc
         fatfs

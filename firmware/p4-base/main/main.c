@@ -9,6 +9,7 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
 
@@ -23,6 +24,30 @@ static void on_ctrl_changed(uint16_t id, float value, p4_ctrl_source_t src, void
     nova_engine_handle_ctrl(id, value);
     if (src != P4_CTRL_SRC_WEBUI) {
         p4_sdio_link_send_ctrl(id, value);
+    }
+}
+
+static void on_touch_event(const p4_touch_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    if (ev->type == P4_TOUCH_TAP) {
+        ESP_LOGI(TAG, "Touch TAP (%d,%d) src=%d", ev->x, ev->y, (int)ev->source);
+        if (ev->y < 26) {
+            /* Header bar: left cycles page, center toggles PLAY */
+            if (ev->x < 105) {
+                static int pg = 0;
+                pg = (pg + 1) % NOVA_NUM_PAGES;
+                p4_ctrl_set_value((uint16_t)(NOVA_CTRL_PG_MIX + pg), 1.0f, P4_CTRL_SRC_HARDWARE);
+            } else if (ev->x < 155) {
+                p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE);
+            }
+        }
+    } else if (ev->type == P4_TOUCH_MOVE && ev->y >= 26) {
+        /* Kaoss-style XY filter pad on screen drag: X = Cutoff, Y = Resonance */
+        float norm_x = (float)ev->x / 239.0f;
+        float norm_y = 1.0f - (float)(ev->y - 26) / 213.0f;
+        p4_ctrl_set_value(NOVA_CTRL_CUTOFF, norm_x, P4_CTRL_SRC_HARDWARE);
+        p4_ctrl_set_value(NOVA_CTRL_RESO, norm_y, P4_CTRL_SRC_HARDWARE);
     }
 }
 
@@ -73,9 +98,11 @@ void app_main(void)
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
 
-    /* 1. Initialize 240x240 Virtual Display framebuffer (in 32 MB PSRAM) */
+    /* 1. Initialize 240x240 Virtual Display framebuffer (in 32 MB PSRAM) + Layer 1 Touch */
     ESP_ERROR_CHECK(p4_display_init(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_gfx_clear(p4_rgb565(8, 12, 22));
+    ESP_ERROR_CHECK(p4_touch_init(NULL));
+    ESP_ERROR_CHECK(p4_touch_add_listener(on_touch_event, NULL));
 
     /* 2. Mount microSD card on SDMMC Slot 0 (non-fatal if no card inserted) */
     p4_sd_init();

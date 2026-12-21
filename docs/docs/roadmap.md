@@ -61,12 +61,11 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [ ] **ES8311 Line-In / Audio Recording**: Enable `I2S DIN=GPIO11` for live sampling, vocoding, and audio-through FX
 - [ ] **Preset & Patch Manager (`p4_storage.h`)**: JSON preset banks on microSD + Web UI drag-and-drop WAV/patch upload
 
-### Phase 8 — Physical Hardware Control Surface, Touch & Display Sinks (Layer 1)
-- [ ] **Pluggable Touch Input Subsystem (`p4_touch.h`)**: Protocol-agnostic touch source interface (`p4_touch_register_source()` / `p4_touch_inject_event()`) where developers manage their own low-level controller driver — e.g., **I2C capacitive controllers** (GT911 / FT5x06 on official **Waveshare MIPI-DSI IPS displays**), SPI resistive touch (XPT2046), capacitive touch pads, or browser Virtual Display taps — and Layer 1 handles calibration/rotation, multi-touch tracking, and dispatches unified `p4_touch_event_t` events (`DOWN`, `MOVE`, `UP`, `TAP`, `LONG_PRESS`, touch ID, pressure) directly to synth firmware callbacks and UI hit-targets
-- [ ] **Physical Control Drivers (`sdk/layer1/controls/hw_*.c`)**: Debounced GPIO button/LED matrix, PCNT/ISR quadrature encoders, ADC pots/faders & FSR pressure-sensitive pads (with I2C/SPI ADC & mux expanders)
-- [ ] **Bidirectional Hardware ↔ Web UI Sync**: Physical knob turns update the browser live; Web UI changes update hardware LEDs
-- [ ] **Physical Display Sinks (`sdk/layer1/display/sinks/`)**: Ready-to-use **SPI ST7789 (240×240)** and **MIPI-DSI (4"/7" IPS)** sinks mirroring the browser Virtual Display simultaneously
-- [ ] **Declarative Board Layout Config**: Single pin/widget mapping table for hardware builders
+### Phase 8 — Physical Hardware Control Surface, Touch & Display Sinks (Layer 1) ✅
+- [x] **Pluggable Touch Input Subsystem (`p4_touch.h`)**: Protocol-agnostic touch source interface (`p4_touch_register_source()` / `p4_touch_inject_raw()` / `p4_touch_inject_point()`) supporting I2C capacitive controllers (GT911 / FT5x06 on Waveshare MIPI-DSI IPS displays), SPI resistive touch (XPT2046), custom drivers, and browser Virtual Display pointer/touch over SDIO (`0x0A`) with calibration/rotation, 5-point tracking, and unified `p4_touch_event_t` (`DOWN`, `MOVE`, `UP`, `TAP`, `LONG_PRESS`)
+- [x] **Physical Control Drivers (`p4_controls.c`)**: Debounced GPIO buttons, quadrature encoders, ESP32-P4 `adc_oneshot` pots/faders with IIR smoothing, FSR pressure-sensitive pads, and custom hardware read hooks
+- [x] **Bidirectional Hardware ↔ Web UI Sync**: Physical hardware, touch, and USB-MIDI CC changes mirror live to the browser via `p4_sdio_link_send_ctrl()`, and firmware LED states mirror to both physical LED GPIOs and Web UI
+- [x] **Physical Display Sinks (`p4_display_sinks.h`)**: Ready-to-use **SPI ST7789 (240×240)** driver (`p4_display_attach_st7789()`) and universal **`esp_lcd_panel_handle_t` adapter** (`p4_display_attach_esp_lcd_panel()`) for Waveshare 4"/5"/7" MIPI-DSI IPS displays mirroring the browser Virtual Display simultaneously
 
 ### Phase 9 — Multi-Firmware Switcher & Web UI Studio (C6 + Web UI)
 - [ ] **Multi-Slot Synth Launcher (16 MB Flash)**: Store 3–4 synths on P4 simultaneously (e.g. *P4-1 Base*, *JIANT FM*, *SLOOP 3*, *SLOOP 1*) and switch from `http://p4-synth.local`

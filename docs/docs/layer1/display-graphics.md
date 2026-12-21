@@ -68,3 +68,18 @@ void p4_gfx_text(int x, int y, const char *str, uint16_t fg, uint16_t bg, int sc
 When writing custom UIs for `http://p4-synth.local`:
 - **Only clear the full background when switching pages** (`if (page != prev_page) p4_gfx_fill_rect(...)`).
 - On periodic refreshes, redraw only changing widgets (meters, oscilloscope box, playhead). `p4_sdio_link` hashes each 8-row band with FNV-1a and transmits **0 bytes** for unchanged bands!
+
+---
+
+## Physical Display Sinks (`p4_display_sinks.h`)
+
+**Header**: `sdk/layer1/include/p4synth/p4_display_sinks.h`  
+**Source**: `sdk/layer1/display/p4_display_sinks.c`
+
+Attach a physical hardware screen while continuing to mirror the browser Virtual Display simultaneously:
+
+| Function | Description |
+| :--- | :--- |
+| `esp_err_t p4_display_attach_st7789(const p4_st7789_config_t *cfg)` | Initializes an SPI ST7789 240×240 IPS LCD via `esp_lcd_panel_io_spi` and registers it as a Layer 1 sink. |
+| `esp_err_t p4_display_attach_esp_lcd_panel(const char *name, esp_lcd_panel_handle_t panel, uint16_t panel_w, uint16_t panel_h, int offset_x, int offset_y)` | Wraps **any** initialized `esp_lcd_panel_handle_t` (including official **Waveshare 4"/5"/7" MIPI-DSI IPS displays**) as a Layer 1 display sink with optional viewport centering. |
+

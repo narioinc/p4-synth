@@ -515,6 +515,14 @@ static esp_err_t ws_handler(httpd_req_t *req)
             memcpy(&ke.id, &buf[3], 2);
             memcpy(&ke.value, &buf[5], 4);
             sdio_send_frame(P4_LINK_MSG_KEY_EVENT, &ke, sizeof(ke));
+        } else if (msg_type == P4_LINK_MSG_TOUCH_EVENT && pkt.len >= 9) {
+            p4_link_touch_event_t te = {0};
+            te.pointer_id = buf[1];
+            te.pressed = buf[2];
+            memcpy(&te.x, &buf[3], 2);
+            memcpy(&te.y, &buf[5], 2);
+            memcpy(&te.pressure, &buf[7], 2);
+            sdio_send_frame(P4_LINK_MSG_TOUCH_EVENT, &te, sizeof(te));
         }
     }
     return ESP_OK;

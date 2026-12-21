@@ -1,5 +1,6 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_audio.h"
+#include "p4synth/p4_sdio_link.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
 
 static const char *TAG = "p4_controls";
@@ -15,9 +17,11 @@ typedef struct {
     p4_ctrl_desc_t desc;
     float value;
     uint8_t led_level;
-    /* Hardware debounce / quadrature state */
+    /* Hardware debounce / quadrature / ADC smoothing state */
     uint8_t hw_last_state;
     uint8_t hw_debounce;
+    float   hw_adc_smooth;
+    bool    hw_pad_active;
 } ctrl_slot_t;
 
 static ctrl_slot_t s_slots[P4_MAX_CONTROLS];
@@ -28,6 +32,7 @@ static p4_ctrl_change_cb_t s_cb = NULL;
 static void *s_cb_ctx = NULL;
 static bool s_hw_scanner_started = false;
 static volatile bool s_leds_dirty = false;
+static adc_oneshot_unit_handle_t s_adc1 = NULL;
 
 static int find_slot(uint16_t id)
 {
@@ -110,6 +115,23 @@ static void init_hw_pin(const p4_hw_binding_t *hw)
             .intr_type = GPIO_INTR_DISABLE,
         };
         gpio_config(&io);
+    } else if ((hw->type == P4_HW_ADC || hw->type == P4_HW_FSR_PAD) && hw->adc_channel >= 0) {
+        if (!s_adc1) {
+            adc_oneshot_unit_init_cfg_t init_cfg = {
+                .unit_id = ADC_UNIT_1,
+                .ulp_mode = ADC_ULP_MODE_DISABLE,
+            };
+            if (adc_oneshot_new_unit(&init_cfg, &s_adc1) != ESP_OK) {
+                s_adc1 = NULL;
+            }
+        }
+        if (s_adc1) {
+            adc_oneshot_chan_cfg_t ch_cfg = {
+                .atten = ADC_ATTEN_DB_12,
+                .bitwidth = ADC_BITWIDTH_DEFAULT,
+            };
+            adc_oneshot_config_channel(s_adc1, (adc_channel_t)hw->adc_channel, &ch_cfg);
+        }
     }
 
     if (hw->led_gpio >= 0) {
@@ -168,6 +190,11 @@ void p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src)
 
     if (s_cb) {
         s_cb(id, value, src, s_cb_ctx);
+    }
+
+    /* Bidirectional sync: mirror physical hardware & USB-MIDI changes to Web UI */
+    if ((src == P4_CTRL_SRC_HARDWARE || src == P4_CTRL_SRC_USB_MIDI) && p4_sdio_link_is_online()) {
+        p4_sdio_link_send_ctrl(id, value);
     }
 }
 
@@ -237,6 +264,46 @@ static void hw_scanner_task(void *arg)
                 s->hw_last_state = ab;
                 if (delta != 0) {
                     p4_ctrl_set_value(s->desc.id, (float)delta, P4_CTRL_SRC_HARDWARE);
+                }
+            } else if (hw->type == P4_HW_ADC && s_adc1 && hw->adc_channel >= 0) {
+                int raw = 0;
+                if (adc_oneshot_read(s_adc1, (adc_channel_t)hw->adc_channel, &raw) == ESP_OK) {
+                    float norm = (float)raw / 4095.0f;
+                    if (norm < 0.0f) norm = 0.0f;
+                    if (norm > 1.0f) norm = 1.0f;
+                    s->hw_adc_smooth += 0.25f * (norm - s->hw_adc_smooth);
+                    if (fabsf(s->hw_adc_smooth - s->value) > 0.008f) {
+                        p4_ctrl_set_value(s->desc.id, s->hw_adc_smooth, P4_CTRL_SRC_HARDWARE);
+                    }
+                }
+            } else if (hw->type == P4_HW_FSR_PAD && s_adc1 && hw->adc_channel >= 0) {
+                int raw = 0;
+                if (adc_oneshot_read(s_adc1, (adc_channel_t)hw->adc_channel, &raw) == ESP_OK) {
+                    uint16_t thr = hw->threshold ? hw->threshold : 250;
+                    if (raw >= (int)thr) {
+                        float vel = (float)(raw - thr) / (float)(4095 - thr);
+                        if (vel < 0.05f) vel = 0.05f;
+                        if (vel > 1.0f) vel = 1.0f;
+                        if (!s->hw_pad_active) {
+                            s->hw_pad_active = true;
+                            p4_ctrl_set_value(s->desc.id, vel, P4_CTRL_SRC_HARDWARE);
+                            if (s->desc.midi_note >= 0) {
+                                p4_event_t nev = { .type = P4_EVT_NOTE_ON, .channel = 0,
+                                                   .id = (uint16_t)s->desc.midi_note, .value = vel };
+                                p4_audio_post_event(&nev);
+                            }
+                        } else if (s->desc.pressure_sensitive && fabsf(vel - s->value) > 0.02f) {
+                            p4_ctrl_set_value(s->desc.id, vel, P4_CTRL_SRC_HARDWARE);
+                        }
+                    } else if (s->hw_pad_active && raw < (int)(thr / 2)) {
+                        s->hw_pad_active = false;
+                        p4_ctrl_set_value(s->desc.id, 0.0f, P4_CTRL_SRC_HARDWARE);
+                        if (s->desc.midi_note >= 0) {
+                            p4_event_t nev = { .type = P4_EVT_NOTE_OFF, .channel = 0,
+                                               .id = (uint16_t)s->desc.midi_note, .value = 0.0f };
+                            p4_audio_post_event(&nev);
+                        }
+                    }
                 }
             } else if (hw->type == P4_HW_CUSTOM && hw->custom_read) {
                 float nv = hw->custom_read(s->desc.id, hw->custom_ctx);

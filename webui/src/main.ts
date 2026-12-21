@@ -215,6 +215,57 @@ function sendCtrl(ctrlId: number, value: number) {
   sendBin(new Uint8Array(buf));
 }
 
+function sendTouch(pointerId: number, pressed: boolean, x: number, y: number, pressure = 1.0) {
+  const buf = new ArrayBuffer(9);
+  const dv = new DataView(buf);
+  dv.setUint8(0, 0x0a);
+  dv.setUint8(1, pointerId & 0x07);
+  dv.setUint8(2, pressed ? 1 : 0);
+  dv.setInt16(3, Math.max(0, Math.min(239, Math.round(x))), true);
+  dv.setInt16(5, Math.max(0, Math.min(239, Math.round(y))), true);
+  dv.setUint16(7, Math.max(0, Math.min(4095, Math.round(pressure * 4095))), true);
+  sendBin(new Uint8Array(buf));
+}
+
+/* Interactive Touch / Pointer support on the 240x240 Virtual Display canvas -> Layer 1 p4_touch */
+canvas.style.touchAction = 'none';
+canvas.style.cursor = 'crosshair';
+const activeTouchIds = new Map<number, number>();
+let lastTouchMoveMs = 0;
+
+function canvasCoords(e: PointerEvent): [number, number] {
+  const r = canvas.getBoundingClientRect();
+  return [((e.clientX - r.left) / r.width) * 240, ((e.clientY - r.top) / r.height) * 240];
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  canvas.setPointerCapture(e.pointerId);
+  const slot = activeTouchIds.size < 5 ? activeTouchIds.size : 0;
+  activeTouchIds.set(e.pointerId, slot);
+  const [x, y] = canvasCoords(e);
+  sendTouch(slot, true, x, y, e.pressure || 1.0);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const slot = activeTouchIds.get(e.pointerId);
+  if (slot === undefined) return;
+  const now = performance.now();
+  if (now - lastTouchMoveMs < 25) return; /* ~40 Hz smooth drag */
+  lastTouchMoveMs = now;
+  const [x, y] = canvasCoords(e);
+  sendTouch(slot, true, x, y, e.pressure || 1.0);
+});
+
+const endCanvasTouch = (e: PointerEvent) => {
+  const slot = activeTouchIds.get(e.pointerId);
+  if (slot === undefined) return;
+  activeTouchIds.delete(e.pointerId);
+  const [x, y] = canvasCoords(e);
+  sendTouch(slot, false, x, y, 0.0);
+};
+canvas.addEventListener('pointerup', endCanvasTouch);
+canvas.addEventListener('pointercancel', endCanvasTouch);
+
 function resolveWidget(c: CtrlDef): WidgetKind {
   if (c.w) return c.w;
   switch (c.t) {
