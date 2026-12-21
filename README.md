@@ -1,35 +1,147 @@
-# P4-1 Synth
+<div align="center">
+
+# 🎹 P4-1 Synth
+
+### Build Studio-Grade Hardware Synths on a ~$30 Board — *or* Run Existing M-VAVE FM-1 Firmwares Unmodified
 
 ![P4-1 Synth Vector Poster](docs/static/img/p4-synth-poster.svg)
 
-**Ultra-low-latency ESP32-P4 Synthesizer SDK & Universal Zero-Modification M-VAVE FM-1 Compatibility Platform** for the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)**.
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-0ea5e9?style=for-the-badge&logo=docusaurus&logoColor=white)](https://narioinc.github.io/p4-synth/)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.1-e7352c?style=for-the-badge&logo=espressif&logoColor=white)](https://narioinc.github.io/p4-synth/building)
+[![Target](https://img.shields.io/badge/Board-Waveshare%20ESP32--P4%20(~%2430)-22c55e?style=for-the-badge)](https://narioinc.github.io/p4-synth/hardware-setup)
+[![Audio](https://img.shields.io/badge/Audio-48kHz%20%7C%201.33ms%20DMA-8b5cf6?style=for-the-badge)](https://narioinc.github.io/p4-synth/layer1/audio-engine)
 
-📚 **Full Documentation (GitHub Pages)**: [https://narioinc.github.io/p4-synth/](https://narioinc.github.io/p4-synth/)
+**[Read the Full SDK Docs](https://narioinc.github.io/p4-synth/)** • **[Layer 1 Native SDK](https://narioinc.github.io/p4-synth/layer1/overview)** • **[P4-NOVA Flagship Synth](https://narioinc.github.io/p4-synth/p4-nova/overview)** • **[1-Command FM-1 Porter](https://narioinc.github.io/p4-synth/layer2/p4-port-cli)**
 
-## Architecture at a Glance
+</div>
 
-- **Layer 1 Native SDK (`sdk/layer1`)**: C/C++20 SDK powered by **ESP-DSP** PIE 128-bit SIMD, Core 1 hard-real-time ES8311 audio (`48 kHz`, 64-frame DMA = `1.33 ms`), unified physical hardware + browser Web UI control surface (`knob`, `slider`, `switch`, `button`, `encoder`, `pad`, `led` + firmware LED feedback), class-compliant USB-MIDI 1.0 host (verified with **Akai MPK Mini Mk4**), and pluggable Virtual/Physical Display output (`p4_display`).
-- **Layer 2 Universal FM-1 Porting (`sdk/layer2-fm1` + `tools/p4-port/p4_port.py`)**: Cross-compiles **unmodified** M-VAVE FM-1 firmware repositories directly to ESP32-P4 RISC-V with zero upstream edits.
-- **ESP32-C6 Companion & Web UI (`firmware/c6-radio` + `webui/`)**: SoftAP provisioning (`P4-1-Synth-Setup`) → STA mDNS (`http://p4-synth.local`), live 240×240 Virtual Display over 4-bit SDIO (PackBits Hybrid RLE, 30 Hz diffing, `TCP_NODELAY`, `WIFI_PS_NONE`, `requestAnimationFrame` canvas), and wireless Wi-Fi OTA (`/api/ota/c6`).
+---
 
-## Live Verified M-VAVE FM-1 Ports (Zero Upstream Edits)
+## 💡 Why Build on P4-1 Synth? (1/4 the Cost, 10× the Headroom)
 
-| Firmware | Adapter | Upstream Repo | Verified Live on Rev 1.2 Hardware |
+Love hacking on portable grooveboxes like the **M-VAVE FM-1**, but tired of paying **$100–$130+**, fighting cramped RAM, or being locked into a closed JieLi toolchain?
+
+The **Waveshare ESP32-P4-WIFI6-DEV-KIT** costs roughly **$25–$35** — **3–4× cheaper than an M-VAVE FM-1** — yet ships out of the box with a **400 MHz dual-core RISC-V CPU**, **128-bit PIE SIMD**, **32 MB PSRAM**, **ES8311 Hi-Fi Audio Codec + onboard speaker amp**, **microSD slot**, **USB-A Host for any MIDI keyboard**, and an **onboard ESP32-C6 Wi-Fi 6 chip** that turns any phone or laptop into a live wireless **Virtual Display & Control Surface** (`http://p4-synth.local`).
+
+No soldering required to start making music. Plug in a USB-C cable and any USB-MIDI keyboard (like an **Akai MPK Mini Mk4**), open your browser, and start coding DSP in C.
+
+### Head-to-Head: Waveshare ESP32-P4 vs. M-VAVE FM-1
+
+| Feature | **Waveshare ESP32-P4 + P4-1 SDK** | **M-VAVE FM-1** |
+| :--- | :--- | :--- |
+| **Street Cost** | **~$25 – $35 USD** 🔥 | ~$100 – $130+ USD |
+| **CPU & DSP** | **400 MHz Dual-Core RISC-V + 128-bit PIE SIMD** (ESP-DSP) | JieLi AC7016N (proprietary `pi32v2` toolchain) |
+| **RAM for Samples & FX** | **32 MB PSRAM** + 768 KB SRAM (multi-MB WAVs, huge reverbs, tape recording) | ~640 KB SRAM (tight `.pool` budgets) |
+| **Audio Latency & I/O** | **48 kHz / 64-frame DMA (`1.33 ms`)**, 3.5 mm stereo out **+ auto-switching onboard speaker** | 44.1 kHz stereo out |
+| **Storage** | **16 MB Flash + microSD Card Slot** (direct-to-SD WAV recording & sample banks) | 1–4 MB SPI Flash |
+| **Display & Controls** | **Wireless 240×240 Web Studio (`p4-synth.local`)** out of the box + pluggable SPI/MIPI-DSI LCD & custom GPIO knobs/faders/pads | Fixed built-in 240×240 LCD + fixed buttons |
+| **USB-MIDI** | **Class-Compliant USB-MIDI 1.0 Host** (plug in any USB keyboard/controller directly) | USB-MIDI Device |
+| **Toolchain** | **100% Open-Source ESP-IDF + C/C++20** | Reverse-engineered bare-metal SDK |
+| **FM-1 Compatibility** | **Runs unmodified FM-1 firmwares via `p4-port`!** | Native |
+
+---
+
+## 🚀 Build Your Own Synth in Minutes (Layer 1 SDK)
+
+Stop writing boilerplate I2S DMA drivers, USB-MIDI parsers, and Wi-Fi UIs. The **Layer 1 Native SDK (`sdk/layer1`)** gives you a single-header foundation where **declaring a parameter automatically generates a real-time Web UI knob/slider/button *and* optional physical hardware binding**:
+
+```c
+#include "p4synth/p4synth.h"
+
+/* 1. Declare controls once -> instantly live in Web UI + MIDI CC + optional GPIO/ADC */
+static const p4_ctrl_desc_t my_controls[] = {
+    { .id = 0, .name = "Cutoff", .group = "Filter", .type = P4_CTRL_KNOB, .midi_cc = 74, .default_val = 0.7f },
+    { .id = 1, .name = "Reso",   .group = "Filter", .type = P4_CTRL_KNOB, .midi_cc = 71, .default_val = 0.2f },
+    { .id = 2, .name = "Drive",  .group = "FX",     .type = P4_CTRL_SLIDER, .default_val = 0.3f },
+    { .id = 3, .name = "Arp",    .group = "Perf",   .type = P4_CTRL_SWITCH, .default_val = 0.0f },
+};
+
+/* 2. Hard-real-time audio callback pinned exclusively to Core 1 (1.33 ms blocks) */
+static void my_audio_cb(float *out_l, float *out_r, size_t nframes, void *ctx) {
+    /* Render with ESP-DSP PIE 128-bit SIMD, PSRAM wavetables, or custom C DSP */
+}
+
+void app_main(void) {
+    p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
+    cfg.synth_name = "My-P4-Synth";
+    cfg.audio.enable_speaker_pa = true;   /* Built-in speaker; auto-mutes on headphones */
+    p4synth_init(&cfg);
+    p4_controls_register_many(my_controls, 4);
+    p4_audio_start(my_audio_cb, NULL);    /* Zero xruns on Core 1 while Core 0 handles UI/SD/MIDI */
+}
+```
+
+### What You Get Out of the Box in Layer 1
+- **Hard-RT Core 1 Audio (`p4_audio.h`)**: 48 kHz stereo ES8311 I2S DMA with lock-free SPSC event rings (`p4_ringbuf.h`) and zero-overhead CPU/peak telemetry.
+- **ESP-DSP PIE SIMD Library (`p4_dsp.h`)**: Hardware-accelerated 128-bit vector math, PolyBLEP oscillators, SVF/biquad filters, ADSR envelopes, and 8-voice polyphonic engine.
+- **Unified Physical + Virtual Controls (`p4_controls.h`)**: `KNOB`, `SLIDER`, `SWITCH`, `BUTTON`, `ENCODER`, `PAD`, `LED` — build a hardware enclosure with real pots/encoders/pads later *or* control everything immediately in the browser.
+- **microSD Sample Banks & Direct-to-SD Tape Recorder (`p4_sdcard.h`)**: Auto-scaffolds `/samples`, `/drums`, `/projects`, `/recordings` on FAT32 microSD; loads WAVs straight into 32 MB PSRAM and records 48 kHz stereo master stems lock-free to SD.
+- **Pluggable Display Engine (`p4_display.h`)**: 240×240 RGB565 2D graphics streamed to the browser at 30 Hz via PackBits Hybrid RLE over 4-bit SDIO (31–67 ms full-screen refresh), ready for SPI/MIPI-DSI LCDs later.
+- **Class-Compliant USB-MIDI 1.0 Host (`p4_usb_midi.h`)**: Hot-plug any class-compliant USB-MIDI controller on the Waveshare USB-A port (verified with **Akai MPK Mini Mk4**).
+
+---
+
+## 🎛️ Included Default Showcase: **P4-NOVA**
+
+Flash the default firmware (`firmware/p4-base`) and your ~$30 board immediately becomes **P4-NOVA** — a 4-track Layer 1 groovebox & workstation built entirely on `sdk/layer1`:
+- **4 Simultaneous Engines**: **VA-Poly** (PolyBLEP + SVF), **4-Op FM** (multiple algorithms + feedback), **PSRAM WAV Sampler** (loads from microSD `/samples`), and **8-Voice Hybrid Drum Machine**.
+- **Sequencer & Performance**: 16-step per-track sequencer, Euclidean pattern generator (`GEN`), Arpeggiator (`ARP`), Swing, Live `REC`, and **Direct-to-SD 48 kHz Stereo Tape Recorder** (`TAPE`).
+- **Master Stereo FX**: PSRAM Ping-Pong Delay + Stereo Reverb.
+- **5-Page Live 240×240 UI + 31 Web/Hardware Controls** at `http://p4-synth.local`.
+
+👉 **[Explore P4-NOVA Architecture & User Guide →](https://narioinc.github.io/p4-synth/p4-nova/overview)**
+
+---
+
+## 🔄 Bonus: Port Any M-VAVE FM-1 Synth in 1 Command (Zero Code Changes)
+
+Already have a favorite M-VAVE FM-1 community synth? **Layer 2 (`sdk/layer2-fm1` + `tools/p4-port/p4_port.py`)** auto-detects the upstream HAL (`felucca-bsp`, `sloop3-hal`, or `fm1-open`), runs upstream asset generators out-of-tree, automatically places large `.pool`/`.ramx` buffers into 32 MB PSRAM, backs flash saves on a persistent 1 MB `fm1_stor` partition, and flashes it to your ESP32-P4 with **zero edits to the upstream repo**:
+
+```bash
+python3 tools/p4-port/p4_port.py build https://github.com/juanjiant-bit/JIANT.git --flash /dev/ttyACM0
+```
+
+### Verified Live on Waveshare Rev 1.2 Hardware (Zero Upstream Edits)
+
+| Firmware | Layer / Adapter | Upstream Repo | Verified Live Hardware Status |
 | :--- | :--- | :--- | :--- |
-| **JIANT FM v10.9.28** | `felucca-bsp` | `juanjiant-bit/JIANT` | Full 240×240 screen (**31 ms**, 13.5 KB), live audio, 21/21 controls, 0 xruns |
+| **P4-NOVA** *(Default)* | **Layer 1 Native** | `firmware/p4-base` | 4-track groovebox + SD Tape Recorder, 5-page UI (67 ms), 31 controls, 0 xruns |
+| **JIANT FM v10.9.28** | `felucca-bsp` | `juanjiant-bit/JIANT` | Full 240×240 screen (**31 ms**, 13.5 KB), 6-track engines, 21/21 controls, 0 xruns |
+| **Skiff v2.8** | `felucca-bsp` | `illuminus5/skiff` | Full 240×240 screen (102 ms), auto PSRAM `.pool`/`.ramx`, live audio, 0 xruns |
 | **SLOOP 1** | `felucca-bsp` | `isod89/sloop-fm1` | Full 240×240 screen (~76 ms, 14.7 KB), live audio, 21/21 controls, 0 xruns |
 | **SLOOP 3** | `sloop3-hal` | `isod89/sloop3-fm1` | Full 240×240 screen, live groovebox audio, 21/21 controls + blinking LEDs |
 | **FM-1 Open** | `fm1-open` | `m-vave/fm1_open` | Adapter integrated in `p4-port` |
 
-## Quickstart
+---
+
+## ⚡ 60-Second Quickstart
 
 ```bash
-# Build P4 base synth, Web UI, C6 radio firmware, and Docusaurus docs
+# 1. Clone the repo
+git clone https://github.com/narioinc/p4-synth.git
+cd p4-synth
+
+# 2. Build P4-NOVA base synth, Web UI, ESP32-C6 Wi-Fi firmware, and docs
 python3 scripts/build.py all
 
-# Flash ESP32-P4 base synth over USB-C
+# 3. Flash ESP32-P4 over USB-C
 python3 scripts/build.py flash-p4 --port /dev/ttyACM0
 
-# Port & flash ANY unmodified M-VAVE FM-1 firmware (e.g., JIANT FM)
-python3 tools/p4-port/p4_port.py build https://github.com/juanjiant-bit/JIANT.git --flash /dev/ttyACM0
+# 4. Provision Wi-Fi (or join SoftAP 'P4-1-Synth-Setup' at 192.168.4.1)
+python3 scripts/build.py set-wifi --port /dev/ttyACM0 --ssid "YourWiFi" --pass "YourPass"
+
+# 5. Plug in any USB-MIDI keyboard and open the Wireless Synth Studio!
+open http://p4-synth.local
 ```
+
+---
+
+## 📚 Full Documentation
+
+Every SDK module, C function signature, hardware pinout, and porting detail is documented in the live Docusaurus portal:
+
+- **[Hardware Setup & Pinout (Waveshare Rev 1.2)](https://narioinc.github.io/p4-synth/hardware-setup)**
+- **[Layer 1 Native SDK Reference (10 Module Guides)](https://narioinc.github.io/p4-synth/layer1/overview)**
+- **[P4-NOVA Showcase Synth Internals](https://narioinc.github.io/p4-synth/p4-nova/overview)**
+- **[Layer 2 FM-1 Porting & `p4-port` CLI](https://narioinc.github.io/p4-synth/layer2/overview)**
+- **[Roadmap & Contributing](https://narioinc.github.io/p4-synth/roadmap)**
