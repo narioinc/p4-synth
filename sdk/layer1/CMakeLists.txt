@@ -12,6 +12,7 @@ idf_component_register(
         "display/p4_display_sinks.c"
         "net/p4_sdio_link.c"
         "storage/p4_sdcard.c"
+        "storage/p4_storage.c"
         "system/p4_ota.c"
     INCLUDE_DIRS
         "include"

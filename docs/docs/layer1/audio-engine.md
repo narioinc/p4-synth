@@ -113,6 +113,18 @@ esp_err_t p4_audio_set_speaker_pa(bool enable);
 
 ---
 
+### `p4_audio_set_gain()` & `p4_audio_get_gain()`
+```c
+void  p4_audio_set_gain(float gain);
+float p4_audio_get_gain(void);
+```
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `gain` | `float` (`0.25 .. 6.0`, default `2.2`) | Pre-DAC software output boost applied before 32-bit I2S scaling. When `gain > 1.01`, Core 1 applies smooth `tanhf(sample * gain)` soft saturation so polyphonic chords remain loud and punchy on the onboard speaker without hard digital clipping. |
+
+---
+
 ### `p4_audio_post_event()`
 ```c
 bool p4_audio_post_event(const p4_event_t *evt);

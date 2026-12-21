@@ -73,3 +73,26 @@ void      p4_sd_tape_push(const float *left, const float *right, size_t num_fram
 | :--- | :--- | :--- |
 | `sample_rate` | `uint32_t` (`48000` or `44100`) | Written into the RIFF/WAVE header of `/sdcard/recordings/jam_XXX.wav` (`16-bit stereo`, `byte_rate = sample_rate * 4`). |
 | `left`, `right`, `num_frames` | `const float *`, `size_t` | Called directly from Core 1's `render_cb`! Quantizes float32 `[-1.0, +1.0]` to interleaved `int16_t` (`× 32767.0f`) and writes lock-free into a **512 KB PSRAM ring buffer** (`~2.67 seconds` of jitter absorption at 48 kHz stereo). A low-priority Core 0 writer task flushes 16 KB blocks to FATFS so SD card write stalls (50–250 ms) **never** cause Core 1 audio xruns. `p4_sd_tape_stop()` drains remaining bytes and patches the final RIFF & `data` chunk sizes in the WAV header. |
+
+---
+
+## JSON Preset & Patch Bank Manager (`p4_storage.h`)
+
+**Header**: [`sdk/layer1/include/p4synth/p4_storage.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_storage.h)  
+**Source**: [`sdk/layer1/storage/p4_storage.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/storage/p4_storage.c)
+
+Automatically serializes and restores all registered `p4_controls` values as portable JSON files under `/sdcard/presets/<bank>/<name>.json`:
+
+```c
+esp_err_t p4_preset_save(const char *bank, const char *name);
+esp_err_t p4_preset_load(const char *bank, const char *name);
+size_t    p4_preset_list(const char *bank, p4_preset_entry_t *out_list, size_t max_entries);
+esp_err_t p4_preset_delete(const char *bank, const char *name);
+```
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `bank` | `const char *` (e.g. `"p4-nova"`, `"fm8"`) | Subfolder under `/sdcard/presets/` isolating patches per synth firmware (`NULL` defaults to `"default"`). |
+| `name` | `const char *` (max 31 chars, without `.json`) | Patch filename; `p4_preset_save()` writes `{"synth":"...","name":"...","params":{"<id>":<val>,...}}` and `p4_preset_load()` replays every parameter through `p4_ctrl_set_value(..., P4_CTRL_SRC_HARDWARE)` so both Core 1 DSP and the browser Web UI update simultaneously. |
+| `out_list` / `max_entries` | `p4_preset_entry_t *`, `size_t` | Enumerates `.json` preset files in `bank` with stripped base names and byte sizes for preset browser menus. |
+

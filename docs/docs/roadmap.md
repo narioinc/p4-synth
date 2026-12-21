@@ -59,6 +59,8 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] **Onboard Speaker PA (`NS4150B` on `GPIO53`)**: Automatic headset-detect mute switching in hardware
 - [x] **Expanded MIDI Engine (`p4_usb_midi.h` & `p4_uart_midi.h`)**: USB-MIDI Bulk OUT (Note, CC, Realtime Clock/Start/Stop, fragmented SysEx) + hardware 31,250-baud TRS/DIN UART MIDI IN/OUT
 - [x] **ES8311 Full-Duplex Line-In / Mic Capture (`p4_audio.h`)**: Opt-in `enable_audio_in = true` on `I2S DIN = GPIO11` with `p4_audio_in_left/right()` for live sampling, vocoding, and FX-through
+- [x] **Preset & Patch Bank Manager (`p4_storage.h`)**: Named JSON preset banks under `/sdcard/presets/<bank>/<name>.json` with automatic Web UI + Core 1 parameter replay
+- [x] **Layer 1 Master Gain Boost (`p4_audio_set_gain()`)**: Default `2.2×` soft-limited output boost + live `Gain` knob across P4-NOVA, P4-Granular, and P4-FM8
 
 ### Phase 8 — Physical Hardware Control Surface, Touch & Display Sinks (Layer 1) ✅
 - [x] **Pluggable Touch Input Subsystem (`p4_touch.h`)**: Protocol-agnostic touch source interface (`p4_touch_register_source()` / `p4_touch_inject_raw()` / `p4_touch_inject_point()`) supporting I2C capacitive controllers (GT911 / FT5x06 on Waveshare MIPI-DSI IPS displays), SPI resistive touch (XPT2046), custom drivers, and browser Virtual Display pointer/touch over SDIO (`0x0A`) with calibration/rotation, 5-point tracking, and unified `p4_touch_event_t` (`DOWN`, `MOVE`, `UP`, `TAP`, `LONG_PRESS`)
@@ -76,4 +78,4 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] **Automated GitHub Releases (`.github/workflows/release.yml`)**: Tag-triggered CI building and publishing pre-built `.bin` bundles (`p4-nova`, `p4-granular`, `p4-synth-esp32c6`) with SHA256 checksums
 - [x] **1-Command Synth Project Scaffolder (`tools/p4-new/p4_new.py`)**: Generates a complete Layer 1 ESP-IDF synth project with Core 1 audio, Web UI controls, USB-MIDI, `p4_touch`, and 3-slot OTA
 - [x] **Layer 1 Reference Synths (`examples/`)**: Flagship ***P4-NOVA*** (`examples/p4-nova/`), ***P4-Granular*** (`examples/p4-granular/` — 16-grain PSRAM cloud), and ***P4-FM8*** (`examples/p4-fm8/` — 6-voice × 8-operator polyphonic FM)
-- [ ] **Community Hardware Carrier PCB & Enclosure**: Open-source KiCad schematic for physical encoders, faders, TRS MIDI, and attached MIPI-DSI/SPI LCD on Waveshare Rev 1.2
+- [x] **Open-Source Hardware Carrier Board Reference (`hardware/carrier-rev1/`)**: Conflict-free Waveshare Rev 1.2 GPIO pinout, BOM (~$18), TRS Type-A MIDI schematic notes, and drop-in `p4_carrier_board.h` header for encoders, pots, buttons, and SPI/MIPI-DSI displays
