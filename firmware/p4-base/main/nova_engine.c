@@ -156,8 +156,14 @@ static inline float fast_noise(uint32_t *st)
     return ((float)(int32_t)(*st) * (1.0f / 2147483648.0f));
 }
 
+static inline float flush_denormal(float x)
+{
+    return (fabsf(x) < 1e-18f || !isfinite(x)) ? 0.0f : x;
+}
+
 static inline float poly_blep(float t, float dt)
 {
+    if (dt <= 0.0f) return 0.0f;
     if (t < dt) { t /= dt; return t + t - t * t - 1.0f; }
     if (t > 1.0f - dt) { t = (t - 1.0f) / dt; return t * t + t + t + 1.0f; }
     return 0.0f;
@@ -602,6 +608,7 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
             nova_project_t tmp; size_t got = 0;
             if (p4_sd_load_blob(rel, &tmp, sizeof(tmp), &got) == ESP_OK &&
                 got == sizeof(tmp) && tmp.magic == NOVA_PROJ_MAGIC) {
+                if (!isfinite(tmp.bpm) || tmp.bpm < 40.0f || tmp.bpm > 240.0f) tmp.bpm = 120.0f;
                 s_proj = tmp;
                 char b[28]; snprintf(b, sizeof(b), "LOADED SLOT %d!", (int)s_proj_slot + 1);
                 nova_engine_toast(b);
@@ -737,7 +744,9 @@ void nova_engine_render(
         if (ev->type == P4_EVT_NOTE_ON && ev->value > 0.0f) {
             uint8_t note = (uint8_t)ev->id;
             s_last_note = note;
-            if (s_num_held < 8) s_held_notes[s_num_held++] = note;
+            bool dup = false;
+            for (int h = 0; h < s_num_held; h++) if (s_held_notes[h] == note) { dup = true; break; }
+            if (!dup && s_num_held < 8) s_held_notes[s_num_held++] = note;
             if (s_recording) {
                 nova_track_cfg_t *tc = &s_proj.tracks[s_active_trk];
                 if (s_active_trk == NOVA_TRK_DRUMS) {
@@ -760,9 +769,15 @@ void nova_engine_render(
         }
     }
 
-    /* 2. Sequencer 16th-note clock */
-    float steps_per_sec = (s_proj.bpm / 60.0f) * 4.0f;
-    float step_inc = steps_per_sec * s_inv_sr;
+    /* 2. Sequencer 16th-note clock (with Swing applied to even/odd steps) */
+    float bpm = s_proj.bpm;
+    if (!isfinite(bpm) || bpm < 40.0f) bpm = 40.0f;
+    if (bpm > 240.0f) bpm = 240.0f;
+    float steps_per_sec = (bpm / 60.0f) * 4.0f;
+    float base_step_inc = steps_per_sec * s_inv_sr;
+    float swing = s_proj.swing;
+    if (swing < 0.0f) swing = 0.0f;
+    if (swing > 0.45f) swing = 0.45f;
 
     const nova_track_cfg_t *t_va  = &s_proj.tracks[NOVA_TRK_VA];
     const nova_track_cfg_t *t_fm  = &s_proj.tracks[NOVA_TRK_FM];
@@ -779,16 +794,18 @@ void nova_engine_render(
     float smp_f   = 2.0f * sinf(3.14159265f * fminf(smp_cut * s_inv_sr, 0.14f));
     float smp_q   = 1.0f - t_smp->reso * 0.78f;
 
-    uint32_t dly_samples = (uint32_t)((float)s_sr * (60.0f / s_proj.bpm) * 0.75f); /* Dotted 8th ping-pong */
+    uint32_t dly_samples = (uint32_t)((float)s_sr * (60.0f / bpm) * 0.75f); /* Dotted 8th ping-pong */
+    if (dly_samples < 64u) dly_samples = 64u;
     if (dly_samples >= DELAY_MAX_SAMPLES) dly_samples = DELAY_MAX_SAMPLES - 1u;
 
     float pk0 = 0.0f, pk1 = 0.0f, pk2 = 0.0f, pk3 = 0.0f;
 
     for (size_t i = 0; i < num_frames; i++) {
         if (s_playing) {
-            s_step_phase += step_inc;
-            if (s_step_phase >= 1.0f) {
-                s_step_phase -= 1.0f;
+            float step_len = (s_cur_step & 1u) ? (1.0f - swing) : (1.0f + swing);
+            s_step_phase += base_step_inc;
+            if (s_step_phase >= step_len) {
+                s_step_phase -= step_len;
                 advance_sequencer_step();
             }
         }
@@ -803,14 +820,15 @@ void nova_engine_render(
                 float env = step_adsr(&v->env_st, &v->env, t_va);
                 if (v->env_st == ENV_IDLE) { v->active = false; continue; }
 
-                float dt1 = v->freq * s_inv_sr;
-                float dt2 = v->freq * det * s_inv_sr;
-                float dts = v->freq * 0.5f * s_inv_sr;
+                float dt1 = fminf(v->freq * s_inv_sr, 0.45f);
+                float dt2 = fminf(v->freq * det * s_inv_sr, 0.45f);
+                float dts = fminf(v->freq * 0.5f * s_inv_sr, 0.45f);
 
                 float o1 = (2.0f * v->ph1 - 1.0f) - poly_blep(v->ph1, dt1);
+                float p2 = v->ph2 + 0.5f; if (p2 >= 1.0f) p2 -= 1.0f;
                 float o2 = (t_va->shape > 0.5f)
                     ? ((2.0f * v->ph2 - 1.0f) - poly_blep(v->ph2, dt2))
-                    : ((v->ph2 < 0.5f ? 1.0f : -1.0f) + poly_blep(v->ph2, dt2) - poly_blep(fmodf(v->ph2 + 0.5f, 1.0f), dt2));
+                    : ((v->ph2 < 0.5f ? 1.0f : -1.0f) + poly_blep(v->ph2, dt2) - poly_blep(p2, dt2));
                 float sub = (v->ph_sub < 0.5f) ? 0.35f : -0.35f;
 
                 v->ph1 += dt1; if (v->ph1 >= 1.0f) v->ph1 -= 1.0f;
@@ -819,8 +837,8 @@ void nova_engine_render(
 
                 float raw = (o1 * 0.55f + o2 * 0.45f + sub * t_va->shape) * v->vel;
                 float hp = raw - v->svf_lp - va_q * v->svf_bp;
-                v->svf_bp += va_f * hp;
-                v->svf_lp += va_f * v->svf_bp;
+                v->svf_bp = flush_denormal(v->svf_bp + va_f * hp);
+                v->svf_lp = flush_denormal(v->svf_lp + va_f * v->svf_bp);
                 s0 += v->svf_lp * env * 0.32f;
             }
             s0 *= t_va->volume;
@@ -831,6 +849,7 @@ void nova_engine_render(
         float s1 = 0.0f;
         if (!t_fm->muted) {
             int algo = (int)(t_fm->shape * 3.99f);
+            if (algo < 0) algo = 0; else if (algo > 3) algo = 3;
             float idx = 0.4f + t_fm->timbre * 4.5f;
             const float ratios[4][2] = { {2.0f, 3.0f}, {3.5f, 7.0f}, {1.0f, 2.0f}, {0.5f, 4.0f} };
             float r1 = ratios[algo][0], r2 = ratios[algo][1];
@@ -839,15 +858,17 @@ void nova_engine_render(
                 if (!v->active) continue;
                 float env = step_adsr(&v->env_st, &v->env, t_fm);
                 if (v->env_st == ENV_IDLE) { v->active = false; continue; }
-                v->mod_env *= 0.99985f;
-                float d0 = v->freq * s_inv_sr;
+                v->mod_env = flush_denormal(v->mod_env * 0.99985f);
+                float d0 = fminf(v->freq * s_inv_sr, 0.45f);
+                float d1 = fminf(d0 * r1, 0.45f);
+                float d2 = fminf(d0 * r2, 0.45f);
                 float m2 = sinf(TWO_PI * v->ph[2] + v->fb_prev * 0.6f);
                 v->fb_prev = m2;
                 float m1 = sinf(TWO_PI * v->ph[1] + m2 * idx * 0.6f * v->mod_env);
                 float car = sinf(TWO_PI * v->ph[0] + m1 * idx * v->mod_env);
-                v->ph[0] += d0;      if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
-                v->ph[1] += d0 * r1; if (v->ph[1] >= 1.0f) v->ph[1] -= 1.0f;
-                v->ph[2] += d0 * r2; if (v->ph[2] >= 1.0f) v->ph[2] -= 1.0f;
+                v->ph[0] += d0; if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
+                v->ph[1] += d1; if (v->ph[1] >= 1.0f) v->ph[1] -= 1.0f;
+                v->ph[2] += d2; if (v->ph[2] >= 1.0f) v->ph[2] -= 1.0f;
                 s1 += car * env * v->vel * 0.28f;
             }
             s1 *= t_fm->volume;
@@ -872,8 +893,8 @@ void nova_engine_render(
                 float raw = (smp_wav->pcm[i0] * (1.0f - frac) + smp_wav->pcm[i0 + 1] * frac) * v->vel;
                 v->pos += v->step;
                 float hp = raw - v->svf_lp - smp_q * v->svf_bp;
-                v->svf_bp += smp_f * hp;
-                v->svf_lp += smp_f * v->svf_bp;
+                v->svf_bp = flush_denormal(v->svf_bp + smp_f * hp);
+                v->svf_lp = flush_denormal(v->svf_lp + smp_f * v->svf_bp);
                 s2 += v->svf_lp * env * 0.45f;
             }
             s2 *= t_smp->volume;
@@ -930,46 +951,46 @@ void nova_engine_render(
         float mix_l = s0 * 0.85f + s1 * 0.65f + s2 * 0.90f + s3 * 0.85f;
         float mix_r = s0 * 0.75f + s1 * 0.90f + s2 * 0.65f + s3 * 0.85f;
 
-        /* Stereo Ping-Pong Delay (PSRAM) */
+        /* Stereo Ping-Pong Delay (PSRAM, soft-clipped feedback loop prevents runaway) */
         if (s_dly_l && s_dly_r && s_proj.delay_mix > 0.01f) {
             uint32_t ridx = (s_dly_idx + DELAY_MAX_SAMPLES - dly_samples) % DELAY_MAX_SAMPLES;
-            float dl = s_dly_l[ridx];
-            float dr = s_dly_r[ridx];
-            s_dly_l[s_dly_idx] = mix_l + dr * s_proj.delay_fb;
-            s_dly_r[s_dly_idx] = mix_r + dl * s_proj.delay_fb;
+            float dl = flush_denormal(s_dly_l[ridx]);
+            float dr = flush_denormal(s_dly_r[ridx]);
+            s_dly_l[s_dly_idx] = tanhf(mix_l + dr * s_proj.delay_fb);
+            s_dly_r[s_dly_idx] = tanhf(mix_r + dl * s_proj.delay_fb);
             s_dly_idx = (s_dly_idx + 1u) % DELAY_MAX_SAMPLES;
             mix_l += dl * s_proj.delay_mix;
             mix_r += dr * s_proj.delay_mix;
         }
 
-        /* Stereo Schroeder Reverb (PSRAM) */
+        /* Stereo Schroeder Reverb (PSRAM, denormal-safe) */
         if (s_proj.reverb_mix > 0.01f && s_comb_l[0].buf) {
             float in_m = 0.5f * (mix_l + mix_r);
             float rl = 0.0f, rr = 0.0f;
             const float g = 0.78f;
             for (int c = 0; c < REV_COMBS; c++) {
-                float yl = s_comb_l[c].buf[s_comb_l[c].idx];
-                s_comb_l[c].lp = yl * 0.72f + s_comb_l[c].lp * 0.28f;
+                float yl = flush_denormal(s_comb_l[c].buf[s_comb_l[c].idx]);
+                s_comb_l[c].lp = flush_denormal(yl * 0.72f + s_comb_l[c].lp * 0.28f);
                 s_comb_l[c].buf[s_comb_l[c].idx] = in_m + s_comb_l[c].lp * g;
                 if (++s_comb_l[c].idx >= s_comb_l[c].len) s_comb_l[c].idx = 0;
                 rl += yl;
 
-                float yr = s_comb_r[c].buf[s_comb_r[c].idx];
-                s_comb_r[c].lp = yr * 0.72f + s_comb_r[c].lp * 0.28f;
+                float yr = flush_denormal(s_comb_r[c].buf[s_comb_r[c].idx]);
+                s_comb_r[c].lp = flush_denormal(yr * 0.72f + s_comb_r[c].lp * 0.28f);
                 s_comb_r[c].buf[s_comb_r[c].idx] = in_m + s_comb_r[c].lp * g;
                 if (++s_comb_r[c].idx >= s_comb_r[c].len) s_comb_r[c].idx = 0;
                 rr += yr;
             }
             rl *= 0.25f; rr *= 0.25f;
             for (int a = 0; a < REV_APS; a++) {
-                float dl = s_ap_l[a].buf[s_ap_l[a].idx];
-                float vl = rl + dl * 0.5f;
+                float dl = flush_denormal(s_ap_l[a].buf[s_ap_l[a].idx]);
+                float vl = flush_denormal(rl + dl * 0.5f);
                 s_ap_l[a].buf[s_ap_l[a].idx] = vl;
                 rl = dl - vl * 0.5f;
                 if (++s_ap_l[a].idx >= s_ap_l[a].len) s_ap_l[a].idx = 0;
 
-                float dr = s_ap_r[a].buf[s_ap_r[a].idx];
-                float vr = rr + dr * 0.5f;
+                float dr = flush_denormal(s_ap_r[a].buf[s_ap_r[a].idx]);
+                float vr = flush_denormal(rr + dr * 0.5f);
                 s_ap_r[a].buf[s_ap_r[a].idx] = vr;
                 rr = dr - vr * 0.5f;
                 if (++s_ap_r[a].idx >= s_ap_r[a].len) s_ap_r[a].idx = 0;

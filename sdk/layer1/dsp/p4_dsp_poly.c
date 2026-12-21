@@ -69,8 +69,14 @@ static DRAM_ATTR __attribute__((aligned(16))) p4_poly_synth_t s_default_synth;
 static DRAM_ATTR __attribute__((aligned(16))) float s_voice_buf[P4_AUDIO_MAX_BLOCK_FRAMES];
 static DRAM_ATTR __attribute__((aligned(16))) float s_tmp_buf[P4_AUDIO_MAX_BLOCK_FRAMES];
 
+static inline float flush_denormal(float x)
+{
+    return (fabsf(x) < 1e-18f || !isfinite(x)) ? 0.0f : x;
+}
+
 static inline float poly_blep(float t, float dt)
 {
+    if (dt <= 0.0f) return 0.0f;
     if (t < dt) {
         t /= dt;
         return t + t - t * t - 1.0f;
@@ -165,7 +171,7 @@ static void apply_param(p4_poly_synth_t *s, uint16_t id, float v)
         case P4_POLY_CTRL_SUB_MIX:    s->sub_mix = v; break;
         case P4_POLY_CTRL_DETUNE:     s->detune = v * 0.02f; break;
         case P4_POLY_CTRL_CUTOFF:     s->cutoff_norm = 0.004f + (v * v) * 0.36f; update_filter(s, 0.0f); break;
-        case P4_POLY_CTRL_RESONANCE:  s->resonance_q = 0.707f + v * 6.5f; update_filter(s, 0.0f); break;
+        case P4_POLY_CTRL_RESONANCE:  s->resonance_q = 0.707f + v * 3.8f; update_filter(s, 0.0f); break;
         case P4_POLY_CTRL_ATTACK:     s->attack_s = 0.002f + v * v * 1.2f; break;
         case P4_POLY_CTRL_DECAY:      s->decay_s = 0.02f + v * v * 1.5f; break;
         case P4_POLY_CTRL_SUSTAIN:    s->sustain = v; break;
@@ -199,6 +205,7 @@ static void note_on(p4_poly_synth_t *s, uint8_t note, float velocity)
     v->phase = 0.0f;
     v->sub_phase = 0.0f;
     v->phase_inc = midi_note_to_freq(note, s->pitch_bend) * s->inv_sr;
+    if (v->phase_inc > 0.45f) v->phase_inc = 0.45f;
     v->stage = ENV_ATTACK;
     float pan = 0.5f + ((float)((int)note - 60) * 0.012f);
     if (pan < 0.2f) pan = 0.2f;
@@ -348,8 +355,12 @@ void IRAM_ATTR p4_poly_synth_render(
     /* Master stereo resonant low-pass filter using ESP-DSP PIE SIMD biquad */
     dsps_biquad_f32(left, left, (int)num_frames, s->biquad_coeffs, s->biquad_w_l);
     dsps_biquad_f32(right, right, (int)num_frames, s->biquad_coeffs, s->biquad_w_r);
+    s->biquad_w_l[0] = flush_denormal(s->biquad_w_l[0]);
+    s->biquad_w_l[1] = flush_denormal(s->biquad_w_l[1]);
+    s->biquad_w_r[0] = flush_denormal(s->biquad_w_r[0]);
+    s->biquad_w_r[1] = flush_denormal(s->biquad_w_r[1]);
 
-    /* Stereo Ping-Pong Delay (PSRAM-backed) */
+    /* Stereo Ping-Pong Delay (PSRAM-backed, soft-clipped feedback loop prevents runaway) */
     if (s->delay_l && s->delay_r && s->delay_mix > 0.01f) {
         size_t d_len = (size_t)(s->delay_time_s * s->sample_rate);
         if (d_len < 64) d_len = 64;
@@ -360,10 +371,10 @@ void IRAM_ATTR p4_poly_synth_render(
 
         for (size_t n = 0; n < num_frames; n++) {
             size_t rpos = (pos + DELAY_MAX_SAMPLES - d_len) % DELAY_MAX_SAMPLES;
-            float dl = s->delay_l[rpos];
-            float dr = s->delay_r[rpos];
-            s->delay_l[pos] = left[n] + dr * fb;
-            s->delay_r[pos] = right[n] + dl * fb;
+            float dl = flush_denormal(s->delay_l[rpos]);
+            float dr = flush_denormal(s->delay_r[rpos]);
+            s->delay_l[pos] = tanhf(left[n] + dr * fb);
+            s->delay_r[pos] = tanhf(right[n] + dl * fb);
             left[n]  += dl * mix;
             right[n] += dr * mix;
             pos++;
@@ -376,15 +387,15 @@ void IRAM_ATTR p4_poly_synth_render(
     float dxl = s->dc_x_l, dyl = s->dc_y_l;
     float dxr = s->dc_x_r, dyr = s->dc_y_r;
     for (size_t n = 0; n < num_frames; n++) {
-        float xl = left[n];
+        float xl = flush_denormal(left[n]);
         float yl = xl - dxl + 0.995f * dyl;
-        dxl = xl; dyl = yl;
-        left[n] = tanhf(yl);
+        dxl = xl; dyl = flush_denormal(yl);
+        left[n] = tanhf(dyl);
 
-        float xr = right[n];
+        float xr = flush_denormal(right[n]);
         float yr = xr - dxr + 0.995f * dyr;
-        dxr = xr; dyr = yr;
-        right[n] = tanhf(yr);
+        dxr = xr; dyr = flush_denormal(yr);
+        right[n] = tanhf(dyr);
     }
     s->dc_x_l = dxl; s->dc_y_l = dyl;
     s->dc_x_r = dxr; s->dc_y_r = dyr;

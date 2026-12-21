@@ -31,6 +31,7 @@ static p4_audio_stats_t s_stats;
 
 static inline float clamp_f32(float x)
 {
+    if (!isfinite(x)) return 0.0f;
     if (x > 1.0f) return 1.0f;
     if (x < -1.0f) return -1.0f;
     return x;
