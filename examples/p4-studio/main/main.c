@@ -155,7 +155,7 @@ static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
     for (int v = 0; v < STUDIO_VOICES; v++) {
         if (s_mpe.voices[v].active) active_cnt++;
     }
-    float voice_scale = (active_cnt > 1) ? (0.42f / sqrtf((float)active_cnt)) : 0.42f;
+    float voice_scale = (active_cnt > 1) ? (0.52f / sqrtf((float)active_cnt)) : 0.52f;
 
     for (size_t i = 0; i < nframes; i++) {
         float ml = 0.0f, mr = 0.0f;
@@ -261,7 +261,7 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
                 p4_ctrl_set_led(CTRL_LOOP_REC, 0);
             }
             break;
-        case CTRL_GAIN:   p4_audio_set_gain(0.80f + v * 2.00f); break;
+        case CTRL_GAIN:   p4_audio_set_gain(1.00f + v * 3.50f); break;
         case CTRL_VOLUME: p4_audio_set_volume((uint8_t)(v * 100.0f)); break;
         default: break;
     }
@@ -430,8 +430,8 @@ void app_main(void)
         { .id = CTRL_LOOP_UNDO, .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "UNDO",     .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_LOOP_REV,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_SWITCH, .group = "Looper", .label = "REV",      .def = 0.0f,  .toggle = true, .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_LOOP_CLR,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "CLEAR",    .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
-        { .id = CTRL_GAIN,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master", .label = "Gain",     .def = 0.42f, .midi_cc = -1, .midi_note = -1 },
-        { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master", .label = "Master",   .def = 0.92f, .midi_cc = 7,  .midi_note = -1 },
+        { .id = CTRL_GAIN,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master", .label = "Gain",     .def = 0.46f, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master", .label = "Master",   .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);
     p4_controls_set_callback(on_ctrl, NULL);
@@ -439,14 +439,14 @@ void app_main(void)
     p4_audio_config_t acfg = {
         .sample_rate = 48000,
         .block_frames = 64,
-        .volume_pct = 92,
+        .volume_pct = 95,
         .enable_speaker_pa = true,
         .enable_audio_in = true, /* Full-duplex ES8311 ADC for 16-band Vocoder */
         .render_cb = studio_render,
         .user_ctx = NULL,
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
-    p4_audio_set_gain(1.65f); /* Sweet spot: loud 1-key lead, clean 4-6 voice chords on speaker */
+    p4_audio_set_gain(2.60f); /* Calibrated live: ~0.65 peak on 1 key, ~0.85 soft-limited on 4-key chords */
     ESP_ERROR_CHECK(p4_audio_start());
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
