@@ -21,8 +21,10 @@ static usb_host_client_handle_t s_client_hdl = NULL;
 static usb_device_handle_t s_dev_hdl = NULL;
 static usb_transfer_t *s_in_xfer = NULL;
 static usb_transfer_t *s_out_xfer = NULL;
-static SemaphoreHandle_t s_out_mux = NULL;
-static SemaphoreHandle_t s_out_done = NULL;
+static uint8_t s_tx_ring[64][4];
+static volatile uint8_t s_tx_head = 0;
+static volatile uint8_t s_tx_tail = 0;
+static volatile bool s_out_busy = false;
 static uint8_t s_midi_iface = 0;
 static uint8_t s_in_ep = 0;
 static uint16_t s_in_mps = 64;
@@ -149,10 +151,36 @@ static void midi_in_transfer_cb(usb_transfer_t *xfer)
     }
 }
 
+static void kick_midi_out_tx(void)
+{
+    if (s_out_busy || !s_dev_hdl || !s_out_xfer || s_dev_gone) return;
+    if (s_tx_tail == s_tx_head) return;
+
+    /* Batch up to out_mps bytes (multiple 4-byte USB-MIDI packets) into one Bulk OUT transfer */
+    size_t max_pkts = s_out_mps / 4u;
+    if (max_pkts == 0) max_pkts = 1;
+    size_t count = 0;
+    while (count < max_pkts && s_tx_tail != s_tx_head) {
+        memcpy(&s_out_xfer->data_buffer[count * 4u], s_tx_ring[s_tx_tail], 4);
+        s_tx_tail = (uint8_t)((s_tx_tail + 1u) & 63u);
+        count++;
+    }
+    if (count == 0) return;
+
+    s_out_xfer->num_bytes = (int)(count * 4u);
+    s_out_busy = true;
+    if (usb_host_transfer_submit(s_out_xfer) != ESP_OK) {
+        s_out_busy = false;
+    } else {
+        s_status.tx_packets += (uint32_t)count;
+    }
+}
+
 static void midi_out_transfer_cb(usb_transfer_t *xfer)
 {
     (void)xfer;
-    if (s_out_done) xSemaphoreGive(s_out_done);
+    s_out_busy = false;
+    kick_midi_out_tx();
 }
 
 static bool find_midi_streaming_endpoints(const usb_config_desc_t *cfg_desc,
@@ -213,6 +241,9 @@ static void close_active_device(void)
     s_status.connected = false;
     s_status.has_out_ep = false;
     s_out_ep = 0;
+    s_out_busy = false;
+    s_tx_head = 0;
+    s_tx_tail = 0;
     s_status.vid = 0;
     s_status.pid = 0;
     s_status.product_name[0] = '\0';
@@ -361,7 +392,7 @@ static void usb_midi_client_task(void *arg)
     }
 
     while (1) {
-        usb_host_client_handle_events(s_client_hdl, pdMS_TO_TICKS(50));
+        usb_host_client_handle_events(s_client_hdl, pdMS_TO_TICKS(4));
 
         while (s_pending_tail != s_pending_head) {
             uint8_t addr = s_pending_addrs[s_pending_tail];
@@ -380,6 +411,8 @@ static void usb_midi_client_task(void *arg)
         }
         if (s_dev_gone) {
             close_active_device();
+        } else {
+            kick_midi_out_tx();
         }
     }
 }
@@ -388,8 +421,9 @@ esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config)
 {
     s_cfg = config ? *config : (p4_usb_midi_config_t)P4_USB_MIDI_CONFIG_DEFAULT();
     memset(&s_status, 0, sizeof(s_status));
-    if (!s_out_mux) s_out_mux = xSemaphoreCreateMutex();
-    if (!s_out_done) s_out_done = xSemaphoreCreateBinary();
+    s_tx_head = 0;
+    s_tx_tail = 0;
+    s_out_busy = false;
 
     usb_host_config_t host_cfg = {
         .skip_phy_setup = false,
@@ -421,25 +455,16 @@ void p4_usb_midi_get_status(p4_usb_midi_status_t *out)
 
 esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4])
 {
-    if (!pkt || !s_dev_hdl || !s_out_xfer || s_dev_gone || !s_out_mux) {
+    if (!pkt || !s_dev_hdl || !s_out_xfer || s_dev_gone) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (xSemaphoreTake(s_out_mux, pdMS_TO_TICKS(50)) != pdTRUE) {
-        return ESP_ERR_TIMEOUT;
+    uint8_t next = (uint8_t)((s_tx_head + 1u) & 63u);
+    if (next == s_tx_tail) {
+        return ESP_ERR_NO_MEM; /* Non-blocking drop if TX queue is full */
     }
-    memcpy(s_out_xfer->data_buffer, pkt, 4);
-    s_out_xfer->num_bytes = 4;
-    xSemaphoreTake(s_out_done, 0);
-    esp_err_t err = usb_host_transfer_submit(s_out_xfer);
-    if (err == ESP_OK) {
-        if (xSemaphoreTake(s_out_done, pdMS_TO_TICKS(100)) != pdTRUE) {
-            err = ESP_ERR_TIMEOUT;
-        } else {
-            s_status.tx_packets++;
-        }
-    }
-    xSemaphoreGive(s_out_mux);
-    return err;
+    memcpy(s_tx_ring[s_tx_head], pkt, 4);
+    s_tx_head = next;
+    return ESP_OK;
 }
 
 esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel)

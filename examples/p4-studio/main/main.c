@@ -184,10 +184,18 @@ static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
     }
 
     if (eng == ENG_VOCODER) {
-        p4_vocoder_process_block(&s_vocoder, p4_audio_in_left(), car_buf, voc_out, nframes);
+        const float *mod_in = p4_audio_in_left();
+        float mod_pk = 0.0f;
         for (size_t i = 0; i < nframes; i++) {
-            out_l[i] = voc_out[i];
-            out_r[i] = voc_out[i];
+            float a = fabsf(mod_in[i]);
+            if (a > mod_pk) mod_pk = a;
+        }
+        p4_vocoder_process_block(&s_vocoder, mod_in, car_buf, voc_out, nframes);
+        /* If no external mic/line-in is plugged in, blend filtered carrier so Vocoder stays audible */
+        float dry_bleed = (mod_pk < 0.002f) ? 0.45f : 0.0f;
+        for (size_t i = 0; i < nframes; i++) {
+            out_l[i] = voc_out[i] + out_l[i] * dry_bleed;
+            out_r[i] = voc_out[i] + out_r[i] * dry_bleed;
         }
     }
 
@@ -279,8 +287,8 @@ static void on_surface_event(const p4_surface_event_t *sev, void *ctx)
 {
     (void)ctx;
     static const uint16_t knob_map[8] = {
-        CTRL_ENGINE, CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF,
-        CTRL_RESO, CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB
+        CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF, CTRL_RESO,
+        CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB, CTRL_GAIN
     };
     if (sev->type == P4_SURF_EVT_KNOB && sev->index < 8) {
         p4_ctrl_set_value(knob_map[sev->index], sev->value, P4_CTRL_SRC_USB_MIDI);
