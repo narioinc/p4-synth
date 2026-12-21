@@ -1,25 +1,46 @@
 ---
 sidebar_position: 2
-title: Real-Time Audio Engine (p4_audio.h)
+title: Audio Engine (p4_audio.h)
 ---
 
-# Real-Time Audio Engine (`p4_audio.h`)
+# Hard-Real-Time Audio Engine (`p4_audio.h`)
 
-`p4_audio` drives the onboard **ES8311** stereo codec over **I2S0** and **I2C0** and runs your synthesizer's DSP render callback on **ESP32-P4 Core 1** at the highest FreeRTOS priority (`configMAX_PRIORITIES - 1`).
+**Header**: [`sdk/layer1/include/p4synth/p4_audio.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_audio.h)  
+**Source**: [`sdk/layer1/audio/p4_audio.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/audio/p4_audio.c) & [`sdk/layer1/audio/es8311_codec.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/audio/es8311_codec.c)
 
-## Hardware & Timing Guarantees
-
-- **Dedicated Core 1 Execution**: Wi-Fi/SDIO (`p4_sdio_link`), USB-MIDI (`p4_usb_midi`), SD card I/O (`p4_sdcard`), and UI rendering all execute on **Core 0**, leaving **Core 1** 100% dedicated to audio rendering.
-- **DMA Block Latency**: Default `64` stereo frames @ `48,000 Hz` = **`1.33 ms`** per block (4 DMA descriptors).
-- **16-Byte Aligned L2 SRAM Work Buffers**: `left[]` and `right[]` passed to your callback live in internal HP L2 SRAM aligned to 16 bytes — directly compatible with **ESP-DSP PIE 128-bit SIMD** vector routines.
-- **Automatic `NaN` & Range Protection**: `p4_audio` clamps every output sample with `isfinite()` protection (`NaN` → `0.0f`, `[-1.0, +1.0]`) before converting to 32-bit signed I2S stereo PCM.
-- **Headphone & Onboard Speaker PA**: Setting `.enable_speaker_pa = true` drives `GPIO53` high to enable the onboard **NS4150B** Class-D speaker amplifier; the 3.5 mm jack's mechanical detect switch automatically mutes the speaker whenever headphones are plugged in.
+`p4_audio.h` owns the ESP32-P4 **Core 1** real-time audio thread (`p4_audio_rt`), the I2S0 32-bit stereo DMA pipeline to the onboard **ES8311** Hi-Fi DAC/ADC, and the **NS4150B** speaker power amplifier (`GPIO53`).
 
 ---
 
-## Data Types & Callback Signature
+## Core 1 DSP Timing & Math Fundamentals
 
-### `p4_audio_render_cb_t`
+For a block of `N` stereo frames at sample rate `Fs` on the 400 MHz ESP32-P4:
+
+```text
+Block Period:            T_block = N / Fs              = 64 / 48000 = 1.333 ms
+CPU Cycle Budget / Block: cycles = (400,000,000 * N) / Fs = 533,333 cycles
+```
+
+All stereo float32 buffers (`left`, `right`, `in_left`, `in_right`) are allocated in internal HP L2 SRAM with `DRAM_ATTR __attribute__((aligned(16)))` so **ESP-DSP PIE 128-bit SIMD** vector loads (`q0..q7`, 4 × `float32` per cycle) never fault or stall on PSRAM cache misses.
+
+---
+
+## Configuration & Telemetry Types
+
+### `p4_audio_config_t`
+
+| Field | Type & Valid Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `sample_rate` | `uint32_t` (`48000` or `44100`) | Sets the Nyquist limit (`Fs / 2 = 24 kHz` or `22.05 kHz`) and programs I2S0 master clock `MCLK = 256 * Fs` (`12.288 MHz` or `11.2896 MHz`) for the ES8311 internal fractional PLL. Use `48000` for native Layer 1 synths and `44100` for bit-exact Layer 2 FM-1 parity. |
+| `block_frames` | `uint16_t` (`32`, `64`, or `128`, `<= 128`) | Controls the latency-vs-overhead tradeoff. `64` frames yields `1.33 ms` latency per DMA descriptor (`4` descriptors = `5.33 ms` total pipeline) while amortizing per-block filter coefficient updates and PIE SIMD loop setup over 16 four-wide vector iterations. |
+| `volume_pct` | `uint8_t` (`0..100`) | Maps linearly to the ES8311's 8-bit logarithmic DAC attenuator (`0x00` = `-95.5 dB` mute, `0xBF` = `0.0 dB` full-scale). Keeping the digital audio path at `[-1.0, +1.0]` and attenuating in the ES8311 preserves full 24-bit dynamic range and minimizes quantization noise floor. |
+| `enable_speaker_pa` | `bool` | Drives `GPIO53` HIGH to wake the onboard **NS4150B** Class-D speaker amp. On Waveshare Rev 1.2, plugging a 3.5 mm TRS headset physically opens the jack detect switch and hardware-mutes the speaker automatically. |
+| `enable_audio_in` | `bool` | When `true`, allocates a full-duplex I2S0 RX DMA channel on `GPIO11` (`I2S DIN`) synchronized to the exact same BCLK/LRCK/MCLK clock domain as TX — eliminating sample-rate drift for live vocoders, guitar FX, and samplers. |
+| `render_cb` | `p4_audio_render_cb_t` | Function pointer invoked once per DMA block on Core 1. Must be `IRAM_ATTR`-safe, non-blocking, and free of heap allocations. |
+| `user_ctx` | `void *` | Opaque pointer to the synth's engine state struct passed untouched into every `render_cb` call, avoiding global singletons when running multiple engines. |
+
+### `p4_audio_render_cb_t` Callback Arguments
+
 ```c
 typedef void (*p4_audio_render_cb_t)(
     float *left,
@@ -30,101 +51,95 @@ typedef void (*p4_audio_render_cb_t)(
     void *user_ctx
 );
 ```
-Executed on Core 1 for every DMA block.
-- `left`, `right`: Zero-initialized stereo output buffers of length `num_frames` (16-byte aligned in internal SRAM).
-- `events`, `num_events`: Up to 64 events popped lock-free from Core 0 since the previous block.
-- **Hard Real-Time Rules**: Never call `malloc`/`free`, `printf`/`ESP_LOG*`, file I/O, or blocking mutexes inside this callback.
 
-### `p4_audio_config_t`
-```c
-typedef struct {
-    uint32_t sample_rate;         /* 48000 or 44100 Hz */
-    uint16_t block_frames;        /* 32, 64, or 128 frames (max P4_AUDIO_MAX_BLOCK_FRAMES) */
-    uint8_t volume_pct;           /* Initial ES8311 DAC volume 0..100 */
-    bool enable_speaker_pa;       /* true = enable NS4150B speaker PA on GPIO53 */
-    p4_audio_render_cb_t render_cb;
-    void *user_ctx;
-} p4_audio_config_t;
-```
-
-### `p4_audio_stats_t`
-```c
-typedef struct {
-    float cpu_load_pct;     /* Instantaneous % of 400 MHz block cycle budget used */
-    float cpu_peak_pct;     /* High-water mark DSP CPU load (%) */
-    float peak_l;           /* Left channel block peak (0.0..1.0) */
-    float peak_r;           /* Right channel block peak (0.0..1.0) */
-    uint32_t blocks_rendered;
-    uint32_t xruns;         /* I2S DMA underrun / timeout counter */
-    uint32_t sample_rate;
-    uint16_t block_frames;
-} p4_audio_stats_t;
-```
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `left` | `float *` (16-byte aligned, `[-1.0, +1.0]`) | Pre-zeroed left-channel output buffer of length `num_frames`. Normalized float32 lets filters, oscillators, and mixers operate without fixed-point scaling overflow; `p4_audio.c` clamps `NaN`/`Inf` (`isfinite()`) and scales by `2147483520.0f` into signed 32-bit I2S words. |
+| `right` | `float *` (16-byte aligned, `[-1.0, +1.0]`) | Pre-zeroed right-channel output buffer for true stereo panning, ping-pong delays, and FDN reverbs. |
+| `num_frames` | `size_t` (`32`, `64`, or `128`) | Exact number of stereo sample frames to synthesize in this callback invocation. Always loop `0 .. num_frames - 1` rather than hardcoding `64` so the synth stays portable across latency configurations. |
+| `events` | `const p4_event_t *` | Contiguous array of up to `64` MIDI/control events atomically drained from the Core 0 → Core 1 SPSC ring buffer at the start of this block. Processing them here guarantees zero mutex contention with Core 0. |
+| `num_events` | `size_t` (`0..64`) | Number of valid entries in `events` for this block. |
+| `user_ctx` | `void *` | The `user_ctx` pointer registered in `p4_audio_config_t`. |
 
 ---
 
-## Function Reference
+## Function-Level API Reference
 
 ### `p4_audio_init()`
 ```c
 esp_err_t p4_audio_init(const p4_audio_config_t *config);
 ```
-Configures I2S0 in standard Philips 32-bit stereo master mode (`MCLK = 256 × Fs`), initializes the ES8311 codec over I2C0 (`0x18`), sets initial DAC volume, and configures `GPIO53` (`NS4150B` PA).
-- **Returns**: `ESP_OK`, or `ESP_ERR_INVALID_ARG` / I2C error if ES8311 is unreachable.
+Initializes I2S0 master clocks, DMA descriptors, and the ES8311 codec over I2C0 (`0x18`).
 
-### `p4_audio_start()` / `p4_audio_stop()`
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `config` | `const p4_audio_config_t *` (non-NULL) | Supplies sample rate, DMA block size, codec volume, PA/line-in flags, and render callback. Validated for `1 <= block_frames <= P4_AUDIO_MAX_BLOCK_FRAMES` before allocating DMA channels so out-of-bounds buffer writes are impossible. |
+
+- **Returns**: `ESP_OK`, `ESP_ERR_INVALID_ARG`, or I2C/I2S driver error.
+- **Execution Context**: Core 0 startup only (before `p4_audio_start()`).
+
+---
+
+### `p4_audio_start()` & `p4_audio_stop()`
 ```c
 esp_err_t p4_audio_start(void);
 esp_err_t p4_audio_stop(void);
 ```
-Spawns (`p4_audio_rt`, 8 KB stack, Core 1, max priority) or stops the Core 1 audio rendering task.
+Spawns or stops the Core 1 real-time task (`p4_audio_rt`, 8 KB stack, `configMAX_PRIORITIES - 1`, pinned strictly to Core 1 so Core 0 Wi-Fi/SDIO/USB interrupts can never preempt audio synthesis). No parameters.
+
+---
 
 ### `p4_audio_set_volume()`
 ```c
 esp_err_t p4_audio_set_volume(uint8_t volume_pct);
 ```
-Updates the ES8311 hardware DAC volume register (`0..100` mapped cleanly to `-95.5 dB .. 0 dB`). Safe to call from Core 0 control callbacks.
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `volume_pct` | `uint8_t` (`0..100`) | Sets the ES8311 hardware DAC volume register over I2C (`0` = muted, `100` = `0 dB`). Controlling master loudness in the DAC rather than multiplying float32 samples by a tiny gain preserves full 24-bit SNR at low listening volumes. |
+
+- **Thread Safety**: Safe to call from Core 0 control callbacks; **never** call from Core 1 `render_cb` (uses I2C).
+
+---
 
 ### `p4_audio_set_speaker_pa()`
 ```c
 esp_err_t p4_audio_set_speaker_pa(bool enable);
 ```
-Dynamically enables or mutes the onboard NS4150B speaker amplifier (`GPIO53`).
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `enable` | `bool` | Drives `GPIO53` (`1` = NS4150B speaker amplifier enabled, `0` = shutdown/low-power mute). Useful for silent headphone-only studio modes or click-free power transitions. |
+
+---
 
 ### `p4_audio_post_event()`
 ```c
 bool p4_audio_post_event(const p4_event_t *evt);
 ```
-Lock-free push of a MIDI or control event from Core 0 into Core 1's 256-slot SPSC event queue.
-- **Returns**: `true` if queued, `false` if the queue is full.
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `evt` | `const p4_event_t *` (non-NULL) | Event struct copied by value into the 256-slot lock-free SPSC ring buffer (`p4_ringbuf.h`). Copying by value ensures Core 0 can immediately reuse stack memory while Core 1 reads safely on the next 1.33 ms audio block boundary. |
+
+- **Returns**: `true` if enqueued, `false` if the 256-slot queue is full.
+
+---
 
 ### `p4_audio_get_stats()`
 ```c
 void p4_audio_get_stats(p4_audio_stats_t *out);
 ```
-Copies the latest `p4_audio_stats_t` snapshot for UI rendering and WebSocket telemetry.
 
-### Full-Duplex ES8311 Line-In / Mic Capture (`enable_audio_in`)
-Set `audio_cfg.enable_audio_in = true` to enable the ES8311 ADC on `I2S DIN = GPIO11` alongside DAC output. Inside your Core 1 `render_cb`, read the current block's 16-byte aligned stereo float32 input buffers directly:
-```c
-const float *in_l = p4_audio_in_left();
-const float *in_r = p4_audio_in_right();
-```
-Ideal for live sampling, vocoding, and guitar/line-in stereo FX processing.
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `out` | `p4_audio_stats_t *` (non-NULL) | Destination struct receiving `cpu_load_pct` (measured via RISC-V `esp_cpu_get_cycle_count()` divided by `block_budget_cycles`), `cpu_peak_pct`, stereo peak levels `peak_l`/`peak_r`, `blocks_rendered`, and DMA `xruns`. |
 
 ---
 
-## Complete C Usage Example
-
+### `p4_audio_in_left()` & `p4_audio_in_right()`
 ```c
-static void IRAM_ATTR my_synth_cb(float *l, float *r, size_t n,
-                                  const p4_event_t *ev, size_t nev, void *ctx)
-{
-    my_state_t *st = (my_state_t *)ctx;
-    for (size_t e = 0; e < nev; e++) {
-        if (ev[e].type == P4_EVT_NOTE_ON)  trigger_voice(st, ev[e].id, ev[e].value);
-        if (ev[e].type == P4_EVT_NOTE_OFF) release_voice(st, ev[e].id);
-    }
-    render_voices(st, l, r, n);
-}
+const float *p4_audio_in_left(void);
+const float *p4_audio_in_right(void);
 ```
+Returns pointers to the current block's 16-byte aligned ES8311 ADC stereo float32 input buffers (`[-1.0, +1.0]`, scaled by `1 / 2^31` from 32-bit I2S RX words). Valid inside Core 1 `render_cb` when `enable_audio_in == true`.

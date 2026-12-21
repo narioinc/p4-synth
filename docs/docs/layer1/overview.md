@@ -7,6 +7,11 @@ title: Layer 1 SDK Overview (p4synth.h)
 
 The **Layer 1 Native SDK** (`sdk/layer1`) is a modular C/C++20 ESP-IDF component that exposes the full hardware capabilities of the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)** for building ultra-low-latency, multi-track synthesizers.
 
+Use the dedicated **Layer 1 SDK** sidebar on the left to inspect every module's per-argument DSP, mathematical, and hardware rationale:
+- **Audio & DSP Core**: [Audio Engine (`p4_audio.h`)](./audio-engine) • [Lock-Free Ring Buffer (`p4_ringbuf.h`)](./ringbuf-events) • [ESP-DSP Poly Synth (`p4_dsp.h`)](./dsp-poly)
+- **Controls, Display & Touch**: [Control Surface & Widgets (`p4_controls.h`)](./controls-widgets) • [Physical Hardware Wiring](./controls-hardware) • [Display & Sinks (`p4_display.h`)](./display-graphics) • [Touch Input (`p4_touch.h`)](./touch-input)
+- **MIDI, Storage & System**: [USB-MIDI & TRS UART MIDI](./usb-midi) • [microSD & Tape Recorder (`p4_sdcard.h`)](./sdcard-storage) • [4-Bit SDIO Link (`p4_sdio_link.h`)](./sdio-link) • [Multi-Slot Launcher & OTA (`p4_ota.h`)](./multi-slot-ota) • [Starter CLI & Examples](./starter-and-examples)
+
 ## Header Map
 
 | Header | Subsystem | Primary Responsibility |

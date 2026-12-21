@@ -1,120 +1,66 @@
 ---
-sidebar_position: 8
-title: USB-MIDI 1.0 Host (p4_usb_midi.h)
+sidebar_position: 9
+title: USB-MIDI & TRS UART MIDI
 ---
 
-# Class-Compliant USB-MIDI 1.0 Host (`p4_usb_midi.h`)
+# USB-MIDI 1.0 Host & TRS UART MIDI (`p4_usb_midi.h` & `p4_uart_midi.h`)
 
-`p4_usb_midi` implements a zero-configuration, class-compliant **USB-MIDI 1.0 Host** on the ESP32-P4 USB-HS OTG port, engineered specifically for the **Waveshare ESP32-P4-WIFI6-DEV-KIT Rev 1.2 CH334 hub**.
+**Headers**: [`p4_usb_midi.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_usb_midi.h) • [`p4_uart_midi.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_uart_midi.h)  
+**Sources**: [`p4_usb_midi.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_usb_midi.c) • [`p4_uart_midi.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_uart_midi.c)
 
-## Rev 1.2 Hardware Setup & CH334 FS-Hub Fix
-
-1. Set the yellow USB mode jumper on the board to **`DEVICE`**.
-2. Plug any class-compliant USB-MIDI 1.0 controller (verified live with the **Akai MPK Mini Mk4**) into the **top USB-A port furthest from the Ethernet jack**.
-3. Internally, `p4_usb_midi.c` calls `usb_dwc_ll_hcfg_set_fsls_supp_only()` before powering the root port so the CH334 hub enumerates in Full-Speed mode — completely avoiding High-Speed Transaction Translator (TT) stalls on Full-Speed MIDI controllers.
+`p4_usb_midi` turns the Waveshare ESP32-P4-WIFI6-DEV-KIT USB-A port into a **class-compliant USB-MIDI 1.0 Host** (verified with **Akai MPK Mini Mk4**). To work reliably behind the onboard CH334 USB hub without a Split Transaction Translator (TT), `p4_usb_midi_start()` forces DWC2 Full/Low-Speed mode (`usb_dwc_ll_hcfg_set_fsls_supp_only()`), holds VBUS off for 80 ms on warm resets, clears Bulk IN/OUT endpoint halts/toggles on attach, and automatically recovers stalled transfers.
 
 ---
 
-## Data Types
-
-### `p4_usb_midi_status_t`
-```c
-typedef struct {
-    bool     connected;
-    uint16_t vid;
-    uint16_t pid;
-    char     product_name[64]; /* e.g., "MPK mini IV" */
-    uint32_t rx_packets;       /* Total 4-byte USB-MIDI packets decoded */
-} p4_usb_midi_status_t;
-```
-
-### `p4_usb_midi_event_cb_t`
-```c
-typedef void (*p4_usb_midi_event_cb_t)(
-    const p4_event_t *evt,
-    const uint8_t raw_packet[4],
-    void *user_ctx
-);
-```
-Invoked on Core 0 for every decoded USB-MIDI 1.0 packet (in addition to automatic lock-free forwarding to Core 1 when `forward_to_audio == true`).
-
-### `p4_usb_midi_config_t`
-```c
-typedef struct {
-    bool forward_to_audio;          /* true = auto-post to p4_audio_post_event() */
-    p4_usb_midi_event_cb_t event_cb;
-    void *user_ctx;
-} p4_usb_midi_config_t;
-
-#define P4_USB_MIDI_CONFIG_DEFAULT() { \
-    .forward_to_audio = true,          \
-    .event_cb = NULL,                  \
-    .user_ctx = NULL,                  \
-}
-```
-
----
-
-## Function Reference
+## 1. USB-MIDI 1.0 Host (`p4_usb_midi.h`)
 
 ### `p4_usb_midi_start()`
 ```c
 esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config);
 ```
-Installs the ESP-IDF USB Host library with hub support, spawns the USB daemon and MIDI client tasks on Core 0, automatically claims the first `Audio / MIDIStreaming` (`Class=0x01, SubClass=0x03`) Bulk-IN endpoint, and handles hot-plug / disconnect seamlessly.
+
+| Field in `config` | Type & Default | Logical / Mathematical Need |
+| :--- | :--- | :--- |
+| `forward_to_audio` | `bool` (`true`) | Automatically posts decoded `p4_event_t` messages (with 7-bit velocity/CC normalized to `val / 127.0f` and 14-bit pitch bend mapped to `(val14 - 8192) / 8192.0f`) into Core 1's lock-free `p4_audio_post_event()` queue. |
+| `event_cb` | `p4_usb_midi_event_cb_t` | Optional Core 0 hook `(const p4_event_t *evt, const uint8_t raw_packet[4], void *ctx)` for routing MIDI CCs to `p4_controls_handle_midi_cc()`, logging, or feeding raw 4-byte USB-MIDI packets into Layer 2 FM-1 firmwares. |
+| `user_ctx` | `void *` | Opaque context pointer forwarded into `event_cb`. |
 
 ### `p4_usb_midi_get_status()`
 ```c
 void p4_usb_midi_get_status(p4_usb_midi_status_t *out);
 ```
-Copies the current connection state, VID/PID, USB product string, and packet counter.
 
----
-
-## Supported USB-MIDI CIN Messages
-
-| CIN | MIDI Message | Mapped `p4_event_t` |
+| Parameter | Type & Range | Logical Need |
 | :--- | :--- | :--- |
-| `0x08` | Note Off | `P4_EVT_NOTE_OFF` |
-| `0x09` | Note On (`vel == 0` → Note Off) | `P4_EVT_NOTE_ON` / `P4_EVT_NOTE_OFF` |
-| `0x0A` | Poly Aftertouch | `P4_EVT_POLY_AFTERTOUCH` |
-| `0x0B` | Control Change | `P4_EVT_CC` |
-| `0x0C` | Program Change | `P4_EVT_PROGRAM_CHANGE` |
-| `0x0D` | Channel Pressure | `P4_EVT_CHANNEL_PRESSURE` |
-| `0x0E` | Pitch Bend (14-bit) | `P4_EVT_PITCH_BEND` (`-1.0..+1.0`) |
-| `0x0F` | Realtime (`F8`/`FA`/`FB`/`FC`) | `P4_EVT_CLOCK` / `START` / `CONTINUE` / `STOP` |
+| `out` | `p4_usb_midi_status_t *` | Receives `connected`, `has_out_ep`, `vid`, `pid`, ASCII `product_name`, `rx_packets`, and `tx_packets` for UI status badges and diagnostics. |
 
----
+### USB-MIDI Output & SysEx Functions
 
-## USB-MIDI Output & SysEx (`p4_usb_midi.h`)
-
-`p4_usb_midi` automatically claims the controller's Bulk-OUT endpoint (when present) for MIDI Clock, Transport, CC LED feedback, and SysEx:
-
-| Function | Description |
+| Function | Parameters & Protocol / Mathematical Need |
 | :--- | :--- |
-| `esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4])` | Sends a raw 4-byte USB-MIDI 1.0 Event Packet. |
-| `esp_err_t p4_usb_midi_send_note_on(ch, note, vel)` | Sends Note On (`0x90 \| ch`). |
-| `esp_err_t p4_usb_midi_send_note_off(ch, note, vel)` | Sends Note Off (`0x80 \| ch`). |
-| `esp_err_t p4_usb_midi_send_cc(ch, cc, value)` | Sends Control Change (`0xB0 \| ch`). |
-| `esp_err_t p4_usb_midi_send_realtime(status_byte)` | Sends single-byte realtime (`0xF8` Clock, `0xFA` Start, `0xFC` Stop). |
-| `esp_err_t p4_usb_midi_send_sysex(data, len)` | Automatically fragments arbitrary SysEx payloads into USB-MIDI CIN `0x04`–`0x07` packets. |
+| `p4_usb_midi_send_packet(const uint8_t pkt[4])` | `pkt[4]`: Standard USB-MIDI 1.0 32-bit Event Packet (`[cable<<4 \| CIN, status, d1, d2]`). Protected by `s_out_mux` mutex and `s_out_done` completion semaphore (100 ms timeout) so multiple Core 0 tasks can transmit safely. |
+| `p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel)` | `ch` (`0..15`), `note` (`0..127`), `vel` (`0..127`). Encodes CIN `0x09`, status `0x90 \| (ch & 0x0F)`, masking data bytes with `0x7F` to preserve MIDI framing bit 7 = 0. |
+| `p4_usb_midi_send_note_off(uint8_t ch, uint8_t note, uint8_t vel)` | `ch` (`0..15`), `note` (`0..127`), `vel` (`0..127`). Encodes CIN `0x08`, status `0x80 \| (ch & 0x0F)`. |
+| `p4_usb_midi_send_cc(uint8_t ch, uint8_t cc, uint8_t value)` | `ch` (`0..15`), `cc` (`0..127`), `value` (`0..127`). Encodes CIN `0x0B` for controller LED/parameter feedback. |
+| `p4_usb_midi_send_realtime(uint8_t status_byte)` | `status_byte`: `0xF8` (24 PPQN MIDI Clock), `0xFA` (Start), `0xFB` (Continue), `0xFC` (Stop). Encodes CIN `0x0F`. |
+| `p4_usb_midi_send_sysex(const uint8_t *data, size_t len)` | `data` (starting with `0xF0`, ending with `0xF7`), `len` (`>= 1`). Automatically segments arbitrary payloads into 3-byte continuation packets (CIN `0x04`) and final 1/2/3-byte end packets (CIN `0x05`/`0x06`/`0x07`) per USB-MIDI 1.0 spec Table 4-1. |
 
 ---
 
-## Hardware TRS / DIN UART MIDI (`p4_uart_midi.h`)
+## 2. Hardware TRS / DIN UART MIDI (`p4_uart_midi.h`)
 
-**Header**: `sdk/layer1/include/p4synth/p4_uart_midi.h`  
-**Source**: `sdk/layer1/midi/p4_uart_midi.c`
-
-Adds standard **31,250-baud 8N1** hardware MIDI IN & OUT on any ESP32-P4 UART TX/RX pins, with full running-status decoding forwarded directly to Core 1 `p4_audio_post_event()`:
-
+### `p4_uart_midi_start()`
 ```c
-p4_uart_midi_config_t trs = {
-    .uart_num = UART_NUM_1,
-    .tx_gpio = 20, .rx_gpio = 21,
-    .forward_to_audio = true,
-};
-p4_uart_midi_start(&trs);
-p4_uart_midi_send_clock();
+esp_err_t p4_uart_midi_start(const p4_uart_midi_config_t *cfg);
 ```
 
+| Field in `cfg` | Type & Range | Hardware / Logical Need |
+| :--- | :--- | :--- |
+| `uart_num` | `int` (`UART_NUM_1` or `UART_NUM_2`) | Selects the ESP32-P4 UART peripheral configured at exact MIDI standard **31,250 baud**, 8N1, no flow control (avoid `UART_NUM_0` which is the USB console). |
+| `tx_gpio` / `rx_gpio` | `int` (`-1` to disable direction) | Physical GPIOs connected to a 3.5 mm TRS Type-A or 5-pin DIN optocoupler circuit. Spawns `p4_uart_midi` RX task on Core 0 only when `rx_gpio >= 0`. |
+| `forward_to_audio` | `bool` | Posts parsed running-status MIDI messages directly into Core 1 `p4_audio_post_event()`. |
+| `cb` / `user_ctx` | `p4_uart_midi_cb_t`, `void *` | Optional Core 0 callback for every parsed UART MIDI event. |
+
+### UART MIDI Transmit Helpers
+- `p4_uart_midi_send_bytes(const uint8_t *data, size_t len)`: Transmits raw bytes over the configured UART TX pin.
+- `p4_uart_midi_send_note_on(ch, note, vel)` / `send_note_off(ch, note, vel)` / `send_cc(ch, cc, val)` / `send_clock()`: Zero-allocation 1-to-3-byte MIDI 1.0 transmitters.

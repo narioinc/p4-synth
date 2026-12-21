@@ -1,58 +1,86 @@
 ---
 sidebar_position: 4
-title: ESP-DSP Poly Synth (p4_dsp.h)
+title: ESP-DSP & Poly Synth (p4_dsp.h)
 ---
 
-# ESP-DSP Polyphonic Synth (`p4_dsp.h`)
+# ESP-DSP Polyphonic Synthesizer (`p4_dsp.h`)
 
-`p4_dsp.h` provides a ready-to-use **16-voice polyphonic PolyBLEP virtual analog synthesizer** accelerated with **ESP-DSP PIE 128-bit SIMD** (`dsps_mulc_f32`, `dsps_add_f32`, `dsps_biquad_f32`) plus a **PSRAM-backed Stereo Ping-Pong Delay** and DC blocker.
+**Header**: [`sdk/layer1/include/p4synth/p4_dsp.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_dsp.h)  
+**Source**: [`sdk/layer1/dsp/p4_dsp_poly.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/dsp/p4_dsp_poly.c)
 
-## Features
-- **16 Polyphonic Voices** (`P4_POLY_MAX_VOICES = 16`) with automatic quietest-voice stealing and note-spread stereo panning.
-- **Anti-Aliased PolyBLEP Oscillators**: Sawtooth, Square, Triangle, Sine + detuned Sub-Oscillator.
-- **PIE SIMD Master Resonant Low-Pass Biquad**: `dsps_biquad_gen_lpf_f32()` + `dsps_biquad_f32()` modulated by a block-rate LFO.
-- **PSRAM Stereo Ping-Pong Delay**: 0.75 s (`36,000` samples @ 48 kHz) per channel with soft-clipped (`tanhf`) feedback loop to prevent runaway oscillation.
-- **Production DSP Hardening**: Anti-denormal flushing (`< 1e-18f` → `0.0f`), `NaN` protection on biquad state registers and DC blockers, and Nyquist phase-increment clamping (`<= 0.45`).
+`p4_dsp.h` provides a ready-to-use **16-voice polyphonic virtual-analog synthesizer** backed by **ESP-DSP** PIE 128-bit SIMD math, band-limited **PolyBLEP** oscillators, a stability-clamped **Chamberlin State-Variable Filter (SVF)**, exponential ADSR envelopes, LFO modulation, and a stereo ping-pong delay line.
 
-## Canonical Control IDs
+---
 
-| Macro | ID | Default MIDI CC | Parameter |
+## Core DSP Mathematics Inside `p4_dsp_poly.c`
+
+1. **MIDI Note to Frequency**:
+   ```text
+   f(n) = 440.0 * 2^((n - 69 + bend_semitones) / 12.0)
+   dphi = f(n) / Fs    (clamped <= 0.45 to stay below Nyquist and avoid PolyBLEP div-by-zero)
+   ```
+2. **PolyBLEP Anti-Aliasing Residual**:
+   At waveform discontinuities (`phi < dphi` or `phi > 1 - dphi`), a 2nd-order polynomial step correction is subtracted from naive Sawtooth and Square waves:
+   ```text
+   if (phi < dphi):       t = phi / dphi;         residual =  t + t - t*t - 1.0
+   if (phi > 1.0 - dphi): t = (phi - 1.0) / dphi; residual =  t*t + t + t + 1.0
+   ```
+   This suppresses harsh aliasing harmonics by ~25 dB at minimal CPU cost.
+3. **Chamberlin SVF Stability Clamping**:
+   ```text
+   f_svf = 2.0 * sin(PI * fc / Fs),   q = 1.0 / Q
+   ```
+   Chamberlin's 2-integrator SVF diverges when `f_svf >= 1.0`. `p4_dsp_poly.c` clamps `f_svf <= 0.85` and `q >= 0.12`, flushes subnormal states (`|x| < 1e-20f -> 0`), and resets `lp`/`bp` integrators on voice re-trigger so the filter can never blow up to `NaN`.
+4. **Stereo Ping-Pong Delay Limiting**:
+   Feedback loops pass through `tanhf()` soft saturation so high feedback values (`> 0.85`) self-oscillate musically instead of clipping or overflowing.
+
+---
+
+## Canonical Control IDs (`P4_POLY_CTRL_*`)
+
+| ID | Constant | Normalized `0..1` Mapping | Default MIDI CC |
 | :--- | :--- | :--- | :--- |
-| `P4_POLY_CTRL_WAVEFORM` | `100` | CC 70 | 0..1 → Saw / Square / Tri / Sine |
-| `P4_POLY_CTRL_SUB_MIX` | `101` | CC 75 | Sub-oscillator mix |
-| `P4_POLY_CTRL_DETUNE` | `102` | CC 76 | Sub/unison detune |
-| `P4_POLY_CTRL_CUTOFF` | `103` | CC 74 | Master biquad cutoff |
-| `P4_POLY_CTRL_RESONANCE` | `104` | CC 71 | Filter Q (`0.707 .. 4.5`) |
-| `P4_POLY_CTRL_ATTACK` | `105` | CC 73 | Amp attack (`2 ms .. 1.2 s`) |
-| `P4_POLY_CTRL_DECAY` | `106` | CC 77 | Amp decay (`20 ms .. 1.5 s`) |
-| `P4_POLY_CTRL_SUSTAIN` | `107` | CC 78 | Amp sustain (`0 .. 1`) |
-| `P4_POLY_CTRL_RELEASE` | `108` | CC 72 | Amp release (`20 ms .. 2.0 s`) |
-| `P4_POLY_CTRL_LFO_RATE` | `109` | CC 79 | Filter LFO rate (`0.3 .. 14.3 Hz`) |
-| `P4_POLY_CTRL_LFO_DEPTH` | `110` | CC 1 | Filter LFO depth |
-| `P4_POLY_CTRL_DELAY_TIME` | `111` | CC 91 | Ping-pong delay time (`50 .. 700 ms`) |
-| `P4_POLY_CTRL_DELAY_FB` | `112` | CC 92 | Feedback (`0 .. 0.80`) |
-| `P4_POLY_CTRL_DELAY_MIX` | `113` | CC 93 | Wet mix (`0 .. 0.75`) |
-| `P4_POLY_CTRL_VOLUME` | `114` | CC 7 | Master ES8311 DAC volume |
+| `100` | `P4_POLY_CTRL_WAVEFORM` | `0.00–0.24` Saw, `0.25–0.49` Square, `0.50–0.74` Tri, `0.75–1.0` Sine | — |
+| `101` | `P4_POLY_CTRL_SUB_MIX` | `-1` octave sub-oscillator gain (`0..1`) | — |
+| `102` | `P4_POLY_CTRL_DETUNE` | Sub/unison pitch spread (`0..±15` cents) | — |
+| `103` | `P4_POLY_CTRL_CUTOFF` | Exponential cutoff (`80 Hz .. 12 kHz`) | `CC 74` |
+| `104` | `P4_POLY_CTRL_RESONANCE` | Filter Q (`0.7 .. 8.0`) | `CC 71` |
+| `105–108` | `ATTACK` / `DECAY` / `SUSTAIN` / `RELEASE` | Exponential ADSR envelope times & sustain level | — |
+| `109–110` | `LFO_RATE` / `LFO_DEPTH` | Sine LFO frequency (`0.1..15 Hz`) & filter/pitch depth | `CC 1` |
+| `111–113` | `DELAY_TIME` / `DELAY_FB` / `DELAY_MIX` | Stereo ping-pong delay (`40..800 ms`), feedback, wet mix | — |
+| `114` | `P4_POLY_CTRL_VOLUME` | Master output gain (`0..1`) | `CC 7` |
 
-## Function Reference
+---
 
-### `p4_poly_synth_default()`
-```c
-p4_poly_synth_t *p4_poly_synth_default(void);
-```
-Returns the static 16-byte-aligned internal DRAM instance of `p4_poly_synth_t`.
+## Function-Level API Reference
 
 ### `p4_poly_synth_init()`
 ```c
 void p4_poly_synth_init(p4_poly_synth_t *synth, uint32_t sample_rate);
 ```
-Zeroes voice states, allocates the stereo ping-pong delay lines in 32 MB PSRAM, initializes default patch values, and computes initial biquad filter coefficients.
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `synth` | `p4_poly_synth_t *` (non-NULL) | Pointer to the synth state instance to zero-initialize, reset all 16 voice envelopes/SVF integrators, and set musical default parameters. |
+| `sample_rate` | `uint32_t` (`44100` or `48000`) | Sets `inv_sr = 1.0f / sample_rate` used for every oscillator phase increment, SVF cutoff coefficient, ADSR time constant, and delay line sample tap length. |
+
+---
+
+### `p4_poly_synth_default()`
+```c
+p4_poly_synth_t *p4_poly_synth_default(void);
+```
+Returns a pointer to the SDK's pre-allocated static `p4_poly_synth_t` singleton (placed in internal SRAM for fast Core 1 cache hits). No parameters.
+
+---
 
 ### `p4_poly_synth_register_controls()`
 ```c
 void p4_poly_synth_register_controls(void);
 ```
-Registers all 15 canonical `P4_POLY_CTRL_*` parameters into `p4_controls` with their default MIDI CC bindings and Web UI groups (`Osc`, `Filter`, `Env`, `Mod`, `FX`, `Master`).
+Registers all 15 `P4_POLY_CTRL_*` parameters with `p4_controls` (`p4_ctrl_register()`) so they immediately appear as rotary knobs and faders in `http://p4-synth.local` and respond to standard MIDI CCs (`CC 1`, `CC 7`, `CC 71`, `CC 74`). No parameters.
+
+---
 
 ### `p4_poly_synth_render()`
 ```c
@@ -65,4 +93,11 @@ void p4_poly_synth_render(
     void *user_ctx
 );
 ```
-Drop-in `p4_audio_render_cb_t` implementation. Pass `p4_poly_synth_default()` as `user_ctx` in `p4_audio_config_t`.
+Matches `p4_audio_render_cb_t` directly so it can be passed straight into `p4_audio_config_t.render_cb`.
+
+| Parameter | Type & Range | DSP / Mathematical / Logical Need |
+| :--- | :--- | :--- |
+| `left` / `right` | `float *` (16-byte aligned) | Output stereo buffers accumulating all active polyphonic voices and stereo ping-pong delay wet signal. |
+| `num_frames` | `size_t` (`32..128`) | Number of stereo frames to render for the current DMA block. |
+| `events` / `num_events` | `const p4_event_t *`, `size_t` | Block event batch processed before sample synthesis (triggers voice allocation/stealing on `NOTE_ON`, release on `NOTE_OFF`, pitch bend, and parameter updates on `P4_EVT_CTRL_VALUE`). |
+| `user_ctx` | `void *` | Pointer to `p4_poly_synth_t *` (falls back to `p4_poly_synth_default()` if `NULL`). |

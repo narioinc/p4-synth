@@ -1,51 +1,82 @@
 ---
-sidebar_position: 10
-title: C6 SDIO Link & Virtual Display (p4_sdio_link.h)
+sidebar_position: 11
+title: 4-Bit SDIO Companion Link (p4_sdio_link.h)
 ---
 
-# ESP32-C6 4-Bit SDIO Link (`p4_sdio_link.h`)
+# 4-Bit SDIO Companion Link (`p4_sdio_link.h`)
 
-`p4_sdio_link` manages the **4-bit SDIO Host transport** (`SDMMC_HOST_SLOT_1`, `GPIO14–19`, `RST=GPIO54`, **10 MHz / 40 Mbps**, `4096`-byte frames) connecting the ESP32-P4 to the onboard ESP32-C6 Wi-Fi 6 Web UI co-processor.
+**Header**: [`sdk/layer1/include/p4synth/p4_sdio_link.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_sdio_link.h) • [`p4_link_proto.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/common/p4_link_proto.h)  
+**Source**: [`sdk/layer1/net/p4_sdio_link.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/net/p4_sdio_link.c)
 
-## What `p4_sdio_link_start()` Automates
-1. Resets the ESP32-C6 cleanly via `GPIO54` and initializes the 4-bit ESSL SDIO slave link.
-2. Registers the `"virtual_web_c6"` sink into `p4_display`.
-3. Runs `p4_sdio_link` on Core 0 (priority 6):
-   - **RX-First Interleaving**: Drains up to 8 incoming Web UI packets (buttons, knobs, encoders, virtual piano keys, PING) before sending display packets.
-   - **30 Hz Display & LED Harvest**: Computes 32-bit FNV-1a hashes on 30 horizontal 8-row bands, packs up to 16 changed bands per 4 KB packet using **PackBits Hybrid RLE (`encoding = 2`)**, and broadcasts LED changes (`{"type":"leds",...}`).
-   - **10 Hz Telemetry**: Streams Core 1 DSP CPU load, peak meters, xruns, and USB-MIDI device name to the Web UI header.
+`p4_sdio_link` manages the onboard **4-bit SDIO bus** (`GPIO14–19`, `10 MHz` = 40 Mbps, `4096-byte` DMA frames, `GPIO54` C6 hardware reset) connecting ESP32-P4 to the onboard **ESP32-C6 Wi-Fi 6** co-processor.
 
 ---
 
-## Function Reference
+## Display Compression & Band-Diff Math
 
-### `p4_sdio_link_start()`
+A raw 240×240 RGB565 frame is `115,200` bytes. To hit **31–76 ms** full-screen refreshes and **`<5 ms`** incremental updates over Wi-Fi:
+1. The framebuffer is divided into **30 horizontal bands** of `8` scanlines (`240 × 8 × 2 = 3,840` bytes each).
+2. At **30 Hz**, each band is hashed with 32-bit **FNV-1a** (`offset = 2166136261`, `prime = 16777619`). Unchanged bands transmit **0 bytes**.
+3. Changed bands are compressed with **PackBits Hybrid RLE** (`encoding = 2`): runs of `>= 2` identical RGB565 pixels emit `[0x80 | (run - 1), lo, hi]`; literal spans emit `[count - 1, px0..pxN]`. If compressed output exceeds raw size, it falls back cleanly to raw RGB565 (`encoding = 0`).
+
+---
+
+## Binary Framing Protocol (`p4_link_proto.h`)
+
+Every SDIO packet begins with a 6-byte `p4_link_hdr_t` (`magic = 'P','4'`, `type`, `flags`, `len`):
+
+| Opcode | Constant | Direction | Payload |
+| :--- | :--- | :--- | :--- |
+| `0x01` | `P4_LINK_MSG_TELEMETRY` | P4 → C6 (10 Hz) | `p4_link_telemetry_t` (DSP CPU%, peak L/R, xruns, USB-MIDI status) |
+| `0x02` | `P4_LINK_MSG_FB_RECT` | P4 → C6 (30 Hz) | `p4_link_fb_rect_hdr_t` + PackBits RLE / RAW RGB565 pixels |
+| `0x03` | `P4_LINK_MSG_SCHEMA` | P4 → C6 | UTF-8 JSON control surface schema |
+| `0x04` | `P4_LINK_MSG_CTRL_SET` | Bidirectional | `p4_link_ctrl_set_t` (`ctrl_id`, `float value`) |
+| `0x05` | `P4_LINK_MSG_KEY_EVENT` | C6 → P4 | `p4_link_key_event_t` (Web Piano / WebMIDI Note On/Off & CC) |
+| `0x06` | `P4_LINK_MSG_LED_STATE` | P4 → C6 (30 Hz) | Compact JSON LED brightness updates |
+| `0x07` | `P4_LINK_MSG_PING` | Bidirectional | Full schema + framebuffer + slot list sync trigger |
+| `0x08` | `P4_LINK_MSG_LOG` | C6 → P4 | C6 Wi-Fi/IP diagnostic log line |
+| `0x09` | `P4_LINK_MSG_SET_WIFI` | P4 → C6 | `p4_link_set_wifi_t` (saves Wi-Fi SSID/pass to C6 NVS) |
+| `0x0A` | `P4_LINK_MSG_TOUCH_EVENT` | C6 → P4 | `p4_link_touch_event_t` (Virtual Display canvas pointer → `p4_touch`) |
+| `0x0B` | `P4_LINK_MSG_SLOT_LIST` | P4 → C6 | JSON list of installed 3-slot OTA firmwares |
+| `0x0C` | `P4_LINK_MSG_SLOT_SWITCH` | C6 → P4 | 1-byte target OTA slot index (`0..2`) |
+| `0x0D` / `0x0E` | `P4_LINK_MSG_P4_OTA` / `ACK` | Bidirectional | Flow-controlled 2 KB wireless P4 firmware chunks + per-chunk ACK |
+
+---
+
+## Function-Level API Reference
+
+### `p4_sdio_link_start()` & `p4_sdio_link_is_online()`
 ```c
 esp_err_t p4_sdio_link_start(void);
+bool      p4_sdio_link_is_online(void);
 ```
-Registers the Virtual Display sink and spawns `p4_sdio_link` on Core 0.
-
-### `p4_sdio_link_is_online()`
-```c
-bool p4_sdio_link_is_online(void);
-```
-Returns `true` when the 4-bit SDIO session with the ESP32-C6 is active.
+Registers the `virtual_web_c6` display sink in `p4_display`, pulses `GPIO54` to reset the ESP32-C6 cleanly, initializes 4-bit SDMMC Slot 1 + ESSL SDIO slave link, and spawns `p4_sdio_link` on Core 0 (priority 6).
 
 ### `p4_sdio_link_set_wifi()`
 ```c
 bool p4_sdio_link_set_wifi(const char *ssid, const char *pass);
 ```
-Sends Wi-Fi credentials over SDIO (`P4_LINK_MSG_SET_WIFI`) to the ESP32-C6, which saves them in NVS and reboots onto the new network (`http://p4-synth.local`).
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `ssid` / `pass` | `const char *` (max 32 / 64 chars) | Sends Wi-Fi credentials over SDIO to C6 NVS (used by serial `WIFI <ssid> <pass>` provisioning without needing the captive portal). |
 
 ### `p4_sdio_link_send_ctrl()`
 ```c
 bool p4_sdio_link_send_ctrl(uint16_t ctrl_id, float value);
 ```
-Mirrors a control value updated from physical hardware or USB-MIDI back to all connected browser Web UI clients.
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `ctrl_id` | `uint16_t` | Registered Layer 1 control ID to mirror to all connected browsers. |
+| `value` | `float` (`0.0..1.0`) | Updated normalized value so physical knobs, touch XY drags, and USB-MIDI CCs move Web UI widgets live. |
 
 ### `p4_sdio_link_set_key_cb()`
 ```c
-typedef void (*p4_sdio_key_cb_t)(bool note_on, uint8_t channel, uint8_t note, float velocity, void *ctx);
 void p4_sdio_link_set_key_cb(p4_sdio_key_cb_t cb, void *ctx);
 ```
-Optional callback for incoming Web UI piano/pad key events (used by Layer 2 `fm1_virt` to mirror Web Piano notes into the FM-1 USB-MIDI RX ring). Note: `p4_sdio_link` **already posts Web UI key events directly to `p4_audio_post_event()`**, so native Layer 1 synths do not need to re-post them.
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `cb` | `p4_sdio_key_cb_t` | Optional hook `(bool note_on, uint8_t channel, uint8_t note, float velocity, void *ctx)` invoked on incoming Web Piano / WebMIDI note events (used by Layer 2 `fm1_virt` to inject Web Piano notes into FM-1 USB-MIDI rings). |
+| `ctx` | `void *` | Opaque user context pointer. |

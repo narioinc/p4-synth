@@ -45,9 +45,26 @@ const config = {
         items: [
           {
             type: 'docSidebar',
-            sidebarId: 'mainSidebar',
+            sidebarId: 'guideSidebar',
             position: 'left',
-            label: 'Documentation',
+            label: 'Guide',
+          },
+          {
+            type: 'docSidebar',
+            sidebarId: 'layer1Sidebar',
+            position: 'left',
+            label: 'Layer 1 SDK',
+          },
+          {
+            type: 'docSidebar',
+            sidebarId: 'layer2Sidebar',
+            position: 'left',
+            label: 'Layer 2 FM-1',
+          },
+          {
+            to: '/p4-nova/overview',
+            position: 'left',
+            label: 'P4-NOVA',
           },
           {
             href: 'https://github.com/narioinc/p4-synth',

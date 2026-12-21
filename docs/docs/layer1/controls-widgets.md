@@ -1,127 +1,115 @@
 ---
 sidebar_position: 5
-title: Unified Controls & Web UI Widgets (p4_controls.h)
+title: Control Surface & Widgets (p4_controls.h)
 ---
 
-# Unified Control Surface & Web UI Widgets (`p4_controls.h`)
+# Unified Control Surface & Widgets (`p4_controls.h`)
 
-`p4_controls` is the unified registry that binds **optional physical hardware**, **USB-MIDI CCs**, and **automatically generated Web UI widgets** to the same `ctrl_id` (up to `P4_MAX_CONTROLS = 96`).
+**Header**: [`sdk/layer1/include/p4synth/p4_controls.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_controls.h)  
+**Source**: [`sdk/layer1/controls/p4_controls.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/controls/p4_controls.c)
 
-When your firmware calls `p4_ctrl_register()`, Layer 1 automatically serializes a compact JSON schema over SDIO → ESP32-C6 → WebSocket so `http://p4-synth.local` renders the exact interactive control surface with zero HTML/JS edits.
-
----
-
-## Enums & Structs
-
-### `p4_ctrl_type_t`
-| Enum | Meaning |
-| :--- | :--- |
-| `P4_CTRL_FADER` | Linear or logarithmic fader slider |
-| `P4_CTRL_POT` | Continuous rotary potentiometer (`0.0..1.0`) |
-| `P4_CTRL_ENCODER` | Endless rotary encoder (sends signed detent deltas `-1` / `+1`) |
-| `P4_CTRL_PAD` | Velocity & pressure-sensitive MPC-style pad |
-| `P4_CTRL_BUTTON` | Momentary or toggle tactile button with optional LED |
-| `P4_CTRL_PIANO` | Piano keybed descriptor |
-| `P4_CTRL_LED` | Standalone read-only LED indicator |
-
-### `p4_widget_style_t` (Explicit Web UI Rendering)
-Developers explicitly choose how each control renders in the browser via `.widget`:
-
-| Enum | JSON `w` | Visual Widget in Web UI | Interaction |
-| :--- | :--- | :--- | :--- |
-| `P4_WIDGET_AUTO` | *(omitted)* | Inferred from `.type` & `.toggle` | Default |
-| `P4_WIDGET_SLIDER` | `"slider"` | Linear range fader | Drag / touch |
-| `P4_WIDGET_KNOB` | `"knob"` | 270° SVG arc rotary knob | Vertical drag, mouse wheel, double-click reset |
-| `P4_WIDGET_SWITCH` | `"switch"` | Latching ON/OFF illuminated pill | Click toggles `0.0` / `1.0` |
-| `P4_WIDGET_BUTTON` | `"button"` | Tactile button with firmware LED dot | Press sends `1.0`, release sends `0.0` |
-| `P4_WIDGET_ENCODER` | `"encoder"` | Endless notched wheel + `-` / `+` step buttons | Sends `-1.0` / `+1.0` relative deltas |
-| `P4_WIDGET_PAD` | `"pad"` | Velocity-sensitive pad | Triggers note or control |
-| `P4_WIDGET_LED` | `"led"` | Read-only status LED | Driven by `p4_ctrl_set_led()` |
-
-### `p4_ctrl_source_t`
-```c
-typedef enum {
-    P4_CTRL_SRC_INTERNAL = 0,
-    P4_CTRL_SRC_HARDWARE,
-    P4_CTRL_SRC_WEBUI,
-    P4_CTRL_SRC_USB_MIDI,
-} p4_ctrl_source_t;
-```
-
-### `p4_ctrl_desc_t`
-```c
-typedef struct {
-    uint16_t id;              /* Unique control ID (e.g. 100..399) */
-    p4_ctrl_type_t type;
-    p4_widget_style_t widget; /* Explicit Web UI widget style */
-    const char *group;        /* UI section header (e.g. "Transport", "Synth", "FX") */
-    const char *label;        /* Short label shown on widget */
-    const char *unit;         /* Optional unit suffix ("Hz", "ms", "%") */
-    float min, max, def;      /* Range and initial default value */
-    p4_taper_t taper;         /* P4_TAPER_LINEAR, LOG, or EXP */
-    int16_t midi_cc;          /* Bound MIDI CC (0..127), or -1 if unbound */
-    int16_t midi_note;        /* Bound MIDI Note for pads/buttons, or -1 */
-    bool pressure_sensitive;  /* True for FSR/piezo aftertouch pads */
-    bool toggle;              /* True for latching switch, false for momentary */
-    uint16_t panel_x, panel_y, panel_w, panel_h; /* Optional explicit layout */
-    p4_hw_binding_t hw;       /* Optional physical GPIO/ADC/Encoder binding */
-} p4_ctrl_desc_t;
-```
+`p4_controls.h` is the unified parameter & hardware control registry (up to `P4_MAX_CONTROLS = 96` controls). Registering a `p4_ctrl_desc_t` simultaneously:
+1. Publishes a typed UI widget (`knob`, `slider`, `switch`, `button`, `encoder`, `pad`, `led`) to `http://p4-synth.local`.
+2. Maps incoming MIDI CCs to normalized `0..1` control changes.
+3. Optionally scans physical GPIO buttons, quadrature encoders, ESP32-P4 ADC pots/faders, and FSR pressure pads on Core 0 at 500 Hz.
+4. Mirrors hardware/MIDI changes bidirectionally to the browser and mirrors firmware LED states to both physical LED GPIOs and Web UI buttons.
 
 ---
 
-## Function Reference
+## Descriptor Fields (`p4_ctrl_desc_t`)
+
+| Field | Type & Range | Logical / Mathematical Need |
+| :--- | :--- | :--- |
+| `id` | `uint16_t` (`0..65535`) | Unique stable identifier forwarded in `P4_EVT_CTRL_VALUE` and WebSocket `0x04` packets. Never reused across different controls in the same synth. |
+| `type` | `p4_ctrl_type_t` | Semantic hardware role (`FADER`, `POT`, `ENCODER`, `PAD`, `BUTTON`, `PIANO`, `LED`). Determines value clamping (`ENCODER` allows signed relative deltas; all others clamp to `[0.0, 1.0]`). |
+| `widget` | `p4_widget_style_t` | Explicit Web UI rendering widget (`SLIDER`, `KNOB`, `SWITCH`, `BUTTON`, `ENCODER`, `PAD`, `LED`, or `P4_WIDGET_AUTO` to infer from `type` + `toggle`). |
+| `group` / `label` / `unit` | `const char *` | Organizes controls into visual groups in the Web UI (`"Osc"`, `"Filter"`, `"FX"`) with human-readable labels and optional unit suffixes (`"Hz"`, `"ms"`, `"%"`). |
+| `min` / `max` / `def` | `float` | Physical display range and initial normalized default (`def` in `0.0..1.0`). |
+| `taper` | `p4_taper_t` | `LINEAR`, `LOG` (audio gain / frequency perception), or `EXP` (envelope decay curves). |
+| `midi_cc` / `midi_note` | `int16_t` (`-1` or `0..127`) | Automatic MIDI CC binding for continuous controls, or MIDI Note binding for FSR/virtual drum pads. |
+| `toggle` / `pressure_sensitive` | `bool` | `toggle=true` latches button state on rising edge (`0 -> 1 -> 0`); `pressure_sensitive=true` streams continuous FSR ADC aftertouch while held. |
+| `hw` | `p4_hw_binding_t` | Optional physical pin/ADC/custom driver binding (see [Physical Hardware Controls](./controls-hardware)). |
+
+---
+
+## Function-Level API Reference
 
 ### `p4_controls_init()`
 ```c
 esp_err_t p4_controls_init(const char *synth_name, const char *layout_mode);
 ```
-Clears the control registry and sets the display title (`synth_name`) and layout mode (`"layer1_nova"`, `"layer1_dynamic"`, or `"layer2_fm1"`) sent in the Web UI schema header.
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `synth_name` | `const char *` (max 47 chars) | Displayed in the Web UI header and serialized in the JSON schema `"synth"` field so the browser knows which firmware is active. |
+| `layout_mode` | `const char *` (max 23 chars) | Hint for Web UI layout renderer (e.g. `"layer1_dynamic"`, `"layer1_nova"`, `"layer2_fm1"`). |
+
+---
 
 ### `p4_ctrl_register()`
 ```c
 esp_err_t p4_ctrl_register(const p4_ctrl_desc_t *desc);
 ```
-Registers a control descriptor into the registry and initializes its value to `desc->def`. Returns `ESP_ERR_NO_MEM` if `P4_MAX_CONTROLS` (96) is reached.
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `desc` | `const p4_ctrl_desc_t *` (non-NULL) | Copied into the internal slot table, initializes `slot->value = desc->def`, and configures any bound physical GPIOs or ESP32-P4 ADC1 channels (`ADC_ATTEN_DB_12` for full 0–3.1 V swing). |
+
+- **Returns**: `ESP_OK` or `ESP_ERR_NO_MEM` if `P4_MAX_CONTROLS` (96) is exceeded.
+
+---
 
 ### `p4_controls_set_callback()`
 ```c
-typedef void (*p4_ctrl_change_cb_t)(uint16_t id, float value, p4_ctrl_source_t src, void *user_ctx);
 void p4_controls_set_callback(p4_ctrl_change_cb_t cb, void *user_ctx);
 ```
-Registers the global listener invoked whenever any control changes from Web UI, USB-MIDI CC, physical hardware, or internal code.
 
-### `p4_controls_start_hw_scanner()`
-```c
-esp_err_t p4_controls_start_hw_scanner(void);
-```
-Starts the Core 0 background task that scans any controls with `hw.type != P4_HW_NONE` (debounced GPIO buttons, quadrature encoders, ADC pots/faders, FSR pads).
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `cb` | `p4_ctrl_change_cb_t` | Global Core 0 listener `(uint16_t id, float value, p4_ctrl_source_t src, void *ctx)` invoked whenever any control changes from hardware, Web UI, USB-MIDI, or internal code. |
+| `user_ctx` | `void *` | Opaque context pointer passed back to `cb`. |
 
-### `p4_ctrl_set_value()` / `p4_ctrl_get_value()`
+---
+
+### `p4_ctrl_set_value()` & `p4_ctrl_get_value()`
 ```c
 void  p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src);
 float p4_ctrl_get_value(uint16_t id);
 ```
-Updates or reads a control's normalized value. `p4_ctrl_set_value()` invokes the registered `p4_ctrl_change_cb_t` AND posts a `P4_EVT_CTRL_VALUE` event to Core 1's audio queue.
+
+| Parameter | Type & Range | Logical / Mathematical Need |
+| :--- | :--- | :--- |
+| `id` | `uint16_t` | Registered control ID. |
+| `value` | `float` (`0..1`, or signed delta for `ENCODER`) | Clamped to `[0.0, 1.0]` for non-encoder types, posted lock-free to Core 1 via `p4_audio_post_event(P4_EVT_CTRL_VALUE)`, dispatched to `s_cb`, and mirrored to the Web UI via `p4_sdio_link_send_ctrl()` when `src` is `HARDWARE` or `USB_MIDI` (preventing feedback loops when `src == WEBUI`). |
+| `src` | `p4_ctrl_source_t` | Origin (`INTERNAL`, `HARDWARE`, `WEBUI`, `USB_MIDI`) used for loop prevention in bidirectional sync. |
+
+---
 
 ### `p4_ctrl_set_led()`
 ```c
 void p4_ctrl_set_led(uint16_t id, uint8_t level);
 ```
-Sets a control's LED brightness (`0` = OFF, `1..127` = soft `.glow`, `128..255` = bright `.lit`). Automatically drives any bound `hw.led_gpio` AND marks the Web UI LED state dirty for 30 Hz broadcast.
+
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `id` | `uint16_t` | Target control ID (e.g., `PLAY`, `REC`, `ARP`, `HOLD`). |
+| `level` | `uint8_t` (`0..255`) | LED brightness (`0` = off, `1..255` = dim glow to full bright). Marks `s_leds_dirty = true` for 30 Hz Web UI sync and immediately drives `hw.led_gpio` if bound. |
+
+---
 
 ### `p4_controls_handle_midi_cc()`
 ```c
 void p4_controls_handle_midi_cc(uint8_t cc, float norm_val);
 ```
-Routes an incoming USB-MIDI CC (`0..127`, normalized `0.0..1.0`) to every registered control whose `.midi_cc == cc`, calling `p4_ctrl_set_value(..., P4_CTRL_SRC_USB_MIDI)`.
 
-### Schema & LED Serialization (Used by `p4_sdio_link`)
-```c
-size_t p4_controls_serialize_schema(char *out_buf, size_t out_size);
-size_t p4_controls_get_leds(uint8_t *out_buf, size_t max_len);
-bool   p4_controls_leds_dirty(void);
-size_t p4_controls_serialize_leds(char *out_buf, size_t out_size);
-```
-- `p4_controls_serialize_schema()` emits compact JSON (`{"type":"schema","name":...,"controls":[...]}`).
-- `p4_controls_serialize_leds()` emits `{"type":"leds","m":[[id,level],...]}` and clears the dirty flag.
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `cc` | `uint8_t` (`0..127`) | Incoming MIDI CC number matched against every registered control's `midi_cc`. |
+| `norm_val` | `float` (`0.0..1.0`) | Normalized CC value (`raw_cc / 127.0f`) routed via `p4_ctrl_set_value(..., P4_CTRL_SRC_USB_MIDI)`. |
+
+---
+
+### `p4_controls_start_hw_scanner()`, `p4_controls_serialize_schema()` & `p4_controls_serialize_leds()`
+- `p4_controls_start_hw_scanner()`: Spawns `p4_hw_io` on Core 0 at **500 Hz (2 ms tick)** scanning 3-sample debounced GPIO buttons, 4-bit Gray-code quadrature encoders, IIR-smoothed ADC pots (`alpha = 0.25`, `0.008` hysteresis deadband to suppress ADC LSB jitter), FSR pads, and custom hooks.
+- `p4_controls_serialize_schema(char *out_buf, size_t out_size)`: Writes compact JSON schema (`{"synth":...,"controls":[...]}`) into `out_buf` (returns bytes written).
+- `p4_controls_serialize_leds(char *out_buf, size_t out_size)`: Writes compact LED state JSON (`{"type":"leds","m":[[id,lvl],...]}`) and clears the dirty flag.
