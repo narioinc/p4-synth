@@ -113,6 +113,45 @@ void p4_gfx_clear(uint16_t color)
     mark_dirty(0, 0, s_w, s_h);
 }
 
+void p4_gfx_pixel(int x, int y, uint16_t color)
+{
+    if (!s_fb || x < 0 || y < 0 || x >= (int)s_w || y >= (int)s_h) return;
+    s_fb[y * s_w + x] = color;
+    mark_dirty(x, y, 1, 1);
+}
+
+void p4_gfx_hline(int x, int y, int w, uint16_t color)
+{
+    p4_gfx_fill_rect(x, y, w, 1, color);
+}
+
+void p4_gfx_vline(int x, int y, int h, uint16_t color)
+{
+    p4_gfx_fill_rect(x, y, 1, h, color);
+}
+
+void p4_gfx_line(int x0, int y0, int x1, int y1, uint16_t color)
+{
+    if (!s_fb) return;
+    int dx = x1 > x0 ? (x1 - x0) : (x0 - x1);
+    int sx = x0 < x1 ? 1 : -1;
+    int dy = -(y1 > y0 ? (y1 - y0) : (y0 - y1));
+    int sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    int minx = x0 < x1 ? x0 : x1, maxx = x0 > x1 ? x0 : x1;
+    int miny = y0 < y1 ? y0 : y1, maxy = y0 > y1 ? y0 : y1;
+    while (1) {
+        if (x0 >= 0 && y0 >= 0 && x0 < (int)s_w && y0 < (int)s_h) {
+            s_fb[y0 * s_w + x0] = color;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+    mark_dirty(minx, miny, maxx - minx + 1, maxy - miny + 1);
+}
+
 void p4_gfx_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
     if (!s_fb) return;

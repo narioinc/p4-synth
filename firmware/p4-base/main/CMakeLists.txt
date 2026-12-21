@@ -1,6 +1,8 @@
 idf_component_register(
     SRCS
         "main.c"
+        "nova_engine.c"
+        "nova_ui.c"
     INCLUDE_DIRS
         "."
     REQUIRES

@@ -8,6 +8,7 @@ idf_component_register(
         "controls/p4_controls.c"
         "display/p4_display.c"
         "net/p4_sdio_link.c"
+        "storage/p4_sdcard.c"
     INCLUDE_DIRS
         "include"
         "../common"
@@ -20,6 +21,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_sdmmc
         sdmmc
+        fatfs
         esp_timer
         esp_hal_usb
         espressif__esp-dsp

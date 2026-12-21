@@ -51,6 +51,10 @@ void p4_display_flush(bool force_full);
 
 /* Fast 2D RGB565 drawing helpers */
 void p4_gfx_clear(uint16_t color);
+void p4_gfx_pixel(int x, int y, uint16_t color);
+void p4_gfx_hline(int x, int y, int w, uint16_t color);
+void p4_gfx_vline(int x, int y, int h, uint16_t color);
+void p4_gfx_line(int x0, int y0, int x1, int y1, uint16_t color);
 void p4_gfx_fill_rect(int x, int y, int w, int h, uint16_t color);
 void p4_gfx_rect(int x, int y, int w, int h, uint16_t color);
 void p4_gfx_text(int x, int y, const char *str, uint16_t fg, uint16_t bg, int scale);
