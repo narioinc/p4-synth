@@ -26,6 +26,8 @@ static SemaphoreHandle_t s_tx_mux = NULL;
 static volatile bool s_online = false;
 static volatile bool s_send_schema = false;
 static volatile bool s_web_client_connected = false;
+static volatile float    s_dirty_ctrl_val[64];
+static volatile uint64_t s_dirty_ctrl_mask = 0;
 #define FB_BAND_H 8
 #define FB_MAX_BANDS 32
 static uint32_t s_band_hash[FB_MAX_BANDS];
@@ -487,6 +489,21 @@ static void sdio_link_task(void *arg)
                 size_t llen = p4_controls_serialize_leds(led_buf, sizeof(led_buf));
                 if (llen > 0) sdio_send_packet(P4_LINK_MSG_LED_STATE, led_buf, (uint16_t)llen);
             }
+            /* Coalesced 30 Hz bidirectional knob/fader/switch sync (zero MIDI/SDIO contention!) */
+            uint64_t cmask = __atomic_exchange_n(&s_dirty_ctrl_mask, 0ULL, __ATOMIC_ACQ_REL);
+            if (cmask && s_web_client_connected) {
+                for (uint16_t cid = 0; cid < 64 && cmask; cid++) {
+                    if (cmask & (1ULL << cid)) {
+                        cmask &= ~(1ULL << cid);
+                        p4_link_ctrl_set_t cs = {
+                            .ctrl_id = cid,
+                            .reserved = 0,
+                            .value = s_dirty_ctrl_val[cid],
+                        };
+                        sdio_send_packet(P4_LINK_MSG_CTRL_SET, &cs, sizeof(cs));
+                    }
+                }
+            }
         }
 
         /* 5. Send DSP/MIDI telemetry @ 10 Hz (100 ms) */
@@ -554,8 +571,10 @@ bool p4_sdio_link_set_wifi(const char *ssid, const char *pass)
 
 bool p4_sdio_link_send_ctrl(uint16_t ctrl_id, float value)
 {
-    p4_link_ctrl_set_t cs = { .ctrl_id = ctrl_id, .reserved = 0, .value = value };
-    return sdio_send_packet(P4_LINK_MSG_CTRL_SET, &cs, sizeof(cs));
+    if (ctrl_id >= 64) return false;
+    s_dirty_ctrl_val[ctrl_id] = value;
+    __atomic_fetch_or(&s_dirty_ctrl_mask, (1ULL << ctrl_id), __ATOMIC_RELEASE);
+    return true;
 }
 
 void p4_sdio_link_set_key_cb(p4_sdio_key_cb_t cb, void *ctx)
