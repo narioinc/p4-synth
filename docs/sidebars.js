@@ -70,6 +70,7 @@ const sidebars = {
       collapsed: false,
       items: [
         'layer1/usb-midi',
+        'layer1/midi-surface-perf',
         'layer1/sdcard-storage',
         'layer1/sdio-link',
         'layer1/multi-slot-ota',

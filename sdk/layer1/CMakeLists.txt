@@ -12,6 +12,8 @@ idf_component_register(
         "dsp/p4_looper.c"
         "midi/p4_usb_midi.c"
         "midi/p4_uart_midi.c"
+        "midi/p4_midi_perf.c"
+        "midi/p4_midi_surface.c"
         "controls/p4_controls.c"
         "input/p4_touch.c"
         "display/p4_display.c"
