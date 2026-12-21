@@ -23,8 +23,11 @@ static usb_transfer_t *s_in_xfer = NULL;
 static uint8_t s_midi_iface = 0;
 static uint8_t s_in_ep = 0;
 static uint16_t s_in_mps = 64;
-static volatile uint8_t s_pending_dev_addr = 0;
+static volatile uint8_t s_pending_addrs[8];
+static volatile uint8_t s_pending_head = 0;
+static volatile uint8_t s_pending_tail = 0;
 static volatile bool s_dev_gone = false;
+static volatile bool s_need_ep_recover = false;
 
 static void copy_usb_str_desc(char *dst, size_t dst_len, const usb_str_desc_t *desc)
 {
@@ -125,10 +128,19 @@ static void midi_in_transfer_cb(usb_transfer_t *xfer)
         }
     }
 
-    /* Resubmit immediately while device is attached */
-    if (!s_dev_gone && s_dev_hdl != NULL &&
-        (xfer->status == USB_TRANSFER_STATUS_COMPLETED || xfer->status == USB_TRANSFER_STATUS_TIMED_OUT)) {
-        usb_host_transfer_submit(xfer);
+    /* Resubmit immediately while device is attached; recover automatically on STALL/ERROR */
+    if (!s_dev_gone && s_dev_hdl != NULL) {
+        if (xfer->status == USB_TRANSFER_STATUS_COMPLETED ||
+            xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
+            if (usb_host_transfer_submit(xfer) != ESP_OK) {
+                s_need_ep_recover = true;
+            }
+        } else if (xfer->status == USB_TRANSFER_STATUS_STALL ||
+                   xfer->status == USB_TRANSFER_STATUS_ERROR ||
+                   xfer->status == USB_TRANSFER_STATUS_OVERFLOW) {
+            ESP_LOGW(TAG, "USB-MIDI IN xfer status=%d — scheduling endpoint recovery", (int)xfer->status);
+            s_need_ep_recover = true;
+        }
     }
 }
 
@@ -225,6 +237,12 @@ static void open_midi_device(uint8_t dev_addr)
     s_in_ep = ep;
     s_in_mps = mps;
     s_dev_gone = false;
+    s_need_ep_recover = false;
+
+    /* Reset endpoint halt/toggle state cleanly (critical after warm P4 firmware re-flash!) */
+    usb_host_endpoint_halt(dev, ep);
+    usb_host_endpoint_flush(dev, ep);
+    usb_host_endpoint_clear(dev, ep);
 
     s_status.connected = true;
     s_status.vid = dev_desc->idVendor;
@@ -245,7 +263,9 @@ static void open_midi_device(uint8_t dev_addr)
         s_in_xfer->callback = midi_in_transfer_cb;
         s_in_xfer->context = NULL;
         s_in_xfer->num_bytes = mps;
-        ESP_ERROR_CHECK(usb_host_transfer_submit(s_in_xfer));
+        if (usb_host_transfer_submit(s_in_xfer) != ESP_OK) {
+            s_need_ep_recover = true;
+        }
     }
 }
 
@@ -253,7 +273,11 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *
 {
     (void)arg;
     if (event_msg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
-        s_pending_dev_addr = event_msg->new_dev.address;
+        uint8_t next = (uint8_t)((s_pending_head + 1u) & 7u);
+        if (next != s_pending_tail) {
+            s_pending_addrs[s_pending_head] = event_msg->new_dev.address;
+            s_pending_head = next;
+        }
     } else if (event_msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
         if (event_msg->dev_gone.dev_hdl == s_dev_hdl) {
             s_dev_gone = true;
@@ -278,7 +302,7 @@ static void usb_midi_client_task(void *arg)
     (void)arg;
     usb_host_client_config_t client_cfg = {
         .is_synchronous = false,
-        .max_num_event_msg = 8,
+        .max_num_event_msg = 16,
         .async = {
             .client_event_callback = client_event_cb,
             .callback_arg = NULL,
@@ -287,13 +311,32 @@ static void usb_midi_client_task(void *arg)
     ESP_ERROR_CHECK(usb_host_client_register(&client_cfg, &s_client_hdl));
     ESP_LOGI(TAG, "USB-MIDI 1.0 Host ready (waiting for class-compliant controller...)");
 
+    /* Probe any USB devices that already enumerated before client registration */
+    uint8_t existing[8] = {0};
+    int num_existing = 0;
+    if (usb_host_device_addr_list_fill(8, existing, &num_existing) == ESP_OK) {
+        for (int i = 0; i < num_existing; i++) {
+            open_midi_device(existing[i]);
+        }
+    }
+
     while (1) {
         usb_host_client_handle_events(s_client_hdl, pdMS_TO_TICKS(50));
 
-        if (s_pending_dev_addr != 0) {
-            uint8_t addr = s_pending_dev_addr;
-            s_pending_dev_addr = 0;
+        while (s_pending_tail != s_pending_head) {
+            uint8_t addr = s_pending_addrs[s_pending_tail];
+            s_pending_tail = (uint8_t)((s_pending_tail + 1u) & 7u);
             open_midi_device(addr);
+        }
+        if (s_need_ep_recover && s_dev_hdl && s_in_xfer && !s_dev_gone) {
+            s_need_ep_recover = false;
+            vTaskDelay(pdMS_TO_TICKS(20));
+            usb_host_endpoint_halt(s_dev_hdl, s_in_ep);
+            usb_host_endpoint_flush(s_dev_hdl, s_in_ep);
+            usb_host_endpoint_clear(s_dev_hdl, s_in_ep);
+            if (usb_host_transfer_submit(s_in_xfer) == ESP_OK) {
+                ESP_LOGI(TAG, "USB-MIDI IN endpoint recovered and resubmitted");
+            }
         }
         if (s_dev_gone) {
             close_active_device();
@@ -315,8 +358,11 @@ esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config)
 
     /* Force DWC2 HS controller to Full/Low-Speed before powering root port so the
      * Waveshare Rev 1.2 CH334 hub enumerates as Full-Speed and Full-Speed USB-MIDI
-     * controllers (e.g. Akai MPK Mini Mk4) work on all hub ports without TT! */
+     * controllers (e.g. Akai MPK Mini Mk4) work on all hub ports without TT!
+     * Hold root port briefly unpowered (80 ms) so warm P4 firmware flashes always
+     * trigger a clean USB bus reset on the hub & attached MIDI controller. */
     usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
+    vTaskDelay(pdMS_TO_TICKS(80));
     ESP_ERROR_CHECK(usb_host_lib_set_root_port_power(true));
 
     xTaskCreatePinnedToCore(usb_host_daemon_task, "usb_host_lib", 4096, NULL, 10, NULL, 0);

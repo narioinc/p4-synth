@@ -67,11 +67,11 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] **Bidirectional Hardware ↔ Web UI Sync**: Physical hardware, touch, and USB-MIDI CC changes mirror live to the browser via `p4_sdio_link_send_ctrl()`, and firmware LED states mirror to both physical LED GPIOs and Web UI
 - [x] **Physical Display Sinks (`p4_display_sinks.h`)**: Ready-to-use **SPI ST7789 (240×240)** driver (`p4_display_attach_st7789()`) and universal **`esp_lcd_panel_handle_t` adapter** (`p4_display_attach_esp_lcd_panel()`) for Waveshare 4"/5"/7" MIPI-DSI IPS displays mirroring the browser Virtual Display simultaneously
 
-### Phase 9 — Multi-Firmware Switcher & Web UI Studio (C6 + Web UI)
-- [ ] **Multi-Slot Synth Launcher (16 MB Flash)**: Store 3–4 synths on P4 simultaneously (e.g. *P4-1 Base*, *JIANT FM*, *SLOOP 3*, *SLOOP 1*) and switch from `http://p4-synth.local`
-- [ ] **Wireless ESP32-P4 OTA**: Upload P4 `.bin` images from the browser → C6 → SDIO → P4 OTA slot
-- [ ] **Web MIDI Bridge**: Route MIDI controllers plugged into a laptop/phone directly to the P4-1 Synth via browser Web MIDI over WebSocket
-- [ ] **Web UI Studio Enhancements**: Mobile/tablet responsive touch mode, full-screen Virtual Display, live oscilloscope/spectrum overlay, and SysEx Web Editor bridge
+### Phase 9 — Multi-Firmware Switcher & Web UI Studio (C6 + Web UI) ✅
+- [x] **Multi-Slot Synth Launcher (16 MB Flash)**: 3 × 3 MB OTA slots (`ota_0`, `ota_1`, `ota_2`) via `p4_ota.h`, `GET /api/slots`, `POST /api/slots/switch`, and the **Synths** switcher modal on `http://p4-synth.local`
+- [x] **Wireless ESP32-P4 OTA**: Upload P4 `.bin` images from the browser or `curl` (`POST /api/ota/p4?slot=1&boot=1`) → C6 → 4-bit SDIO (per-chunk ACK flow control) → P4 OTA slot
+- [x] **Web MIDI Bridge**: Route MIDI controllers plugged into a laptop/phone directly to the P4-1 Synth via browser `navigator.requestMIDIAccess()` over WebSocket (Note On/Off + CC)
+- [x] **Web UI Studio Enhancements**: Full-screen Virtual Display (`⛶`), interactive pointer/touch canvas (`p4_touch`), and mobile/tablet responsive layout
 
 ### Phase 10 — Packaging, Releases & Community Ecosystem
 - [ ] **Automated GitHub Releases**: Tag-triggered CI publishing pre-built `.bin` bundles for P4, C6, and showcase synths

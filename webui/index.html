@@ -16,6 +16,8 @@
       <div class="badges">
         <span id="midi-badge" class="badge">MIDI: scanning...</span>
         <span id="cpu-badge" class="badge">DSP: --%</span>
+        <button id="webmidi-btn" class="btn-sm" title="Connect local browser MIDI controller">WebMIDI</button>
+        <button id="slots-btn" class="btn-sm" title="Multi-Slot Synth Launcher & Wireless P4 OTA">Synths</button>
         <button id="wifi-btn" class="btn-sm">Wi-Fi</button>
       </div>
     </header>
@@ -24,7 +26,10 @@
       <section class="card display-card">
         <div class="card-hdr">
           <span>Virtual Display</span>
-          <span id="fps-badge" class="muted">240×240</span>
+          <div style="display:flex;gap:0.4rem;align-items:center">
+            <span id="fps-badge" class="muted">240×240</span>
+            <button id="fs-btn" class="btn-sm" title="Fullscreen Virtual Display">⛶</button>
+          </div>
         </div>
         <div class="canvas-wrap">
           <canvas id="vdisplay" width="240" height="240"></canvas>
@@ -55,6 +60,27 @@
       </div>
       <div id="piano" class="piano"></div>
     </section>
+
+    <dialog id="slots-dialog" class="modal">
+      <h3>Synth Launcher &amp; Wireless P4 OTA</h3>
+      <div id="slots-list" class="slots-list">Loading slots...</div>
+      <hr style="border-color:#1e293b;margin:0.75rem 0" />
+      <label>Flash P4 .bin to Slot
+        <select id="ota-slot">
+          <option value="0">Slot 0 (ota_0)</option>
+          <option value="1" selected>Slot 1 (ota_1)</option>
+          <option value="2">Slot 2 (ota_2)</option>
+        </select>
+      </label>
+      <label>Firmware Image (.bin)
+        <input id="ota-file" type="file" accept=".bin" />
+      </label>
+      <div id="ota-status" class="muted" style="margin-bottom:0.6rem;font-size:0.78rem"></div>
+      <div class="modal-actions">
+        <button id="slots-close" class="btn-sm">Close</button>
+        <button id="ota-upload" class="btn-primary">Flash Wireless</button>
+      </div>
+    </dialog>
 
     <dialog id="wifi-dialog" class="modal">
       <h3>Wi-Fi Configuration</h3>

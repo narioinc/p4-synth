@@ -9,7 +9,7 @@ void nova_ui_register_controls(void)
 {
     static const p4_ctrl_desc_t ctrls[] = {
         /* Transport & Performance (Illuminated LED Buttons) */
-        { .id = NOVA_CTRL_PLAY,     .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Transport", .label = "PLAY",    .def = 1.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_PLAY,     .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Transport", .label = "PLAY",    .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_REC,      .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Transport", .label = "REC",     .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_ARP,      .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Transport", .label = "ARP",     .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_TAPE,     .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Transport", .label = "TAPE SD", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },

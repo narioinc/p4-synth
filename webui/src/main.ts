@@ -732,3 +732,108 @@ document.getElementById('wifi-save')!.onclick = async () => {
   } catch { /* C6 may reboot before response closes */ }
   wifiDialog.close();
 };
+
+/* Fullscreen Virtual Display toggle */
+document.getElementById('fs-btn')!.onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else canvas.requestFullscreen?.();
+};
+
+/* Web MIDI Bridge (routes local laptop/phone MIDI controllers -> P4 over WebSocket) */
+const webMidiBtn = document.getElementById('webmidi-btn') as HTMLButtonElement;
+webMidiBtn.onclick = async () => {
+  const nav = navigator as Navigator & { requestMIDIAccess?: () => Promise<any> };
+  if (!nav.requestMIDIAccess) {
+    webMidiBtn.textContent = 'No WebMIDI';
+    return;
+  }
+  try {
+    const access = await nav.requestMIDIAccess();
+    let count = 0;
+    const bindInput = (inp: any) => {
+      count++;
+      inp.onmidimessage = (m: { data: Uint8Array }) => {
+        const [st, d1, d2 = 0] = m.data;
+        const cmd = st & 0xf0;
+        const ch = st & 0x0f;
+        if (cmd === 0x90 && d2 > 0) sendKey(true, d1, d2 / 127);
+        else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) sendKey(false, d1, 0);
+        else if (cmd === 0xb0) {
+          const buf = new ArrayBuffer(9);
+          const dv = new DataView(buf);
+          dv.setUint8(0, 0x05); dv.setUint8(1, 3); dv.setUint8(2, ch);
+          dv.setUint16(3, d1, true); dv.setFloat32(5, d2 / 127, true);
+          sendBin(new Uint8Array(buf));
+        }
+      };
+    };
+    access.inputs.forEach(bindInput);
+    access.onstatechange = () => access.inputs.forEach(bindInput);
+    webMidiBtn.textContent = count > 0 ? `WebMIDI (${count})` : 'WebMIDI: 0';
+  } catch {
+    webMidiBtn.textContent = 'WebMIDI Denied';
+  }
+};
+
+/* Multi-Slot Synth Launcher & Wireless P4 OTA Dialog */
+const slotsDialog = document.getElementById('slots-dialog') as HTMLDialogElement;
+const slotsList = document.getElementById('slots-list')!;
+const otaStatus = document.getElementById('ota-status')!;
+
+async function refreshSlots() {
+  slotsList.textContent = 'Loading slots...';
+  try {
+    const r = await fetch('/api/slots');
+    const j = await r.json();
+    slotsList.innerHTML = '';
+    for (const s of (j.slots || [])) {
+      const row = document.createElement('div');
+      row.className = 'slot-row' + (s.running ? ' active' : '');
+      const meta = document.createElement('div');
+      meta.className = 'slot-meta';
+      meta.innerHTML = `<b>${s.label}: ${s.name}</b><span>${s.running ? 'RUNNING' : (s.valid ? s.ver || 'Ready' : 'Empty')}</span>`;
+      row.appendChild(meta);
+      if (s.valid && !s.running) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-sm';
+        btn.textContent = 'Boot';
+        btn.onclick = async () => {
+          btn.disabled = true; btn.textContent = 'Booting...';
+          await fetch('/api/slots/switch', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slot: s.idx }),
+          });
+          otaStatus.textContent = `Switching P4 to ${s.name}...`;
+          setTimeout(() => slotsDialog.close(), 1200);
+        };
+        row.appendChild(btn);
+      }
+      slotsList.appendChild(row);
+    }
+  } catch {
+    slotsList.textContent = 'Could not fetch slots.';
+  }
+}
+
+document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); };
+document.getElementById('slots-close')!.onclick = () => slotsDialog.close();
+document.getElementById('ota-upload')!.onclick = async () => {
+  const fileInp = document.getElementById('ota-file') as HTMLInputElement;
+  const slotSel = document.getElementById('ota-slot') as HTMLSelectElement;
+  const file = fileInp.files?.[0];
+  if (!file) { otaStatus.textContent = 'Select a .bin file first.'; return; }
+  otaStatus.textContent = `Flashing ${file.name} (${(file.size / 1024).toFixed(0)} KB) to ota_${slotSel.value}...`;
+  try {
+    const res = await fetch(`/api/ota/p4?slot=${slotSel.value}&boot=1`, {
+      method: 'POST', body: file,
+    });
+    if (res.ok) {
+      otaStatus.textContent = 'Flashed! Rebooting ESP32-P4 into new synth...';
+      setTimeout(() => slotsDialog.close(), 1800);
+    } else {
+      otaStatus.textContent = `Flash failed: ${await res.text()}`;
+    }
+  } catch (e) {
+    otaStatus.textContent = `Error: ${e}`;
+  }
+};

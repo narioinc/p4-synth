@@ -11,6 +11,7 @@ idf_component_register(
         "display/p4_display_sinks.c"
         "net/p4_sdio_link.c"
         "storage/p4_sdcard.c"
+        "system/p4_ota.c"
     INCLUDE_DIRS
         "include"
         "../common"
@@ -27,6 +28,7 @@ idf_component_register(
         esp_driver_sdmmc
         sdmmc
         fatfs
+        app_update
         esp_timer
         esp_hal_usb
         espressif__esp-dsp

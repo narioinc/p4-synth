@@ -33,6 +33,10 @@ typedef enum {
     P4_LINK_MSG_LOG       = 0x08, /* C6 -> P4: short UTF-8 status/log line */
     P4_LINK_MSG_SET_WIFI  = 0x09, /* P4 -> C6: p4_link_set_wifi_t (saves NVS + reconnects) */
     P4_LINK_MSG_TOUCH_EVENT = 0x0A, /* C6 -> P4: p4_link_touch_event_t (Virtual Display touch) */
+    P4_LINK_MSG_SLOT_LIST   = 0x0B, /* P4 -> C6: JSON list of installed OTA synth slots */
+    P4_LINK_MSG_SLOT_SWITCH = 0x0C, /* C6 -> P4: uint8_t target slot_idx (0..2) */
+    P4_LINK_MSG_P4_OTA      = 0x0D, /* C6 -> P4: p4_link_ota_hdr_t + firmware chunk */
+    P4_LINK_MSG_P4_OTA_ACK  = 0x0E, /* P4 -> C6: p4_link_ota_ack_t per-chunk flow control */
 } p4_link_msg_type_t;
 
 typedef struct __attribute__((packed)) {
@@ -93,6 +97,26 @@ typedef struct __attribute__((packed)) {
     int16_t  y;
     uint16_t pressure; /* 0..4095 */
 } p4_link_touch_event_t;
+
+typedef enum {
+    P4_OTA_CMD_BEGIN        = 1,
+    P4_OTA_CMD_DATA         = 2,
+    P4_OTA_CMD_END_BOOT     = 3,
+    P4_OTA_CMD_END_NO_BOOT  = 4,
+    P4_OTA_CMD_ABORT        = 5,
+} p4_link_ota_cmd_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  cmd;
+    uint8_t  slot;
+    uint16_t seq;
+    uint32_t total_size;
+} p4_link_ota_hdr_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t seq;
+    int16_t  status; /* 0 = ESP_OK, <0 = error */
+} p4_link_ota_ack_t;
 
 #ifdef __cplusplus
 }

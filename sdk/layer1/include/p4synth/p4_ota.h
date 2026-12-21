@@ -1,0 +1,51 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "esp_err.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define P4_OTA_MAX_SLOTS 3
+
+typedef struct {
+    uint8_t  index;         /*!< Slot index 0..2 (ota_0..ota_2) */
+    bool     valid;         /*!< True if slot contains a valid ESP32-P4 app image */
+    bool     running;       /*!< True if this slot is currently executing */
+    char     label[16];     /*!< Partition label ("ota_0", "ota_1", "ota_2") */
+    char     app_name[36];  /*!< ESP app project_name (e.g. "p4_synth_base", "p4_port_skiff") */
+    char     version[36];   /*!< App version string */
+    uint32_t size_bytes;    /*!< Partition capacity in bytes */
+} p4_ota_slot_info_t;
+
+/**
+ * @brief Enumerate all OTA synth firmware slots in 16 MB SPI Flash.
+ * @return Number of OTA partitions found (up to P4_OTA_MAX_SLOTS).
+ */
+size_t p4_ota_list_slots(p4_ota_slot_info_t *out_slots, size_t max_slots);
+
+/**
+ * @brief Serialize all OTA slots into compact JSON for the Web UI Launcher.
+ */
+size_t p4_ota_serialize_slots_json(char *out_buf, size_t out_size);
+
+/**
+ * @brief Set the next boot partition to slot_idx (0..2) and reboot ESP32-P4.
+ */
+esp_err_t p4_ota_switch_slot(uint8_t slot_idx);
+
+/**
+ * @brief Streaming wireless OTA API (called by p4_sdio_link when receiving P4 .bin over SDIO).
+ */
+esp_err_t p4_ota_begin(uint8_t slot_idx, uint32_t total_size);
+esp_err_t p4_ota_write(const void *data, size_t len);
+esp_err_t p4_ota_end(bool set_boot_and_reboot);
+void      p4_ota_abort(void);
+bool      p4_ota_is_active(void);
+
+#ifdef __cplusplus
+}
+#endif

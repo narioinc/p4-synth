@@ -132,7 +132,20 @@ body { margin: 0; padding: 0.75rem; }
 .key-b.down { background: #0284c7; }
 .oct-btns { display: flex; align-items: center; gap: 0.4rem; }
 
-.modal { background: #111827; color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 1.2rem; width: min(340px, 92vw); }
+.modal { background: #111827; color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 1.2rem; width: min(380px, 94vw); }
 .modal label { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.75rem; font-size: 0.82rem; color: #94a3b8; }
-.modal input { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; padding: 0.45rem; border-radius: 6px; }
+.modal input, .modal select { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; padding: 0.45rem; border-radius: 6px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
+
+.slots-list { display: flex; flex-direction: column; gap: 0.45rem; margin: 0.5rem 0; }
+.slot-row { display: flex; justify-content: space-between; align-items: center; background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 0.5rem 0.65rem; font-size: 0.8rem; }
+.slot-row.active { border-color: #38bdf8; }
+.slot-meta { display: flex; flex-direction: column; gap: 0.1rem; }
+.slot-meta b { color: #f8fafc; }
+.slot-meta span { color: #94a3b8; font-size: 0.7rem; }
+
+#vdisplay:fullscreen { width: min(100vw, 100vh); height: min(100vw, 100vh); object-fit: contain; background: #05070c; }
+@media (max-width: 720px) {
+  .layout { grid-template-columns: 1fr; }
+  .piano { height: 92px; }
+}

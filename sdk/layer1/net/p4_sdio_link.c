@@ -4,6 +4,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_touch.h"
+#include "p4synth/p4_ota.h"
 #include "p4_link_proto.h"
 
 #include <string.h>
@@ -311,22 +312,60 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         s_web_client_connected = true;
         p4_link_key_event_t ke;
         memcpy(&ke, payload, sizeof(ke));
-        if (s_key_cb) {
-            s_key_cb(ke.type == 1, ke.channel, (uint8_t)ke.id, ke.value, s_key_cb_ctx);
+        if (ke.type == 3) {
+            p4_controls_handle_midi_cc((uint8_t)ke.id, ke.value);
+        } else {
+            if (s_key_cb) {
+                s_key_cb(ke.type == 1, ke.channel, (uint8_t)ke.id, ke.value, s_key_cb_ctx);
+            }
+            p4_event_t ev = {
+                .type = (ke.type == 1) ? P4_EVT_NOTE_ON : P4_EVT_NOTE_OFF,
+                .channel = ke.channel,
+                .id = ke.id,
+                .value = ke.value,
+            };
+            p4_audio_post_event(&ev);
         }
-        p4_event_t ev = {
-            .type = (ke.type == 1) ? P4_EVT_NOTE_ON : P4_EVT_NOTE_OFF,
-            .channel = ke.channel,
-            .id = ke.id,
-            .value = ke.value,
-        };
-        p4_audio_post_event(&ev);
     } else if (hdr->type == P4_LINK_MSG_TOUCH_EVENT && hdr->len >= sizeof(p4_link_touch_event_t)) {
         s_web_client_connected = true;
         p4_link_touch_event_t te;
         memcpy(&te, payload, sizeof(te));
         p4_touch_inject_point(P4_TOUCH_SRC_WEBUI, te.pointer_id, te.x, te.y,
                               (float)te.pressure / 4095.0f, te.pressed != 0);
+    } else if (hdr->type == P4_LINK_MSG_SLOT_SWITCH && hdr->len >= 1) {
+        uint8_t slot_idx = payload[0];
+        ESP_LOGI(TAG, "Web UI requested synth slot switch -> ota_%u", (unsigned)slot_idx);
+        p4_ota_switch_slot(slot_idx);
+    } else if (hdr->type == P4_LINK_MSG_P4_OTA && hdr->len >= sizeof(p4_link_ota_hdr_t)) {
+        p4_link_ota_hdr_t oh;
+        memcpy(&oh, payload, sizeof(oh));
+        const uint8_t *chunk = payload + sizeof(p4_link_ota_hdr_t);
+        size_t chunk_len = hdr->len - sizeof(p4_link_ota_hdr_t);
+        esp_err_t err = ESP_OK;
+        if (oh.cmd == P4_OTA_CMD_BEGIN) {
+            err = p4_ota_begin(oh.slot, oh.total_size);
+        } else if (oh.cmd == P4_OTA_CMD_DATA) {
+            err = p4_ota_write(chunk, chunk_len);
+        } else if (oh.cmd == P4_OTA_CMD_END_BOOT || oh.cmd == P4_OTA_CMD_END_NO_BOOT) {
+            p4_link_ota_ack_t ack = { .seq = oh.seq, .status = 0 };
+            err = p4_ota_end(false);
+            ack.status = (err == ESP_OK) ? 0 : -1;
+            sdio_send_packet(P4_LINK_MSG_P4_OTA_ACK, &ack, sizeof(ack));
+            if (err == ESP_OK) {
+                /* Refresh slot list on C6 before optional reboot */
+                static char sl_buf[512];
+                size_t sl_len = p4_ota_serialize_slots_json(sl_buf, sizeof(sl_buf));
+                if (sl_len > 0) sdio_send_packet(P4_LINK_MSG_SLOT_LIST, sl_buf, (uint16_t)sl_len);
+                if (oh.cmd == P4_OTA_CMD_END_BOOT) {
+                    p4_ota_switch_slot(oh.slot);
+                }
+            }
+            return;
+        } else if (oh.cmd == P4_OTA_CMD_ABORT) {
+            p4_ota_abort();
+        }
+        p4_link_ota_ack_t ack = { .seq = oh.seq, .status = (err == ESP_OK) ? 0 : -1 };
+        sdio_send_packet(P4_LINK_MSG_P4_OTA_ACK, &ack, sizeof(ack));
     } else if (hdr->type == P4_LINK_MSG_PING) {
         s_web_client_connected = true;
         s_send_schema = true;
@@ -423,6 +462,17 @@ static void sdio_link_task(void *arg)
             if (llen > 0) {
                 sdio_send_packet(P4_LINK_MSG_LED_STATE, led_buf, (uint16_t)llen);
             }
+            static char slot_buf[512];
+            size_t slot_len = p4_ota_serialize_slots_json(slot_buf, sizeof(slot_buf));
+            if (slot_len > 0) {
+                sdio_send_packet(P4_LINK_MSG_SLOT_LIST, slot_buf, (uint16_t)slot_len);
+            }
+        }
+
+        /* While wireless P4 OTA is streaming, skip display/telemetry traffic to maximize flash speed */
+        if (p4_ota_is_active()) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+            continue;
         }
 
         /* 3. Stream up to 6 PackBits RLE display packets per tick (interleaved with RX!) */

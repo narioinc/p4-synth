@@ -28,6 +28,7 @@ const sidebars = {
         'layer1/usb-midi',
         'layer1/sdcard-storage',
         'layer1/sdio-link',
+        'layer1/multi-slot-ota',
       ],
     },
     {
