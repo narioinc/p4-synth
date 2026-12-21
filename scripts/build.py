@@ -23,18 +23,23 @@ def find_idf_activate_script() -> str | None:
         return os.environ["IDF_ACTIVATE_SCRIPT"]
     if os.environ.get("IDF_PATH") and shutil.which("idf.py"):
         return None
+    idf_path = os.environ.get("IDF_PATH")
+    if idf_path:
+        export_sh = os.path.join(idf_path, "export.sh")
+        if os.path.exists(export_sh):
+            return export_sh
     candidates = sorted(glob.glob(os.path.expanduser("~/.espressif/tools/activate_idf_*.sh")))
     if candidates:
         return candidates[-1]
-    fallback = os.path.expanduser("~/esp/esp-idf/export.sh")
-    if os.path.exists(fallback):
-        return fallback
+    for fallback in ("/opt/esp/idf/export.sh", os.path.expanduser("~/esp/esp-idf/export.sh")):
+        if os.path.exists(fallback):
+            return fallback
     return None
 
 
 def run_shell(cmd: str, cwd: pathlib.Path) -> None:
     print(f"\n>>> [{cwd.relative_to(ROOT)}] {cmd}")
-    res = subprocess.run(["bash", "-lc", cmd], cwd=str(cwd))
+    res = subprocess.run(["bash", "-c", cmd], cwd=str(cwd))
     if res.returncode != 0:
         sys.exit(res.returncode)
 

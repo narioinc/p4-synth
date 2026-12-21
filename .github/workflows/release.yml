@@ -32,7 +32,7 @@ jobs:
     needs: build-webui
     runs-on: ubuntu-latest
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf:latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -41,17 +41,26 @@ jobs:
           path: firmware/c6-radio/main
       - name: Build ESP32-P4 P4-NOVA (Default Showcase)
         run: |
+          source /opt/esp/idf/export.sh
           cd firmware/p4-base
           idf.py -DIDF_TARGET=esp32p4 build
           mkdir -p ../../release-artifacts
           cp build/p4_synth_base.bin ../../release-artifacts/p4-nova-esp32p4.bin
       - name: Build ESP32-P4 P4-Granular (Reference Synth)
         run: |
+          source /opt/esp/idf/export.sh
           cd examples/p4-granular
           idf.py -DIDF_TARGET=esp32p4 build
           cp build/p4_granular.bin ../../release-artifacts/p4-granular-esp32p4.bin
+      - name: Build ESP32-P4 P4-FM8 (Reference Synth)
+        run: |
+          source /opt/esp/idf/export.sh
+          cd examples/p4-fm8
+          idf.py -DIDF_TARGET=esp32p4 build
+          cp build/p4_fm8.bin ../../release-artifacts/p4-fm8-esp32p4.bin
       - name: Build ESP32-C6 Wi-Fi 6 + Web UI Companion
         run: |
+          source /opt/esp/idf/export.sh
           cd firmware/c6-radio
           idf.py -DIDF_TARGET=esp32c6 build
           cp build/p4_synth_c6_radio.bin ../../release-artifacts/p4-synth-esp32c6.bin
