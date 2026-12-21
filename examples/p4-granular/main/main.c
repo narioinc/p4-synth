@@ -167,22 +167,21 @@ static void IRAM_ATTR granular_render(float *out_l, float *out_r, size_t nframes
         if (events[e].type == P4_EVT_NOTE_ON) {
             s_held_notes++;
             s_note_ratio = powf(2.0f, ((float)events[e].id - 60.0f) / 12.0f);
+            spawn_grain(); /* Instant attack on key press */
         } else if (events[e].type == P4_EVT_NOTE_OFF) {
             if (s_held_notes > 0) s_held_notes--;
         }
     }
 
-    float target_gate = (s_hold || s_held_notes > 0) ? 1.0f : 0.0f;
+    bool spawning = (s_hold || s_held_notes > 0);
     float grains_per_sec = 4.0f + s_density * 44.0f;
     float spawn_period = 48000.0f / grains_per_sec;
     float lp_a = 0.04f + s_cutoff * s_cutoff * 0.90f;
-    float rev_mix = s_reverb * 0.55f;
+    float rev_mix = s_reverb * 0.60f;
     float vol = s_vol;
 
     for (size_t i = 0; i < nframes; i++) {
-        s_env_gate += (target_gate - s_env_gate) * (target_gate > s_env_gate ? 0.002f : 0.0005f);
-
-        if (s_env_gate > 0.002f) {
+        if (spawning) {
             s_spawn_acc += 1.0f;
             if (s_spawn_acc >= spawn_period) {
                 s_spawn_acc -= spawn_period;
@@ -214,10 +213,7 @@ static void IRAM_ATTR granular_render(float *out_l, float *out_r, size_t nframes
             if (gr->age >= gr->len) gr->active = false;
         }
 
-        mix_l *= s_env_gate;
-        mix_r *= s_env_gate;
-
-        /* One-pole lowpass */
+        /* Active grains finish their natural Hann fade-out & ring through reverb! */
         s_lp_l += lp_a * (mix_l - s_lp_l);
         s_lp_r += lp_a * (mix_r - s_lp_r);
 
@@ -225,11 +221,11 @@ static void IRAM_ATTR granular_render(float *out_l, float *out_r, size_t nframes
         float dl = s_rev_l ? s_rev_l[s_rev_idx_l] : 0.0f;
         float dr = s_rev_r ? s_rev_r[s_rev_idx_r] : 0.0f;
         if (s_rev_l) {
-            s_rev_l[s_rev_idx_l] = tanhf(s_lp_l + dr * 0.62f);
+            s_rev_l[s_rev_idx_l] = tanhf(s_lp_l + dr * 0.72f);
             if (++s_rev_idx_l >= REV_L_LEN) s_rev_idx_l = 0;
         }
         if (s_rev_r) {
-            s_rev_r[s_rev_idx_r] = tanhf(s_lp_r + dl * 0.62f);
+            s_rev_r[s_rev_idx_r] = tanhf(s_lp_r + dl * 0.72f);
             if (++s_rev_idx_r >= REV_R_LEN) s_rev_idx_r = 0;
         }
 
