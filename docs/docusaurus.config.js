@@ -62,9 +62,10 @@ const config = {
             label: 'Layer 2 FM-1',
           },
           {
-            to: '/p4-nova/overview',
+            type: 'docSidebar',
+            sidebarId: 'synthsSidebar',
             position: 'left',
-            label: 'P4-NOVA',
+            label: 'Default Synths',
           },
           {
             href: 'https://github.com/narioinc/p4-synth',

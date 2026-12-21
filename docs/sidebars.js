@@ -12,17 +12,30 @@ const sidebars = {
         'transport-and-webui',
       ],
     },
+    'building',
+    'roadmap',
+  ],
+
+  synthsSidebar: [
+    'synths/overview',
     {
       type: 'category',
-      label: 'P4-NOVA Default Synth',
+      label: 'P4-NOVA (Flagship Default)',
       collapsed: false,
       items: [
         'p4-nova/overview',
         'p4-nova/architecture-internals',
       ],
     },
-    'building',
-    'roadmap',
+    {
+      type: 'category',
+      label: 'Reference Example Synths',
+      collapsed: false,
+      items: [
+        'synths/p4-granular',
+        'synths/p4-fm8',
+      ],
+    },
   ],
 
   layer1Sidebar: [
