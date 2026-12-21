@@ -338,7 +338,7 @@ esp_err_t fm1_virt_init(fm1_adapter_family_t family, const char *app_name)
         .sample_rate = FM1_VIRT_SAMPLE_RATE,
         .block_frames = 64,
         .volume_pct = 95,
-        .enable_speaker_pa = false,
+        .enable_speaker_pa = true, /* NS4150B speaker active when 3.5mm headset is unplugged */
         .render_cb = fm1_audio_core1_cb,
         .user_ctx = NULL,
     };

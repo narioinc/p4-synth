@@ -100,7 +100,7 @@ void app_main(void)
         .sample_rate = cfg.sample_rate,
         .block_frames = cfg.block_frames,
         .volume_pct = 95,
-        .enable_speaker_pa = false,
+        .enable_speaker_pa = true, /* NS4150B speaker active when 3.5mm headset is unplugged */
         .render_cb = nova_engine_render,
         .user_ctx = NULL,
     };
