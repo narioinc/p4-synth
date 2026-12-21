@@ -6,6 +6,8 @@ title: Introduction
 
 # P4-1 Synth
 
+![P4-1 Synth Vector Poster](/img/p4-synth-poster.svg)
+
 **P4-1 Synth** is an ultra-low-latency, dual-layer synthesizer platform targeting the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)**. It combines a **400 MHz dual-core RISC-V ESP32-P4** (with PIE 128-bit SIMD and 32 MB PSRAM) for hard-real-time audio synthesis and USB-MIDI hosting with an onboard **ESP32-C6 Wi-Fi 6** co-processor that serves a zero-install **Web UI & Virtual Display** at `http://p4-synth.local`.
 
 ## Two-Layer Platform Design

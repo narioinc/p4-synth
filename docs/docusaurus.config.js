@@ -39,6 +39,7 @@ const config = {
   themeConfig:
     /** @type {import('@docusaurus/preset-classic').ThemeConfig} */
     ({
+      image: 'img/p4-synth-poster.svg',
       navbar: {
         title: 'P4-1 Synth',
         items: [

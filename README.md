@@ -1,5 +1,7 @@
 # P4-1 Synth
 
+![P4-1 Synth Vector Poster](docs/static/img/p4-synth-poster.svg)
+
 **Ultra-low-latency ESP32-P4 Synthesizer SDK & Universal Zero-Modification M-VAVE FM-1 Compatibility Platform** for the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)**.
 
 📚 **Full Documentation (GitHub Pages)**: [https://narioinc.github.io/p4-synth/](https://narioinc.github.io/p4-synth/)
