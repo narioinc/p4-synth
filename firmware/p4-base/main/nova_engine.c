@@ -120,6 +120,16 @@ static uint32_t s_rng = 0x12345678u;
 static uint8_t s_held_notes[8];
 static int s_num_held = 0;
 static int s_arp_idx = 0;
+static uint8_t s_seq_note[NOVA_NUM_TRACKS] = {0};
+static uint8_t s_seq_gate[NOVA_NUM_TRACKS] = {0};
+
+static void all_notes_off(void)
+{
+    for (int i = 0; i < VA_VOICES; i++)  if (s_va[i].active)  s_va[i].env_st  = ENV_REL;
+    for (int i = 0; i < FM_VOICES; i++)  if (s_fm[i].active)  s_fm[i].env_st  = ENV_REL;
+    for (int i = 0; i < SMP_VOICES; i++) if (s_smp[i].active) s_smp[i].env_st = ENV_REL;
+    for (int t = 0; t < NOVA_NUM_TRACKS; t++) { s_seq_note[t] = 0; s_seq_gate[t] = 0; }
+}
 
 /* Master Stereo Delay & Reverb in PSRAM */
 #define DELAY_MAX_SAMPLES 96000U /* 2.0 sec @ 48 kHz */
@@ -490,7 +500,15 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
 
     switch (id) {
     case NOVA_CTRL_PLAY:
-        if (pressed) { s_playing = !s_playing; if (s_playing) s_cur_step = 0; nova_engine_toast(s_playing ? "PLAY" : "STOP"); }
+        if (pressed) {
+            s_playing = !s_playing;
+            if (s_playing) {
+                s_cur_step = 0;
+            } else {
+                all_notes_off();
+            }
+            nova_engine_toast(s_playing ? "PLAY" : "STOP");
+        }
         break;
     case NOVA_CTRL_REC:
         if (pressed) { s_recording = !s_recording; nova_engine_toast(s_recording ? "SEQ REC ON" : "SEQ REC OFF"); }
@@ -514,7 +532,15 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         if (pressed) generate_euclidean_pattern(s_active_trk);
         break;
     case NOVA_CTRL_MUTE:
-        if (pressed) { tc->muted = !tc->muted; nova_engine_toast(tc->muted ? "TRACK MUTED" : "TRACK LIVE"); }
+        if (pressed) {
+            tc->muted = !tc->muted;
+            if (tc->muted && s_seq_note[s_active_trk]) {
+                trig_track(s_active_trk, s_seq_note[s_active_trk], 0.0f, false);
+                s_seq_note[s_active_trk] = 0;
+                s_seq_gate[s_active_trk] = 0;
+            }
+            nova_engine_toast(tc->muted ? "TRACK MUTED" : "TRACK LIVE");
+        }
         break;
 
     case NOVA_CTRL_PG_MIX:   if (pressed) s_page = NOVA_PAGE_MIX;   break;
@@ -653,6 +679,15 @@ static void advance_sequencer_step(void)
 {
     uint8_t step = s_cur_step;
     for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
+        /* Release previous sequenced note when its gate expires */
+        if (s_seq_gate[t] > 0) {
+            s_seq_gate[t]--;
+            if (s_seq_gate[t] == 0 && s_seq_note[t] != 0) {
+                trig_track((uint8_t)t, s_seq_note[t], 0.0f, false);
+                s_seq_note[t] = 0;
+            }
+        }
+
         const nova_track_cfg_t *tc = &s_proj.tracks[t];
         if (tc->muted) continue;
         const nova_step_t *st = &tc->steps[step];
@@ -663,18 +698,12 @@ static void advance_sequencer_step(void)
                 if (st->note & (1u << lane)) trig_drum_lane((uint8_t)lane, vel);
             }
         } else {
-            /* Release previous sequencer notes softly & trigger new note */
-            trig_track((uint8_t)t, st->note, vel, true);
-            /* Quick release next step for punchy groove */
-            if (t == NOVA_TRK_VA) {
-                for (int i = 0; i < VA_VOICES; i++) {
-                    if (s_va[i].active && s_va[i].note != st->note) s_va[i].env_st = ENV_REL;
-                }
-            } else if (t == NOVA_TRK_FM) {
-                for (int i = 0; i < FM_VOICES; i++) {
-                    if (s_fm[i].active && s_fm[i].note != st->note) s_fm[i].env_st = ENV_REL;
-                }
+            if (s_seq_note[t] != 0) {
+                trig_track((uint8_t)t, s_seq_note[t], 0.0f, false);
             }
+            trig_track((uint8_t)t, st->note, vel, true);
+            s_seq_note[t] = st->note;
+            s_seq_gate[t] = st->gate ? st->gate : 1u;
         }
     }
 
