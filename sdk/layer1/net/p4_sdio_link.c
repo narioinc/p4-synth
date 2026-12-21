@@ -304,9 +304,6 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         s_web_client_connected = true;
         p4_link_ctrl_set_t cs;
         memcpy(&cs, payload, sizeof(cs));
-        if (cs.ctrl_id == 7 || cs.ctrl_id == 114) {
-            p4_audio_set_volume((uint8_t)(cs.value * 100.0f));
-        }
         p4_ctrl_set_value(cs.ctrl_id, cs.value, P4_CTRL_SRC_WEBUI);
     } else if (hdr->type == P4_LINK_MSG_KEY_EVENT && hdr->len >= sizeof(p4_link_key_event_t)) {
         s_web_client_connected = true;
