@@ -32,6 +32,9 @@
 #include "p4synth/p4_physmod.h"
 #include "p4synth/p4_spectral.h"
 #include "p4synth/p4_looper.h"
+#include "p4synth/p4_midi_perf.h"
+#include "p4synth/p4_midi_surface.h"
+#include "esp_timer.h"
 
 static const char *TAG = "p4_studio";
 
@@ -85,6 +88,7 @@ static p4_tape_delay_t     s_delay;
 static p4_fdn_reverb_t     s_reverb;
 static p4_compressor_t     s_comp;
 static p4_looper_t         s_looper;
+static p4_midi_perf_t      s_perf;
 
 static float s_env[STUDIO_VOICES];
 static float s_modal_exc = 0.0f;
@@ -200,7 +204,10 @@ static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
 
 static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
 {
-    (void)src; (void)ctx;
+    (void)ctx;
+    if (src != P4_CTRL_SRC_INTERNAL) {
+        p4_perf_record_ctrl(&s_perf, id, v);
+    }
     switch (id) {
         case CTRL_ENGINE:    s_engine = ((int)(v * 3.99f)) & 3; break;
         case CTRL_MORPH:     s_morph = v; break;
@@ -255,10 +262,71 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
     }
 }
 
+static void sync_mpk4_pad_leds(void)
+{
+    for (uint8_t i = 0; i < 4; i++) {
+        if ((int)i == s_engine) p4_surface_set_pad_rgb(i, 56, 189, 248);
+        else                    p4_surface_set_pad_rgb(i, 12, 20, 32);
+    }
+    p4_surface_set_pad_rgb(4, s_perf.scale ? 52 : 12, s_perf.scale ? 211 : 20, s_perf.scale ? 153 : 32);
+    p4_surface_set_pad_rgb(5, s_perf.chord ? 167 : 12, s_perf.chord ? 139 : 20, s_perf.chord ? 250 : 32);
+    p4_surface_set_pad_rgb(6, s_perf.arp_mode ? 251 : 12, s_perf.arp_mode ? 191 : 20, s_perf.arp_mode ? 36 : 32);
+    bool lrec = (s_looper.tracks[0].state == P4_LOOP_RECORDING || s_looper.tracks[0].state == P4_LOOP_OVERDUBBING);
+    p4_surface_set_pad_rgb(7, lrec ? 255 : 20, lrec ? 30 : 20, lrec ? 60 : 20);
+}
+
+static void on_surface_event(const p4_surface_event_t *sev, void *ctx)
+{
+    (void)ctx;
+    static const uint16_t knob_map[8] = {
+        CTRL_ENGINE, CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF,
+        CTRL_RESO, CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB
+    };
+    if (sev->type == P4_SURF_EVT_KNOB && sev->index < 8) {
+        p4_ctrl_set_value(knob_map[sev->index], sev->value, P4_CTRL_SRC_USB_MIDI);
+    } else if (sev->type == P4_SURF_EVT_PAD_DOWN) {
+        uint8_t pad = sev->index & 7u;
+        if (pad < 4) {
+            p4_ctrl_set_value(CTRL_ENGINE, (float)pad / 3.0f, P4_CTRL_SRC_USB_MIDI);
+        } else if (pad == 4) {
+            static const p4_scale_type_t scales[4] = { P4_SCALE_CHROMATIC, P4_SCALE_MINOR, P4_SCALE_PENT_MINOR, P4_SCALE_DORIAN };
+            static int si = 0;
+            si = (si + 1) & 3;
+            p4_perf_set_scale(&s_perf, scales[si], 0);
+        } else if (pad == 5) {
+            static const p4_chord_type_t chords[4] = { P4_CHORD_OFF, P4_CHORD_MINOR, P4_CHORD_MIN7, P4_CHORD_MAJ7 };
+            static int ci = 0;
+            ci = (ci + 1) & 3;
+            p4_perf_set_chord(&s_perf, chords[ci]);
+        } else if (pad == 6) {
+            static int ai = 0;
+            ai = (ai + 1) % 3;
+            p4_perf_set_arp(&s_perf, ai == 0 ? P4_ARP_OFF : (ai == 1 ? P4_ARP_UP : P4_ARP_UPDOWN), ai != 0, 2);
+        } else if (pad == 7) {
+            p4_ctrl_set_value(CTRL_LOOP_REC, 1.0f, P4_CTRL_SRC_USB_MIDI);
+        }
+        sync_mpk4_pad_leds();
+    } else if (sev->type == P4_SURF_EVT_TRANSPORT) {
+        if (sev->index == 2) p4_ctrl_set_value(CTRL_LOOP_REC, 1.0f, P4_CTRL_SRC_USB_MIDI);
+        else if (sev->index == 1) p4_ctrl_set_value(CTRL_LOOP_CLR, 1.0f, P4_CTRL_SRC_USB_MIDI);
+        else if (sev->index == 3) { s_perf.auto_rec = !s_perf.auto_rec; s_perf.auto_play = true; }
+        else if (sev->index == 4) p4_ctrl_set_value(CTRL_LOOP_REV, s_loop_rev ? 0.0f : 1.0f, P4_CTRL_SRC_USB_MIDI);
+    }
+}
+
 static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
 {
     (void)raw; (void)ctx;
-    if (ev->type == P4_EVT_CC) p4_controls_handle_midi_cc((uint8_t)ev->id, ev->value);
+    /* 1. Route knobs, Ch 10 pads & transport through Akai MPK Mini Mk4 profile + MIDI Learn */
+    if (p4_surface_process_midi(ev)) return;
+    /* 2. Route keyboard notes through Scale/Chord/Arp/Latch performance engine */
+    if (ev->type == P4_EVT_NOTE_ON || ev->type == P4_EVT_NOTE_OFF) {
+        p4_perf_handle_note(&s_perf, ev->type == P4_EVT_NOTE_ON, ev->channel, (uint8_t)ev->id, ev->value);
+    } else if (ev->type == P4_EVT_CC) {
+        p4_controls_handle_midi_cc((uint8_t)ev->id, ev->value);
+    } else {
+        p4_audio_post_event(ev);
+    }
 }
 
 static void draw_ui(void)
@@ -281,10 +349,11 @@ static void draw_ui(void)
     p4_gfx_rect(4, 30, 232, 174, p4_rgb565(30, 41, 59));
 
     p4_gfx_fill_rect(0, 210, 240, 30, hdr);
-    char foot[40];
-    snprintf(foot, sizeof(foot), "LOOP:%s | CUT:%2d%%",
-             lp_names[s_looper.tracks[0].state % 5], (int)(s_cutoff * 100.0f));
-    p4_gfx_text(8, 220, foot, white, hdr, 1);
+    char foot[44];
+    snprintf(foot, sizeof(foot), "LP:%s SC:%d CH:%d AR:%d",
+             lp_names[s_looper.tracks[0].state % 5],
+             (int)s_perf.scale, (int)s_perf.chord, (int)s_perf.arp_mode);
+    p4_gfx_text(6, 220, foot, white, hdr, 1);
 }
 
 void app_main(void)
@@ -314,6 +383,10 @@ void app_main(void)
     p4_fdn_reverb_init(&s_reverb, 48000.0f);
     p4_comp_init(&s_comp, 48000.0f);
     p4_looper_init(&s_looper, 48000, 6);
+    p4_perf_init(&s_perf, 120.0f, NULL, NULL);
+    p4_perf_set_bpm(&s_perf, 120.0f, true); /* 24-PPQN USB-MIDI Clock Out -> Akai MPK4 Arp sync */
+    p4_surface_init(on_surface_event, NULL);
+    p4_surface_load_map();
 
     ESP_ERROR_CHECK(p4_controls_init("P4-STUDIO (All Layer 1 DSP)", "layer1_studio"));
     static const p4_ctrl_desc_t ctrls[] = {
@@ -350,12 +423,17 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_audio_start());
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
+    mcfg.forward_to_audio = false; /* Route through p4_surface + p4_midi_perf first */
     mcfg.event_cb = on_midi;
     ESP_ERROR_CHECK(p4_usb_midi_start(&mcfg));
     ESP_ERROR_CHECK(p4_sdio_link_start());
 
+    uint32_t ui_div = 0;
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(50));
-        draw_ui();
+        vTaskDelay(pdMS_TO_TICKS(4));
+        p4_perf_tick(&s_perf, (uint64_t)esp_timer_get_time());
+        if ((++ui_div % 12u) == 0u) {
+            draw_ui();
+        }
     }
 }

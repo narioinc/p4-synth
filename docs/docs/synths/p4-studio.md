@@ -1,15 +1,15 @@
 ---
 sidebar_position: 4
-title: P4-STUDIO (All-in-One Advanced DSP)
+title: P4-STUDIO (All-in-One Advanced DSP + MPK4)
 ---
 
-# P4-STUDIO — All-in-One Advanced Layer 1 DSP Showcase
+# P4-STUDIO — Advanced Layer 1 DSP & Akai MPK Mini Mk4 Showcase
 
 **Source**: [`examples/p4-studio/main/main.c`](https://github.com/narioinc/p4-synth/blob/main/examples/p4-studio/main/main.c)
 
-**P4-STUDIO** integrates **all 6 advanced Layer 1 DSP modules** simultaneously into one playable workstation on the Waveshare ESP32-P4-WIFI6-DEV-KIT:
+**P4-STUDIO** integrates **all 8 advanced Layer 1 SDK modules** simultaneously into one playable workstation on the Waveshare ESP32-P4-WIFI6-DEV-KIT:
 
-1. **4 Switchable Sound Engines** (tap the top header or turn **Engine**):
+1. **4 Switchable Sound Engines** (tap the top header, turn **Engine**, or hit **Akai Pads 1–4**):
    - **`WAVETABLE`**: 6-voice MPE morphing wavetable (`p4_wavetable.h`) with Bend/Fold warp.
    - **`KARPLUS`**: 6-voice Karplus-Strong plucked string (`p4_physmod.h`).
    - **`MODAL-16`**: 16-mode parallel resonator (`p4_physmod.h`) sweeping harmonic marimba → metallic bell.
@@ -17,7 +17,29 @@ title: P4-STUDIO (All-in-One Advanced DSP)
 2. **Full Stereo FX Rack (`p4_fx.h`)**: ZDF 4-Pole Moog Ladder → 4-Tap BBD Chorus → PSRAM Tape Delay → 4×4 Hadamard FDN Reverb → Master Bus Compressor.
 3. **16-Slot Modulation Matrix & MPE (`p4_modmatrix.h`)**: LFO1 + Touch X/Y routed live to Morph and Moog Cutoff.
 4. **PSRAM Stereo Audio Looper (`p4_looper.h`)**: `LOOP REC`, `UNDO`, `REV` (reverse playback), and `CLEAR` with live LED feedback.
-5. **Live 64-Band PIE FFT Spectrum Analyzer (`p4_spectral.h`)**: Real-time frequency bars rendered on the 240×240 display.
+5. **Live 64-Band PIE FFT Spectrum Analyzer (`p4_spectral.h`)**: Real-time dB-scaled frequency bars on the 240×240 display.
+6. **Akai MPK Mini Mk4 Surface (`p4_midi_surface.h`) + Performance Engine (`p4_midi_perf.h`)**: Full 8-knob, 8-pad RGB, Transport, Scale/Chord/Arp+Latch, 4-lane CC Automation, and 24-PPQN MIDI Clock Out sync!
+
+---
+
+## Akai MPK Mini Mk4 Hardware Control Map (`0x09E8:0x005D`)
+
+| MPK Mini Mk4 Control | P4-STUDIO Action | Feedback |
+| :--- | :--- | :--- |
+| **Knobs K1 – K8 (`CC 70–77`)** | `Engine`, `Morph`, `Warp`, `Cutoff`, `Reso`, `Chorus`, `Tape Dly`, `FDN Rev` | Mirrors live to `http://p4-synth.local` + records into Automation when armed |
+| **Pads 1 – 4 (Ch 10, `36–39`)** | Instant Engine select (`WAVETABLE`, `KARPLUS`, `MODAL-16`, `VOCODER`) | Active pad lights **Cyan** via RGB SysEx |
+| **Pad 5 (Ch 10, `40`)** | Cycle **Scale Quantizer** (`Chromatic → Minor → Pent Minor → Dorian`) | Lights **Green** when active |
+| **Pad 6 (Ch 10, `41`)** | Cycle **1-Finger Chord** (`Off → Minor → Min7 → Maj7`) | Lights **Violet** when active |
+| **Pad 7 (Ch 10, `42`)** | Cycle **Arp + Latch** (`Off → Up+Latch → UpDown+Latch`, 2 oct) | Lights **Amber** when active |
+| **Pad 8 (Ch 10, `43`)** | Toggle **Looper REC / OVERDUB / PLAY** | Lights **Red** while recording/overdubbing |
+| **Transport (`CC 115–119`)** | `STOP` = Clear Loop, `REC` = Loop Rec, `QUANTIZE` = Arm CC Auto, `LOOP` = Reverse | Synced to 24-PPQN USB-MIDI Clock Out (`0xF8`) |
+
+---
+
+## Web UI Controls & Touch XY Pad
+
+- **16 Web UI Controls** across `Synth`, `Moog`, `FX Rack`, `Mod`, `Looper`, and `Master` (including **Gain** `1.0×–5.0×` and **Master**).
+- **Touch XY Pad (`p4_touch`)**: Drag across the 64-band FFT spectrum (`y >= 28`) to modulate `TOUCH_X → Morph` and `TOUCH_Y → Moog Cutoff` through the 16-slot Mod Matrix; tap the header (`y < 28`) to cycle engines.
 
 ## Build & Flash
 

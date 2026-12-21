@@ -8,48 +8,114 @@ title: MIDI Performance & Controller Profiles
 **Headers**: [`p4_midi_perf.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_midi_perf.h) • [`p4_midi_surface.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_midi_surface.h)  
 **Sources**: [`p4_midi_perf.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_midi_perf.c) • [`p4_midi_surface.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_midi_surface.c)
 
-These two optional Layer 1 modules solve both sides of advanced MIDI controller integration (such as the **Akai MPK Mini Mk4**) without breaking Layer 2 FM-1 ports:
-1. **`p4_midi_perf.h`** — Universal host-side **Scale Quantizer**, **1-Finger Chord Engine**, **Arpeggiator + Latch**, **24-PPQN USB-MIDI Clock Master Out**, and **4-Lane 64-Step Parameter Automation Recorder**.
-2. **`p4_midi_surface.h`** — **Pluggable `VID:PID` Controller Profile Registry** (ships with **Akai MPK Mini Mk4 `0x09E8:0x005D`** + Generic fallback), **Universal MIDI Learn** persisted to `/sdcard/midi_maps/<VID>_<PID>.json`, and RGB pad / OLED feedback hooks.
+These two optional Layer 1 modules provide **universal host-side musical intelligence** (Scale Quantizer, 1-Finger Chords, Arpeggiator + Latch, 24-PPQN MIDI Clock Out, and 4-Lane Parameter Automation) alongside **pluggable `VID:PID` hardware controller profiles** (shipping with **Akai MPK Mini Mk4 `0x09E8:0x005D`** + Universal MIDI Learn saved to microSD).
 
 ---
 
 ## 1. Musical Performance & Automation (`p4_midi_perf.h`)
 
-### Clock & Quantization Math
-- **24-PPQN MIDI Clock Period**: `tick_us = 2,500,000 / bpm` (`60,000,000 / (bpm * 24)`). Sending `0xF8` every tick locks external controller Arps & Note Repeat (e.g., Akai MPK Mini Mk4) tightly to the synth's tempo.
-- **16th-Note Step Divider**: Every 6 PPQN ticks advances `step_index` (`0..63` = 4 bars) for both the Arpeggiator and 4-lane CC Automation playback.
-- **12-Bit Pitch-Class Scale Masks**: Each scale (`Major = 0x0AB5`, `Minor = 0x05AD`, `Dorian = 0x06AD`, `Phrygian = 0x05AB`, `Pent Major = 0x0295`, `Pent Minor = 0x04A9`, `Blues = 0x04E9`) snaps out-of-scale notes to the nearest valid scale degree.
+### Timing & Pitch-Class Mathematics
+```text
+24-PPQN Clock Period:  tick_us = 60,000,000 / (bpm * 24) = 2,500,000 / bpm
+16th-Note Step:        every 6 PPQN ticks -> 64 steps = 4 full bars
+Scale Quantization:    pc = ((midi_note - root_note) % 12 + 12) % 12
+                       valid if (k_scale_masks[scale] & (1 << pc)) != 0
+```
 
-### Function-Level API Reference
+### Function-Level API Reference (`p4_midi_perf.h`)
 
-| Function | Parameters & Logical / Musical Need |
-| :--- | :--- |
-| `p4_perf_init(p, bpm, note_cb, ctx)` | Initializes state at `bpm` (`40..240`). If `note_cb == NULL`, quantized/chord/arp notes post directly to Core 1 `p4_audio_post_event()`. |
-| `p4_perf_set_scale(p, scale, root_note)` | `scale` (`P4_SCALE_CHROMATIC..P4_SCALE_BLUES`), `root_note` (`0=C .. 11=B`). |
-| `p4_perf_set_chord(p, chord)` | `chord` (`OFF`, `POWER5`, `MAJOR`, `MINOR`, `MAJ7`, `MIN7`, `SUS2`, `SUS4`) expands every incoming note into up to 4 cleanly tracked notes. |
-| `p4_perf_set_arp(p, mode, latch, octaves)` | `mode` (`OFF`, `UP`, `DOWN`, `UPDOWN`, `RANDOM`), `latch` (holds chord after keys lift until next chord is pressed), `octaves` (`1..3`). |
-| `p4_perf_set_bpm(p, bpm, send_usb_clock)` | Updates tempo and optionally enables 24-PPQN `0xF8` MIDI Clock transmission over `p4_usb_midi_send_realtime()`. |
-| `p4_perf_handle_note(p, note_on, ch, note, vel)` | Entry point for incoming Note On/Off events; applies scale quantization, chord expansion, and arp/latch sorting. |
-| `p4_perf_record_ctrl(p, ctrl_id, value)` | Records knob/CC values into up to 4 automation lanes (`64` 16th-note steps each) when `p->auto_rec == true`. |
-| `p4_perf_tick(p, now_us)` | Driven periodically on Core 0 (`esp_timer_get_time()`); emits MIDI Clock, steps the Arpeggiator, and replays recorded CC automation via `p4_ctrl_set_value()`. |
+#### `p4_perf_init()`
+```c
+void p4_perf_init(p4_midi_perf_t *p, float bpm, p4_perf_note_out_cb_t note_cb, void *ctx);
+```
+| Parameter | Type & Range | Musical / Logical Need |
+| :--- | :--- | :--- |
+| `p` | `p4_midi_perf_t *` (non-NULL) | Engine state struct holding scale, chord, sorted held-note array, clock phase, and 4 automation lanes. |
+| `bpm` | `float` (`40.0 .. 240.0`) | Initial master tempo clamped to safe musical bounds so `2500000.0f / bpm` never overflows or stalls. |
+| `note_cb` | `p4_perf_note_out_cb_t` (optional) | Custom note output sink `(bool on, uint8_t ch, uint8_t note, float vel, void *ctx)`. Pass `NULL` to automatically post into Core 1 `p4_audio_post_event()`. |
+| `ctx` | `void *` | Opaque context pointer forwarded into `note_cb`. |
+
+#### `p4_perf_quantize_note()` & `p4_perf_set_scale()`
+```c
+uint8_t p4_perf_quantize_note(const p4_midi_perf_t *p, uint8_t midi_note);
+void    p4_perf_set_scale(p4_midi_perf_t *p, p4_scale_type_t scale, uint8_t root_note);
+```
+| Parameter | Type & Range | Musical / Mathematical Need |
+| :--- | :--- | :--- |
+| `midi_note` | `uint8_t` (`0..127`) | Raw incoming MIDI note snapped to the nearest valid scale degree (preferring downward snap on tie) using the 12-bit pitch-class bitmask. |
+| `scale` | `p4_scale_type_t` (`0..7`) | Selects `CHROMATIC`, `MAJOR`, `MINOR`, `DORIAN`, `PHRYGIAN`, `PENT_MAJOR`, `PENT_MINOR`, or `BLUES`. |
+| `root_note` | `uint8_t` (`0..11`, `0=C .. 11=B`) | Transposes the 12-bit scale mask to any musical key (`root_note % 12`). |
+
+#### `p4_perf_set_chord()` & `p4_perf_set_arp()`
+```c
+void p4_perf_set_chord(p4_midi_perf_t *p, p4_chord_type_t chord);
+void p4_perf_set_arp(p4_midi_perf_t *p, p4_arp_mode_t mode, bool latch, uint8_t octaves);
+```
+| Parameter | Type & Range | Musical / Logical Need |
+| :--- | :--- | :--- |
+| `chord` | `p4_chord_type_t` (`0..7`) | Expands each quantized note by fixed semitone intervals (`POWER5=[0,7]`, `MAJOR=[0,4,7]`, `MINOR=[0,3,7]`, `MAJ7=[0,4,7,11]`, `MIN7=[0,3,7,10]`, `SUS2=[0,2,7]`, `SUS4=[0,5,7]`). |
+| `mode` | `p4_arp_mode_t` | `OFF`, `UP`, `DOWN`, `UPDOWN`, or `RANDOM`. Switching to `OFF` immediately sends Note-Off for `last_arp_note` to prevent stuck drones. |
+| `latch` | `bool` | When `true`, releasing keys keeps the chord arpeggiating until a new chord is pressed (`physical_down == 0` triggers clean replacement on the next Note-On). |
+| `octaves` | `uint8_t` (`1..3`) | Number of upward octave transpositions (`+0`, `+12`, `+24` semitones) cycled across `held_count * octaves` total arp steps. |
+
+#### `p4_perf_set_bpm()`, `p4_perf_handle_note()`, `p4_perf_record_ctrl()` & `p4_perf_tick()`
+```c
+void p4_perf_set_bpm(p4_midi_perf_t *p, float bpm, bool send_usb_clock);
+void p4_perf_handle_note(p4_midi_perf_t *p, bool note_on, uint8_t ch, uint8_t note, float vel);
+void p4_perf_record_ctrl(p4_midi_perf_t *p, uint16_t ctrl_id, float value);
+void p4_perf_tick(p4_midi_perf_t *p, uint64_t now_us);
+```
+| Parameter | Type & Range | Real-Time / Logical Need |
+| :--- | :--- | :--- |
+| `send_usb_clock` | `bool` | Enables 24-PPQN `0xF8` transmission via `p4_usb_midi_send_realtime(0xF8)` so hardware controllers (like Akai MPK Mini Mk4) lock their internal Arp & Note Repeat to P4's BPM. |
+| `note_on`, `ch`, `note`, `vel` | `bool`, `uint8_t`, `uint8_t`, `float` | Routes incoming keyboard notes through Scale Quantize → Chord expansion → sorted Arp buffer (or direct emission when Arp is off). |
+| `ctrl_id`, `value` | `uint16_t`, `float` (`0..1`) | Stamps parameter movements into up to 4 automation lanes (`64` 16th-note steps each) when `p->auto_rec == true`. |
+| `now_us` | `uint64_t` (`esp_timer_get_time()`) | Monotonic microsecond clock driving phase-accurate 24-PPQN ticks (with drift catch-up clamp `> 4 * tick_us`). Call every 2–5 ms on Core 0. |
 
 ---
 
 ## 2. Pluggable Controller Profiles & MIDI Learn (`p4_midi_surface.h`)
 
-### Built-In Profiles
-- **Akai MPK Mini Mk4 (`0x09E8:0x005D`)**: Translates Knobs `CC 70–77` → `P4_SURF_EVT_KNOB(0..7)`, Channel 10 Pads `Notes 36–51` (Banks A/B) → `P4_SURF_EVT_PAD_DOWN/UP(0..15)`, Transport/Perf `CC 115–119` → `STOP/PLAY/REC/QUANTIZE/LOOP`, and supports RGB pad LED SysEx (`0xF0 0x47 0x00 0x5D 0x65 ... 0xF7`).
-- **Generic USB-MIDI (`0x0000:0x0000`)**: Wildcard fallback for any class-compliant controller.
+### Function-Level API Reference (`p4_midi_surface.h`)
 
-### Function-Level API Reference
+#### `p4_surface_init()` & `p4_surface_register_profile()`
+```c
+esp_err_t p4_surface_init(p4_surface_cb_t cb, void *user_ctx);
+esp_err_t p4_surface_register_profile(const p4_midi_profile_t *profile);
+```
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `cb` / `user_ctx` | `p4_surface_cb_t`, `void *` | Semantic Core 0 callback receiving controller-agnostic `p4_surface_event_t` (`KNOB`, `PAD_DOWN`, `PAD_UP`, `TRANSPORT`, `BANK`). |
+| `profile` | `const p4_midi_profile_t *` | Registers a `VID:PID` hardware descriptor (`translate`, `set_pad_rgb`, `set_oled_text`). Up to 8 profiles; `0x0000:0x0000` acts as wildcard fallback. Built-in: **Akai MPK Mini Mk4 (`0x09E8:0x005D`)** and **Generic USB-MIDI**. |
 
-| Function | Parameters & Logical Need |
-| :--- | :--- |
-| `p4_surface_init(cb, user_ctx)` | Registers built-in profiles and binds the semantic `p4_surface_cb_t` listener. |
-| `p4_surface_register_profile(profile)` | Adds a custom `VID:PID` `p4_midi_profile_t` (e.g., Arturia MiniLab, Novation Launchkey, Korg nanoKONTROL) without modifying synth code. |
-| `p4_surface_process_midi(ev)` | Routes incoming MIDI through: (1) active MIDI Learn capture, (2) saved user MIDI Learn bindings, and (3) the matched `VID:PID` controller profile. |
-| `p4_surface_learn_start(target_ctrl_id)` | Arms MIDI Learn so the next incoming CC binds permanently to `target_ctrl_id`. |
-| `p4_surface_save_map()` / `p4_surface_load_map()` | Persists/restores user MIDI Learn bindings per controller at `/sdcard/midi_maps/<VID>_<PID>.json`. |
-| `p4_surface_set_pad_rgb(pad_idx, r, g, b)` | Sends vendor-specific RGB LED feedback over USB-MIDI Bulk OUT when supported by the active profile. |
-| `p4_surface_set_oled_text(line1, line2)` | Sends 2-line display text to controllers with built-in OLED screens when supported by the active profile. |
+#### `p4_surface_process_midi()`
+```c
+bool p4_surface_process_midi(const p4_event_t *ev);
+```
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `ev` | `const p4_event_t *` | Priority routing pipeline: (1) captures CC if MIDI Learn is armed, (2) checks saved per-controller MIDI Learn table, (3) translates via active `VID:PID` profile. Returns `true` if consumed so caller skips raw fallback. |
+
+#### MIDI Learn & Persistence (`p4_surface_learn_*`, `p4_surface_save_map`, `p4_surface_load_map`)
+```c
+void      p4_surface_learn_start(uint16_t target_ctrl_id);
+void      p4_surface_learn_cancel(void);
+bool      p4_surface_is_learning(uint16_t *out_target_ctrl_id);
+esp_err_t p4_surface_save_map(void);
+esp_err_t p4_surface_load_map(void);
+void      p4_surface_clear_map(void);
+```
+| Parameter | Type & Range | Logical Need |
+| :--- | :--- | :--- |
+| `target_ctrl_id` | `uint16_t` | Layer 1 `p4_controls` ID bound to the very next incoming MIDI CC from any controller. Persisted per hardware unit to `/sdcard/midi_maps/<VID>_<PID>.json`. |
+
+#### Hardware Feedback (`p4_surface_set_pad_rgb`, `p4_surface_set_oled_text`)
+```c
+esp_err_t p4_surface_set_pad_rgb(uint8_t pad_idx, uint8_t r, uint8_t g, uint8_t b);
+esp_err_t p4_surface_set_oled_text(const char *line1, const char *line2);
+```
+| Parameter | Type & Range | Protocol / Logical Need |
+| :--- | :--- | :--- |
+| `pad_idx` | `uint8_t` (`0..15`) | Target hardware pad index. On Akai MPK Mini Mk4, encodes 7-bit RGB (`r>>1, g>>1, b>>1`) into Manufacturer `0x47` SysEx sent over USB-MIDI Bulk OUT. |
+| `r`, `g`, `b` | `uint8_t` (`0..255`) | Full 8-bit RGB color automatically scaled to 7-bit MIDI data safety (`0..127`) by the profile driver. |
+| `line1`, `line2` | `const char *` | Two-line status text for controllers with built-in OLED screens (`ESP_ERR_NOT_SUPPORTED` if the connected controller has no OLED). |
