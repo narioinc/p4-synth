@@ -28,63 +28,8 @@ static bool              s_learning = false;
 static uint16_t          s_learn_target_id = 0;
 
 /* ============================================================================
- * Built-In Profile #1: Akai MPK Mini Mk4 (VID=0x09E8, PID=0x005D)
- *   - 8 Knobs: CC 70..77 (supports absolute 0..127)
- *   - 8 Pads x 2 Banks: Ch 10 (index 9), Notes 36..51
- *   - Transport / Perf CCs: 115=STOP, 116=PLAY, 117=REC, 118=QUANTIZE, 119=LOOP
- * ============================================================================ */
-static bool akai_mpk4_translate(const p4_event_t *in_ev, p4_surface_event_t *out_ev)
-{
-    if (in_ev->type == P4_EVT_CC) {
-        if (in_ev->id >= 70 && in_ev->id <= 77) {
-            out_ev->type = P4_SURF_EVT_KNOB;
-            out_ev->index = (uint8_t)(in_ev->id - 70);
-            out_ev->value = in_ev->value;
-            out_ev->is_relative = false;
-            return true;
-        }
-        if (in_ev->id >= 115 && in_ev->id <= 119 && in_ev->value > 0.5f) {
-            static const uint8_t map[5] = { 1, 0, 2, 3, 4 }; /* STOP, PLAY, REC, QUANT, LOOP */
-            out_ev->type = P4_SURF_EVT_TRANSPORT;
-            out_ev->index = map[in_ev->id - 115];
-            out_ev->value = 1.0f;
-            out_ev->is_relative = false;
-            return true;
-        }
-    } else if ((in_ev->type == P4_EVT_NOTE_ON || in_ev->type == P4_EVT_NOTE_OFF) &&
-               in_ev->channel == 9 && in_ev->id >= 36 && in_ev->id <= 51) {
-        out_ev->type = (in_ev->type == P4_EVT_NOTE_ON) ? P4_SURF_EVT_PAD_DOWN : P4_SURF_EVT_PAD_UP;
-        out_ev->index = (uint8_t)(in_ev->id - 36);
-        out_ev->value = in_ev->value;
-        out_ev->is_relative = false;
-        return true;
-    }
-    return false;
-}
-
-static esp_err_t akai_mpk4_set_pad_rgb(uint8_t pad_idx, uint8_t r, uint8_t g, uint8_t b)
-{
-    if (pad_idx >= 16) return ESP_ERR_INVALID_ARG;
-    /* Akai RGB pad feedback SysEx (Manufacturer ID 0x47, Product 0x5D) */
-    uint8_t sysex[10] = {
-        0xF0, 0x47, 0x00, 0x5D, 0x65,
-        pad_idx, (uint8_t)(r >> 1), (uint8_t)(g >> 1), (uint8_t)(b >> 1),
-        0xF7
-    };
-    return p4_usb_midi_send_sysex(sysex, sizeof(sysex));
-}
-
-static const p4_midi_profile_t k_profile_akai_mpk4 = {
-    .name = "Akai MPK Mini Mk4",
-    .vid = 0x09E8,
-    .pid = 0x005D,
-    .translate = akai_mpk4_translate,
-    .set_pad_rgb = akai_mpk4_set_pad_rgb,
-    .set_oled_text = NULL,
-};
-
-/* ============================================================================
- * Built-In Profile #2: Generic Class-Compliant MIDI Fallback
+ * Built-In Fallback Profile: Generic Class-Compliant MIDI (VID=0x0000, PID=0x0000)
+ * (Vendor-specific profiles live under sdk/layer1/midi/profiles/)
  * ============================================================================ */
 static bool generic_midi_translate(const p4_event_t *in_ev, p4_surface_event_t *out_ev)
 {
@@ -132,7 +77,12 @@ esp_err_t p4_surface_init(p4_surface_cb_t cb, void *user_ctx)
     memset(s_learn_map, 0, sizeof(s_learn_map));
     s_learning = false;
 
-    p4_surface_register_profile(&k_profile_akai_mpk4);
+    p4_surface_register_profile(&p4_profile_akai_mpk_mini_mk4);
+    p4_surface_register_profile(&p4_profile_arturia_minilab3);
+    p4_surface_register_profile(&p4_profile_novation_launchkey_mini_mk3);
+    p4_surface_register_profile(&p4_profile_novation_launchkey_mini_mk4);
+    p4_surface_register_profile(&p4_profile_novation_launchkey_mk3);
+    p4_surface_register_profile(&p4_profile_korg_nanokontrol2);
     p4_surface_register_profile(&k_profile_generic);
     ESP_LOGI(TAG, "MIDI Control Surface initialized (%u profiles registered)", (unsigned)s_num_profiles);
     return ESP_OK;

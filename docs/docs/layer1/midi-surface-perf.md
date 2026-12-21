@@ -8,7 +8,7 @@ title: MIDI Performance & Controller Profiles
 **Headers**: [`p4_midi_perf.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_midi_perf.h) • [`p4_midi_surface.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_midi_surface.h)  
 **Sources**: [`p4_midi_perf.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_midi_perf.c) • [`p4_midi_surface.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/midi/p4_midi_surface.c)
 
-These two optional Layer 1 modules provide **universal host-side musical intelligence** (Scale Quantizer, 1-Finger Chords, Arpeggiator + Latch, 24-PPQN MIDI Clock Out, and 4-Lane Parameter Automation) alongside **pluggable `VID:PID` hardware controller profiles** (shipping with **Akai MPK Mini Mk4 `0x09E8:0x005D`** + Universal MIDI Learn saved to microSD).
+These two optional Layer 1 modules provide **universal host-side musical intelligence** (Scale Quantizer, 1-Finger Chords, Arpeggiator + Latch, 24-PPQN MIDI Clock Out, and 4-Lane Parameter Automation) alongside **pluggable `VID:PID` hardware controller profiles** (shipping with **Akai MPK Mini Mk4**, **Arturia MiniLab 3**, **Novation Launchkey Mk3/Mk4**, **KORG nanoKONTROL2**, and **Universal MIDI Learn** saved to microSD).
 
 ---
 
@@ -86,7 +86,19 @@ esp_err_t p4_surface_register_profile(const p4_midi_profile_t *profile);
 | Parameter | Type & Range | Logical Need |
 | :--- | :--- | :--- |
 | `cb` / `user_ctx` | `p4_surface_cb_t`, `void *` | Semantic Core 0 callback receiving controller-agnostic `p4_surface_event_t` (`KNOB`, `PAD_DOWN`, `PAD_UP`, `TRANSPORT`, `BANK`). |
-| `profile` | `const p4_midi_profile_t *` | Registers a `VID:PID` hardware descriptor (`translate`, `set_pad_rgb`, `set_oled_text`). Up to 8 profiles; `0x0000:0x0000` acts as wildcard fallback. Built-in: **Akai MPK Mini Mk4 (`0x09E8:0x005D`)** and **Generic USB-MIDI**. |
+| `profile` | `const p4_midi_profile_t *` | Registers a `VID:PID` hardware descriptor (`translate`, `set_pad_rgb`, `set_oled_text`). Up to 16 profiles (`P4_SURFACE_MAX_PROFILES`); `0x0000:0x0000` acts as wildcard fallback. |
+
+### Built-In Hardware Controller Profiles (`sdk/layer1/midi/profiles/`)
+
+All built-in profiles are auto-registered by `p4_surface_init()` and matched automatically via USB `VID:PID` upon enumeration:
+
+| Profile File | Controller | `VID:PID` | Knobs / Faders (`P4_SURF_EVT_KNOB`) | Pads / Buttons (`PAD_DOWN`/`UP`) | Hardware Feedback |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `akai_mpk_mini_mk4.c` | **Akai MPK Mini Mk4** | `0x09E8:0x005D` | Knobs 0–7 (`CC 70–77`) | Pads 0–15 (Ch 10, `Notes 36–51`) | RGB Pad SysEx (`0x47`) |
+| `arturia_minilab3.c` | **Arturia MiniLab 3** | `0x1C75:0x020A` | Encoders 0–7 (`CC 74,71,76,77,93,18,19,16`), Faders 8–11 (`CC 82,83,85,17`) | Pads 0–15 (Ch 10, `Notes 36–51`) | RGB Pad SysEx + **2-Line OLED SysEx** (`00 20 6B`) |
+| `novation_launchkey.c` | **Novation Launchkey Mini Mk3 / Mini Mk4 / 25 Mk3** | `0x1235:0x0102`, `0x0142`, `0x0134` | Pots 0–7 (`CC 21–28`) | Pads 0–15 (Ch 10 `Notes 36–51` or Session Ch 1 `96–103` / `112–119`) | RGB Pad SysEx (`00 20 29`) |
+| `korg_nanokontrol.c` | **KORG nanoKONTROL2** | `0x0944:0x0117` | Knobs 0–7 (`CC 16–23`), Faders 8–15 (`CC 0–7`) | Solo 0–7 (`CC 32–39`), Mute 8–15 (`CC 48–55`) | Button LED CC Echo (`127`/`0`) |
+| `p4_midi_surface.c` | **Generic USB-MIDI** | `0x0000:0x0000` | Any `CC 1–127` (`id & 0x0F`) | — (use MIDI Learn) | — |
 
 #### `p4_surface_process_midi()`
 ```c

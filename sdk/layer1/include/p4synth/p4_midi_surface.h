@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define P4_SURFACE_MAX_PROFILES 8
+#define P4_SURFACE_MAX_PROFILES 16
 #define P4_SURFACE_MAX_LEARN    48
 
 typedef enum {
@@ -44,9 +44,18 @@ typedef struct {
     esp_err_t   (*set_oled_text)(const char *line1, const char *line2);
 } p4_midi_profile_t;
 
+/* ---- Built-In Hardware Controller Profiles (auto-registered in p4_surface_init) ---- */
+extern const p4_midi_profile_t p4_profile_akai_mpk_mini_mk4;
+extern const p4_midi_profile_t p4_profile_arturia_minilab3;
+extern const p4_midi_profile_t p4_profile_novation_launchkey_mini_mk3;
+extern const p4_midi_profile_t p4_profile_novation_launchkey_mini_mk4;
+extern const p4_midi_profile_t p4_profile_novation_launchkey_mk3;
+extern const p4_midi_profile_t p4_profile_korg_nanokontrol2;
+
 /**
- * @brief Initialize the Universal MIDI Control Surface + register built-in profiles
- *        (Akai MPK Mini Mk4 0x09E8:0x005D + Generic Class-Compliant MIDI).
+ * @brief Initialize the Universal MIDI Control Surface + register all built-in profiles
+ *        (Akai MPK Mini Mk4, Arturia MiniLab 3, Novation Launchkey Mk3/Mk4,
+ *        KORG nanoKONTROL2, and Generic Class-Compliant MIDI).
  */
 esp_err_t p4_surface_init(p4_surface_cb_t cb, void *user_ctx);
 
