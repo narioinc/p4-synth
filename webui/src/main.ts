@@ -780,6 +780,31 @@ const slotsDialog = document.getElementById('slots-dialog') as HTMLDialogElement
 const slotsList = document.getElementById('slots-list')!;
 const otaStatus = document.getElementById('ota-status')!;
 
+function waitForRebootAndReload(label: string) {
+  otaStatus.textContent = `${label} — waiting for P4 reboot...`;
+  const started = Date.now();
+  setTimeout(() => {
+    const timer = setInterval(async () => {
+      if (Date.now() - started > 20000) {
+        clearInterval(timer);
+        window.location.reload();
+        return;
+      }
+      try {
+        const r = await fetch('/api/status', { cache: 'no-store' });
+        if (r.ok) {
+          const j = await r.json();
+          if (j.has_telem) {
+            clearInterval(timer);
+            otaStatus.textContent = 'New synth online — refreshing...';
+            setTimeout(() => window.location.reload(), 300);
+          }
+        }
+      } catch { /* C6 / P4 still rebooting */ }
+    }, 800);
+  }, 3500);
+}
+
 async function refreshSlots() {
   slotsList.textContent = 'Loading slots...';
   try {
@@ -803,8 +828,7 @@ async function refreshSlots() {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ slot: s.idx }),
           });
-          otaStatus.textContent = `Switching P4 to ${s.name}...`;
-          setTimeout(() => slotsDialog.close(), 1200);
+          waitForRebootAndReload(`Switching P4 to ${s.name}`);
         };
         row.appendChild(btn);
       }
@@ -828,8 +852,7 @@ document.getElementById('ota-upload')!.onclick = async () => {
       method: 'POST', body: file,
     });
     if (res.ok) {
-      otaStatus.textContent = 'Flashed! Rebooting ESP32-P4 into new synth...';
-      setTimeout(() => slotsDialog.close(), 1800);
+      waitForRebootAndReload(`Flashed ${file.name}`);
     } else {
       otaStatus.textContent = `Flash failed: ${await res.text()}`;
     }
