@@ -45,20 +45,21 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 
 ## Phased Development Roadmap
 
-### Phase 6 — Universal `p4-port v2` & Persistent FM-1 Storage (Layer 2)
-- [ ] Refactor `felucca-bsp/include/fm1_*.h` to pure C99 headers backed by `felucca_bsp_p4.c`
-- [ ] Complete `felucca-bsp` superset (`fm1_flash_map.h`, `fm1_led_anim.h`, `fm1_padled_*`, `fm1_sys.h`, `fm1_irq.h`)
-- [ ] Dynamic upstream `tools/build.py:generate()` runner in `p4_port.py`
-- [ ] Automatic `.lf` linker fragment generator for custom ELF sections
-- [ ] Real 2 MB `fm1_storage` SPI Flash partition backing `fm1_flash.h` and `sloop3_hal_p4.c`
-- [ ] Verify 1-command zero-modification builds across 4+ repos (SLOOP 1, SLOOP 3, JIANT FM, Melodee / X0X / `fm1_open`)
+### Phase 6 — Universal `p4-port v2` & Persistent FM-1 Storage (Layer 2) ✅
+- [x] Refactor `felucca-bsp/include/fm1_*.h` to pure C99 headers backed by `felucca_bsp_p4.c`
+- [x] Complete `felucca-bsp` superset (`fm1_flash_map.h`, `fm1_led_anim.h`, `fm1_clk.h`, `fm1_padled_*`, `fm1_sys.h`, `fm1_irq.h`)
+- [x] Dynamic upstream `tools/build.py:generate()` runner in `p4_port.py`
+- [x] Automatic `.lf` linker fragment generator routing custom code to `flash_text` and large BSS pools (`.pool`/`.ramx`/`.lowram`) to 32 MB PSRAM (`extern_ram`)
+- [x] Real 1 MB `fm1_stor` SPI Flash partition backing `fm1_flash.h` and `sloop3_hal_p4.c` with PSRAM XIP mirror
+- [x] Verify 1-command zero-modification builds across 4+ repos (SLOOP 1, SLOOP 3, JIANT FM v10.9.28, Skiff v2.8)
 
-### Phase 7 — Layer 1 Audio & DSP Expansion
-- [ ] **PSRAM Sample & Wavetable Engine (`p4_sampler.h`)**: Multi-MB WAV/SF2/wavetable banks in 32 MB PSRAM with cubic/Hermite interpolation
-- [ ] **PIE-Accelerated Stereo FX Rack (`p4_fx.h`)**: SVF/Biquad filter, Chorus/Flanger, PSRAM Ping-Pong Delay (10+ s), FDN Reverb, Master Compressor/Limiter
+### Phase 7 — Layer 1 Audio, microSD & P4-NOVA Showcase Synth
+- [x] **P4-NOVA Flagship 4-Track Groovebox (`firmware/p4-base`)**: VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Hybrid Drums, 16-step Sequencer + Euclidean `GEN` + Arp, Ping-Pong Delay & Stereo Reverb, 5-page 240×240 UI
+- [x] **microSD Storage & Direct-to-SD Tape Recorder (`p4_sdcard.h`)**: SDMMC Slot 0 (`GPIO39–44` + LDO4), auto-scaffolded `/samples`, `/drums`, `/projects`, `/recordings`, PSRAM WAV loader, lock-free 512 KB 48 kHz Stereo WAV recorder
+- [x] **Onboard Speaker PA (`NS4150B` on `GPIO53`)**: Automatic headset-detect mute switching in hardware
 - [ ] **Expanded MIDI Engine**: MIDI Out (clock/transport/CC feedback to Akai MPK Mini Mk4), bidirectional SysEx, MPE, and TRS UART MIDI
 - [ ] **ES8311 Line-In / Audio Recording**: Enable `I2S DIN=GPIO11` for live sampling, vocoding, and audio-through FX
-- [ ] **Preset & Patch Manager (`p4_storage.h`)**: LittleFS / SD-card JSON preset banks + Web UI drag-and-drop WAV/patch upload
+- [ ] **Preset & Patch Manager (`p4_storage.h`)**: JSON preset banks on microSD + Web UI drag-and-drop WAV/patch upload
 
 ### Phase 8 — Physical Hardware Control Surface & Display Sinks (Layer 1)
 - [ ] **Physical Control Drivers (`sdk/layer1/controls/hw_*.c`)**: Debounced GPIO button/LED matrix, PCNT/ISR quadrature encoders, ADC pots/faders & FSR pressure-sensitive pads (with I2C/SPI ADC & mux expanders)

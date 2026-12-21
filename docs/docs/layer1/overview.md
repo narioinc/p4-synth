@@ -1,0 +1,125 @@
+---
+sidebar_position: 1
+title: Layer 1 SDK Overview (p4synth.h)
+---
+
+# Layer 1 Native SDK (`p4synth.h`)
+
+The **Layer 1 Native SDK** (`sdk/layer1`) is a modular C/C++20 ESP-IDF component that exposes the full hardware capabilities of the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)** for building ultra-low-latency, multi-track synthesizers.
+
+## Header Map
+
+| Header | Subsystem | Primary Responsibility |
+| :--- | :--- | :--- |
+| `p4synth/p4synth.h` | Core Runtime | Board pinout constants, `p4synth_config_t`, SDK initialization |
+| `p4synth/p4_audio.h` | Real-Time Audio | Core 1 I2S DMA engine, ES8311 codec, NS4150B speaker PA, stats |
+| `p4synth/p4_ringbuf.h` | Cross-Core IPC | Lock-free SPSC `p4_event_t` queue (Core 0 → Core 1) |
+| `p4synth/p4_dsp.h` | DSP & Poly Synth | ESP-DSP PIE 128-bit SIMD PolyBLEP synth, biquad, PSRAM delay |
+| `p4synth/p4_controls.h` | Control Surface | Unified physical hardware + Web UI widgets + LED feedback |
+| `p4synth/p4_display.h` | Display & 2D GFX | 240×240 RGB565 PSRAM framebuffer, 2D drawing, pluggable sinks |
+| `p4synth/p4_usb_midi.h` | USB-MIDI 1.0 Host | Class-compliant USB-HS MIDI host (Rev 1.2 CH334 FS-hub mode) |
+| `p4synth/p4_sdcard.h` | microSD Storage | SDMMC Slot 0 + LDO4, PSRAM WAV loader, Direct-to-SD Tape Recorder |
+| `p4synth/p4_sdio_link.h` | C6 Radio Bridge | 4-bit SDIO link, PackBits RLE display stream, Wi-Fi provisioning |
+
+---
+
+## Board Hardware Constants (`p4synth.h`)
+
+```c
+#define P4SYNTH_VERSION_MAJOR 0
+#define P4SYNTH_VERSION_MINOR 1
+#define P4SYNTH_VERSION_PATCH 0
+
+/* Waveshare ESP32-P4-WIFI6-DEV-KIT (Rev 1.2) ES8311 + NS4150B Pinout */
+#define P4SYNTH_BOARD_I2S_MCLK_GPIO  13
+#define P4SYNTH_BOARD_I2S_SCLK_GPIO  12
+#define P4SYNTH_BOARD_I2S_LRCK_GPIO  10
+#define P4SYNTH_BOARD_I2S_DOUT_GPIO   9
+#define P4SYNTH_BOARD_I2S_DIN_GPIO   11
+#define P4SYNTH_BOARD_I2C_SDA_GPIO    7
+#define P4SYNTH_BOARD_I2C_SCL_GPIO    8
+#define P4SYNTH_BOARD_PA_CTRL_GPIO   53  /* NS4150B speaker amp enable */
+#define P4SYNTH_BOARD_ES8311_ADDR    0x18
+```
+
+---
+
+## Data Types
+
+### `p4synth_config_t`
+
+```c
+typedef struct {
+    uint32_t sample_rate;   /* 48000 (Layer 1 native) or 44100 (Layer 2 FM-1 parity) */
+    uint16_t block_frames;  /* 32, 64, or 128 stereo frames per DMA block */
+    bool enable_speaker_pa; /* true = enable NS4150B speaker (auto-mutes on headset insert) */
+} p4synth_config_t;
+
+#define P4SYNTH_CONFIG_DEFAULT() { \
+    .sample_rate = 48000,          \
+    .block_frames = 64,            \
+    .enable_speaker_pa = false,    \
+}
+```
+
+---
+
+## Function Reference
+
+### `p4synth_init()`
+```c
+esp_err_t p4synth_init(const p4synth_config_t *config);
+```
+Initializes the Layer 1 SDK runtime, logs silicon/PSRAM status, and validates `sample_rate` and `block_frames`. Call this **first** inside `app_main()` before initializing `p4_audio`, `p4_display`, `p4_controls`, or `p4_sdio_link`.
+- **Parameters**: `config` — pointer to `p4synth_config_t` (or `NULL` to use `P4SYNTH_CONFIG_DEFAULT()`).
+- **Returns**: `ESP_OK` on success, `ESP_ERR_INVALID_ARG` if `block_frames` exceeds `P4_AUDIO_MAX_BLOCK_FRAMES` (`128`).
+
+### `p4synth_version_string()`
+```c
+const char *p4synth_version_string(void);
+```
+Returns a static null-terminated version string (e.g., `"0.1.0"`).
+
+---
+
+## Recommended Boot Sequence in C Firmware
+
+```c
+void app_main(void)
+{
+    p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(p4synth_init(&cfg));
+
+    /* 1. Display framebuffer in 32 MB PSRAM */
+    ESP_ERROR_CHECK(p4_display_init(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+
+    /* 2. Optional microSD card (non-fatal if absent) */
+    p4_sd_init();
+
+    /* 3. Unified Controls + Hardware Scanner */
+    ESP_ERROR_CHECK(p4_controls_init("My Synth", "layer1_custom"));
+    register_my_controls();
+    p4_controls_set_callback(on_ctrl_changed, NULL);
+    ESP_ERROR_CHECK(p4_controls_start_hw_scanner());
+
+    /* 4. Hard-Real-Time Core 1 Audio Engine */
+    p4_audio_config_t acfg = {
+        .sample_rate = cfg.sample_rate,
+        .block_frames = cfg.block_frames,
+        .volume_pct = 95,
+        .enable_speaker_pa = true,
+        .render_cb = my_render_cb,
+        .user_ctx = &my_synth,
+    };
+    ESP_ERROR_CHECK(p4_audio_init(&acfg));
+    ESP_ERROR_CHECK(p4_audio_start());
+
+    /* 5. Class-Compliant USB-MIDI 1.0 Host */
+    p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
+    mcfg.event_cb = on_midi_event;
+    ESP_ERROR_CHECK(p4_usb_midi_start(&mcfg));
+
+    /* 6. 4-bit SDIO Link to ESP32-C6 Web UI & Virtual Display */
+    ESP_ERROR_CHECK(p4_sdio_link_start());
+}
+```

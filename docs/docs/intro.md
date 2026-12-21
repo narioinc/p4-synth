@@ -44,10 +44,11 @@ All firmwares below have been compiled with **zero modifications to upstream sou
 
 | Firmware | Adapter Family | Upstream Repo | Verified Live Status |
 | :--- | :--- | :--- | :--- |
-| **P4-1 Base Synth** | Layer 1 Native | `firmware/p4-base` | 8-voice ESP-DSP poly synth, 0 xruns, USB-MIDI + Web UI |
+| **P4-NOVA (Default)** | Layer 1 Native | `firmware/p4-base` | 4-track groovebox (VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Drums), SD Tape Recorder, 5-page UI (67 ms) |
 | **SLOOP 3** | `sloop3-hal` | `isod89/sloop3-fm1` | Full 240×240 screen, live groovebox audio, 21/21 controls + blinking LEDs |
 | **SLOOP 1** | `felucca-bsp` | `isod89/sloop-fm1` | Full 240×240 screen (~76 ms), live audio, 21/21 controls, 0 xruns |
 | **JIANT FM v10.9.28** | `felucca-bsp` | `juanjiant-bit/JIANT` | Full 240×240 screen (**31 ms**, 13.5 KB), 6-track engines + audio, 0 xruns |
+| **Skiff v2.8** | `felucca-bsp` | `illuminus5/skiff` | Zero-edit port with auto PSRAM BSS (`.pool`/`.ramx` in 32 MB PSRAM) |
 | **FM-1 Open** | `fm1-open` | `m-vave/fm1_open` | Adapter integrated in `p4-port` |
 
 ## 60-Second Quickstart

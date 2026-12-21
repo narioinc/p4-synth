@@ -84,7 +84,7 @@ def discover_custom_sections(scan_dirs: list[pathlib.Path]) -> tuple[list[str], 
                 if not sec or any(sec == p or sec.startswith(p + ".") for p in std_prefixes):
                     continue
                 low = sec.lower()
-                if any(k in low for k in ("text", "xt", "code", "rodata")):
+                if any(k in low for k in ("text", "xt", "code", "rodata", "hot", "fast", "isr")):
                     text_secs.add(sec)
                 else:
                     bss_secs.add(sec)
@@ -111,7 +111,9 @@ def write_auto_lf(lf_path: pathlib.Path, mapping_name: str, scan_dirs: list[path
         for s in bss_set:
             lines.append(f"    {s}+")
         lines.append("")
-        scheme_entries.append("    fm1_auto_bss -> dram0_bss")
+        # Place large FM-1 custom BSS pools (.pool/.ramx/.lowram/.lowbuf/.lowbss) in 32 MB PSRAM
+        # so internal DMA SRAM stays wide open for USB-MIDI Host and 4-bit SDIO!
+        scheme_entries.append("    fm1_auto_bss -> extern_ram")
 
     if not scheme_entries:
         lf_path.write_text("# No custom upstream sections detected\n", encoding="utf-8")
