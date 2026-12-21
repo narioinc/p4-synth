@@ -12,10 +12,12 @@ extern "C" {
 
 typedef struct {
     bool connected;
+    bool has_out_ep;
     uint16_t vid;
     uint16_t pid;
     char product_name[64];
     uint32_t rx_packets;
+    uint32_t tx_packets;
 } p4_usb_midi_status_t;
 
 /**
@@ -38,6 +40,16 @@ typedef struct {
 
 esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config);
 void p4_usb_midi_get_status(p4_usb_midi_status_t *out);
+
+/**
+ * @brief Send a raw 4-byte USB-MIDI 1.0 Event Packet to the connected controller's Bulk OUT EP.
+ */
+esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4]);
+esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel);
+esp_err_t p4_usb_midi_send_note_off(uint8_t ch, uint8_t note, uint8_t vel);
+esp_err_t p4_usb_midi_send_cc(uint8_t ch, uint8_t cc, uint8_t value);
+esp_err_t p4_usb_midi_send_realtime(uint8_t status_byte); /* 0xF8 Clock, 0xFA Start, 0xFC Stop */
+esp_err_t p4_usb_midi_send_sysex(const uint8_t *data, size_t len);
 
 #ifdef __cplusplus
 }

@@ -47,6 +47,7 @@ typedef struct {
     uint16_t block_frames;        /*!< 32, 64, or 128 frames */
     uint8_t volume_pct;           /*!< Initial headphone volume 0..100 */
     bool enable_speaker_pa;       /*!< false = 3.5mm headphone jack only */
+    bool enable_audio_in;         /*!< true = enable full-duplex ES8311 ADC I2S RX (GPIO11) */
     p4_audio_render_cb_t render_cb;
     void *user_ctx;
 } p4_audio_config_t;
@@ -66,6 +67,13 @@ bool p4_audio_post_event(const p4_event_t *evt);
  * @brief Snapshot latest real-time DSP telemetry (safe from Core 0).
  */
 void p4_audio_get_stats(p4_audio_stats_t *out);
+
+/**
+ * @brief Access the current block's live ES8311 Line-In / Mic input buffers (Core 1 render_cb only).
+ *        Valid when p4_audio_config_t.enable_audio_in == true; 16-byte aligned float32 (-1..+1).
+ */
+const float *p4_audio_in_left(void);
+const float *p4_audio_in_right(void);
 
 #ifdef __cplusplus
 }

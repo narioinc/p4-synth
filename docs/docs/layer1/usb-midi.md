@@ -83,3 +83,38 @@ Copies the current connection state, VID/PID, USB product string, and packet cou
 | `0x0D` | Channel Pressure | `P4_EVT_CHANNEL_PRESSURE` |
 | `0x0E` | Pitch Bend (14-bit) | `P4_EVT_PITCH_BEND` (`-1.0..+1.0`) |
 | `0x0F` | Realtime (`F8`/`FA`/`FB`/`FC`) | `P4_EVT_CLOCK` / `START` / `CONTINUE` / `STOP` |
+
+---
+
+## USB-MIDI Output & SysEx (`p4_usb_midi.h`)
+
+`p4_usb_midi` automatically claims the controller's Bulk-OUT endpoint (when present) for MIDI Clock, Transport, CC LED feedback, and SysEx:
+
+| Function | Description |
+| :--- | :--- |
+| `esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4])` | Sends a raw 4-byte USB-MIDI 1.0 Event Packet. |
+| `esp_err_t p4_usb_midi_send_note_on(ch, note, vel)` | Sends Note On (`0x90 \| ch`). |
+| `esp_err_t p4_usb_midi_send_note_off(ch, note, vel)` | Sends Note Off (`0x80 \| ch`). |
+| `esp_err_t p4_usb_midi_send_cc(ch, cc, value)` | Sends Control Change (`0xB0 \| ch`). |
+| `esp_err_t p4_usb_midi_send_realtime(status_byte)` | Sends single-byte realtime (`0xF8` Clock, `0xFA` Start, `0xFC` Stop). |
+| `esp_err_t p4_usb_midi_send_sysex(data, len)` | Automatically fragments arbitrary SysEx payloads into USB-MIDI CIN `0x04`–`0x07` packets. |
+
+---
+
+## Hardware TRS / DIN UART MIDI (`p4_uart_midi.h`)
+
+**Header**: `sdk/layer1/include/p4synth/p4_uart_midi.h`  
+**Source**: `sdk/layer1/midi/p4_uart_midi.c`
+
+Adds standard **31,250-baud 8N1** hardware MIDI IN & OUT on any ESP32-P4 UART TX/RX pins, with full running-status decoding forwarded directly to Core 1 `p4_audio_post_event()`:
+
+```c
+p4_uart_midi_config_t trs = {
+    .uart_num = UART_NUM_1,
+    .tx_gpio = 20, .rx_gpio = 21,
+    .forward_to_audio = true,
+};
+p4_uart_midi_start(&trs);
+p4_uart_midi_send_clock();
+```
+

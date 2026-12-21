@@ -53,13 +53,12 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] Real 1 MB `fm1_stor` SPI Flash partition backing `fm1_flash.h` and `sloop3_hal_p4.c` with PSRAM XIP mirror
 - [x] Verify 1-command zero-modification builds across 4+ repos (SLOOP 1, SLOOP 3, JIANT FM v10.9.28, Skiff v2.8)
 
-### Phase 7 — Layer 1 Audio, microSD & P4-NOVA Showcase Synth
-- [x] **P4-NOVA Flagship 4-Track Groovebox (`firmware/p4-base`)**: VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Hybrid Drums, 16-step Sequencer + Euclidean `GEN` + Arp, Ping-Pong Delay & Stereo Reverb, 5-page 240×240 UI
+### Phase 7 — Layer 1 Audio, microSD & P4-NOVA Showcase Synth ✅
+- [x] **P4-NOVA Flagship 4-Track Groovebox (`firmware/p4-base` & `examples/p4-nova`)**: VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Hybrid Drums, 16-step Sequencer + Euclidean `GEN` + Arp, Ping-Pong Delay & Stereo Reverb, 5-page 240×240 UI
 - [x] **microSD Storage & Direct-to-SD Tape Recorder (`p4_sdcard.h`)**: SDMMC Slot 0 (`GPIO39–44` + LDO4), auto-scaffolded `/samples`, `/drums`, `/projects`, `/recordings`, PSRAM WAV loader, lock-free 512 KB 48 kHz Stereo WAV recorder
 - [x] **Onboard Speaker PA (`NS4150B` on `GPIO53`)**: Automatic headset-detect mute switching in hardware
-- [ ] **Expanded MIDI Engine**: MIDI Out (clock/transport/CC feedback to Akai MPK Mini Mk4), bidirectional SysEx, MPE, and TRS UART MIDI
-- [ ] **ES8311 Line-In / Audio Recording**: Enable `I2S DIN=GPIO11` for live sampling, vocoding, and audio-through FX
-- [ ] **Preset & Patch Manager (`p4_storage.h`)**: JSON preset banks on microSD + Web UI drag-and-drop WAV/patch upload
+- [x] **Expanded MIDI Engine (`p4_usb_midi.h` & `p4_uart_midi.h`)**: USB-MIDI Bulk OUT (Note, CC, Realtime Clock/Start/Stop, fragmented SysEx) + hardware 31,250-baud TRS/DIN UART MIDI IN/OUT
+- [x] **ES8311 Full-Duplex Line-In / Mic Capture (`p4_audio.h`)**: Opt-in `enable_audio_in = true` on `I2S DIN = GPIO11` with `p4_audio_in_left/right()` for live sampling, vocoding, and FX-through
 
 ### Phase 8 — Physical Hardware Control Surface, Touch & Display Sinks (Layer 1) ✅
 - [x] **Pluggable Touch Input Subsystem (`p4_touch.h`)**: Protocol-agnostic touch source interface (`p4_touch_register_source()` / `p4_touch_inject_raw()` / `p4_touch_inject_point()`) supporting I2C capacitive controllers (GT911 / FT5x06 on Waveshare MIPI-DSI IPS displays), SPI resistive touch (XPT2046), custom drivers, and browser Virtual Display pointer/touch over SDIO (`0x0A`) with calibration/rotation, 5-point tracking, and unified `p4_touch_event_t` (`DOWN`, `MOVE`, `UP`, `TAP`, `LONG_PRESS`)
@@ -73,8 +72,8 @@ Four architectural upgrades eliminate per-firmware manual tweaks permanently:
 - [x] **Web MIDI Bridge**: Route MIDI controllers plugged into a laptop/phone directly to the P4-1 Synth via browser `navigator.requestMIDIAccess()` over WebSocket (Note On/Off + CC)
 - [x] **Web UI Studio Enhancements**: Full-screen Virtual Display (`⛶`), interactive pointer/touch canvas (`p4_touch`), and mobile/tablet responsive layout
 
-### Phase 10 — Packaging, Releases & Community Ecosystem
+### Phase 10 — Packaging, Releases & Community Ecosystem ✅
 - [x] **Automated GitHub Releases (`.github/workflows/release.yml`)**: Tag-triggered CI building and publishing pre-built `.bin` bundles (`p4-nova`, `p4-granular`, `p4-synth-esp32c6`) with SHA256 checksums
 - [x] **1-Command Synth Project Scaffolder (`tools/p4-new/p4_new.py`)**: Generates a complete Layer 1 ESP-IDF synth project with Core 1 audio, Web UI controls, USB-MIDI, `p4_touch`, and 3-slot OTA
-- [x] **Layer 1 Reference Synth — *P4-Granular* (`examples/p4-granular/`)**: PSRAM 16-grain Hann-windowed stereo cloud synth with SD WAV loading, live waveform/grain visualizer, and Touch XY scrubber
-- [ ] **Additional Reference Synths & Hardware Carrier**: *P4-FM8* (8-op SIMD FM) and open-source KiCad carrier PCB / enclosure for Waveshare Rev 1.2
+- [x] **Layer 1 Reference Synths (`examples/`)**: Flagship ***P4-NOVA*** (`examples/p4-nova/`), ***P4-Granular*** (`examples/p4-granular/` — 16-grain PSRAM cloud), and ***P4-FM8*** (`examples/p4-fm8/` — 6-voice × 8-operator polyphonic FM)
+- [ ] **Community Hardware Carrier PCB & Enclosure**: Open-source KiCad schematic for physical encoders, faders, TRS MIDI, and attached MIPI-DSI/SPI LCD on Waveshare Rev 1.2

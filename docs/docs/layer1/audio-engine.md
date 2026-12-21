@@ -104,6 +104,14 @@ void p4_audio_get_stats(p4_audio_stats_t *out);
 ```
 Copies the latest `p4_audio_stats_t` snapshot for UI rendering and WebSocket telemetry.
 
+### Full-Duplex ES8311 Line-In / Mic Capture (`enable_audio_in`)
+Set `audio_cfg.enable_audio_in = true` to enable the ES8311 ADC on `I2S DIN = GPIO11` alongside DAC output. Inside your Core 1 `render_cb`, read the current block's 16-byte aligned stereo float32 input buffers directly:
+```c
+const float *in_l = p4_audio_in_left();
+const float *in_r = p4_audio_in_right();
+```
+Ideal for live sampling, vocoding, and guitar/line-in stereo FX processing.
+
 ---
 
 ## Complete C Usage Example

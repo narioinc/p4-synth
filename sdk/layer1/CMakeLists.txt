@@ -5,6 +5,7 @@ idf_component_register(
         "audio/p4_audio.c"
         "dsp/p4_dsp_poly.c"
         "midi/p4_usb_midi.c"
+        "midi/p4_uart_midi.c"
         "controls/p4_controls.c"
         "input/p4_touch.c"
         "display/p4_display.c"
@@ -22,6 +23,7 @@ idf_component_register(
         esp_driver_i2s
         esp_driver_i2c
         esp_driver_gpio
+        esp_driver_uart
         esp_driver_spi
         esp_adc
         esp_lcd

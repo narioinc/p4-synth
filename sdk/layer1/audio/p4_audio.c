@@ -17,12 +17,16 @@ static const char *TAG = "p4_audio";
 /* 16-byte aligned internal HP L2 SRAM work buffers for ESP-DSP PIE 128-bit SIMD */
 static DRAM_ATTR __attribute__((aligned(16))) float s_left[P4_AUDIO_MAX_BLOCK_FRAMES];
 static DRAM_ATTR __attribute__((aligned(16))) float s_right[P4_AUDIO_MAX_BLOCK_FRAMES];
+static DRAM_ATTR __attribute__((aligned(16))) float s_in_left[P4_AUDIO_MAX_BLOCK_FRAMES];
+static DRAM_ATTR __attribute__((aligned(16))) float s_in_right[P4_AUDIO_MAX_BLOCK_FRAMES];
 static DRAM_ATTR __attribute__((aligned(16))) int32_t s_i2s_tx[P4_AUDIO_MAX_BLOCK_FRAMES * 2];
+static DRAM_ATTR __attribute__((aligned(16))) int32_t s_i2s_rx[P4_AUDIO_MAX_BLOCK_FRAMES * 2];
 
 static DRAM_ATTR p4_event_queue_t s_evt_queue;
 static DRAM_ATTR p4_event_t s_block_events[64];
 
 static i2s_chan_handle_t s_tx_chan = NULL;
+static i2s_chan_handle_t s_rx_chan = NULL;
 static TaskHandle_t s_audio_task = NULL;
 static volatile bool s_running = false;
 
@@ -58,6 +62,21 @@ static void IRAM_ATTR audio_core1_task(void *arg)
         /* Clear stereo work buffers */
         memset(s_left, 0, frames * sizeof(float));
         memset(s_right, 0, frames * sizeof(float));
+
+        /* Optional full-duplex ES8311 Line-In / Mic capture (I2S DIN = GPIO11) */
+        if (s_rx_chan) {
+            size_t rx_read = 0;
+            if (i2s_channel_read(s_rx_chan, s_i2s_rx, tx_bytes, &rx_read, 0) == ESP_OK && rx_read == tx_bytes) {
+                const float inv_i32 = 1.0f / 2147483648.0f;
+                for (size_t i = 0; i < frames; i++) {
+                    s_in_left[i]  = (float)s_i2s_rx[i * 2U] * inv_i32;
+                    s_in_right[i] = (float)s_i2s_rx[i * 2U + 1] * inv_i32;
+                }
+            } else {
+                memset(s_in_left, 0, frames * sizeof(float));
+                memset(s_in_right, 0, frames * sizeof(float));
+            }
+        }
 
         /* Execute synth DSP render callback */
         if (s_cfg.render_cb) {
@@ -116,7 +135,7 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
     chan_cfg.dma_desc_num = 4;
     chan_cfg.dma_frame_num = s_cfg.block_frames;
     chan_cfg.auto_clear = true;
-    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &s_tx_chan, NULL));
+    ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &s_tx_chan, s_cfg.enable_audio_in ? &s_rx_chan : NULL));
 
     i2s_std_config_t std_cfg = {
         .clk_cfg = {
@@ -130,7 +149,7 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
             .bclk = P4SYNTH_BOARD_I2S_SCLK_GPIO,
             .ws   = P4SYNTH_BOARD_I2S_LRCK_GPIO,
             .dout = P4SYNTH_BOARD_I2S_DOUT_GPIO,
-            .din  = I2S_GPIO_UNUSED,
+            .din  = s_cfg.enable_audio_in ? P4SYNTH_BOARD_I2S_DIN_GPIO : I2S_GPIO_UNUSED,
             .invert_flags = {
                 .mclk_inv = false,
                 .bclk_inv = false,
@@ -140,6 +159,10 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx_chan, &std_cfg));
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx_chan));
+    if (s_rx_chan) {
+        ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_rx_chan, &std_cfg));
+        ESP_ERROR_CHECK(i2s_channel_enable(s_rx_chan));
+    }
 
     /* Initialize ES8311 codec over I2C (after MCLK is running) */
     p4_es8311_config_t codec_cfg = {
@@ -209,3 +232,6 @@ void p4_audio_get_stats(p4_audio_stats_t *out)
         *out = s_stats;
     }
 }
+
+const float *p4_audio_in_left(void)  { return s_in_left; }
+const float *p4_audio_in_right(void) { return s_in_right; }

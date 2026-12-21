@@ -43,6 +43,11 @@ A complete, self-contained **PSRAM 16-Grain Cloud & Ambient Pad Synthesizer** bu
 - **Interactive Touch XY Grain Scrubber (`p4_touch`)**: Drag across the 240×240 waveform visualizer in the browser (or on an attached Waveshare DSI touch screen) to scrub grain position (`X`) and density (`Y`) in real time; tap the header to toggle `HOLD`.
 - **Polyphonic Pitch Tracking**: Play any note on your Akai MPK Mini Mk4 or WebMIDI controller to transpose the grain cloud live.
 
+### Reference Synth: `P4-FM8` (`examples/p4-fm8/`)
+A **6-voice × 8-operator (48-operator) polyphonic DX/FM synthesizer** showcasing ESP32-P4 floating-point headroom:
+- **4 Classic FM Topologies**: Dual 4-Op Stack (EPiano/Bell), 3-Mod + Parallel Pad, Deep 8-Op Serial Chain, and Additive 8-Harmonic Organ.
+- **Interactive 240×240 Operator View + Touch XY Pad**: Tap the header to cycle FM algorithms; drag across the screen to sweep Modulation Index (`X`) and Operator Feedback (`Y`).
+
 ---
 
 ## 3. Automated GitHub Releases (`.github/workflows/release.yml`)
