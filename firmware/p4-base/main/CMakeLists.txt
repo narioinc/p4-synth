@@ -1,0 +1,10 @@
+idf_component_register(
+    SRCS
+        "main.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        layer1
+        layer2-fm1
+        esp_driver_uart
+)

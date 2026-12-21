@@ -1,0 +1,72 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "esp_err.h"
+#include "p4synth/p4_ringbuf.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define P4_AUDIO_MAX_BLOCK_FRAMES 128
+
+/**
+ * @brief Real-time audio telemetry published lock-free from Core 1 -> Core 0.
+ */
+typedef struct {
+    float cpu_load_pct;     /*!< Instantaneous DSP block CPU usage (%) */
+    float cpu_peak_pct;     /*!< Peak DSP block CPU usage (%) */
+    float peak_l;           /*!< Peak output level left (0..1) */
+    float peak_r;           /*!< Peak output level right (0..1) */
+    uint32_t blocks_rendered;
+    uint32_t xruns;         /*!< DMA underrun / deadline miss counter */
+    uint32_t sample_rate;
+    uint16_t block_frames;
+} p4_audio_stats_t;
+
+/**
+ * @brief Hard-real-time audio render callback executed on ESP32-P4 Core 1.
+ *
+ * Rules:
+ *  - Buffers `left` and `right` are 16-byte aligned in internal HP L2 SRAM (PIE SIMD ready).
+ *  - Must NOT allocate heap memory, log via printf/ESP_LOG, or take blocking mutexes.
+ */
+typedef void (*p4_audio_render_cb_t)(
+    float *left,
+    float *right,
+    size_t num_frames,
+    const p4_event_t *events,
+    size_t num_events,
+    void *user_ctx
+);
+
+typedef struct {
+    uint32_t sample_rate;         /*!< 48000 or 44100 Hz */
+    uint16_t block_frames;        /*!< 32, 64, or 128 frames */
+    uint8_t volume_pct;           /*!< Initial headphone volume 0..100 */
+    bool enable_speaker_pa;       /*!< false = 3.5mm headphone jack only */
+    p4_audio_render_cb_t render_cb;
+    void *user_ctx;
+} p4_audio_config_t;
+
+esp_err_t p4_audio_init(const p4_audio_config_t *config);
+esp_err_t p4_audio_start(void);
+esp_err_t p4_audio_stop(void);
+esp_err_t p4_audio_set_volume(uint8_t volume_pct);
+esp_err_t p4_audio_set_speaker_pa(bool enable);
+
+/**
+ * @brief Push a MIDI/control event from Core 0 into the Core 1 lock-free queue.
+ */
+bool p4_audio_post_event(const p4_event_t *evt);
+
+/**
+ * @brief Snapshot latest real-time DSP telemetry (safe from Core 0).
+ */
+void p4_audio_get_stats(p4_audio_stats_t *out);
+
+#ifdef __cplusplus
+}
+#endif

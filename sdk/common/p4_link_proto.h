@@ -1,0 +1,90 @@
+#pragma once
+
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Waveshare ESP32-P4-WIFI6-DEV-KIT (Rev 1.2) onboard 4-bit SDIO pins (P4 <-> C6) */
+#define P4_PIN_SDIO_CLK     18
+#define P4_PIN_SDIO_CMD     19
+#define P4_PIN_SDIO_D0      14
+#define P4_PIN_SDIO_D1      15
+#define P4_PIN_SDIO_D2      16
+#define P4_PIN_SDIO_D3      17
+#define P4_PIN_C6_RESET     54
+
+/* 2048-byte SDIO DMA buffer gives ~2036 bytes payload per packet (~4 full 240px RGB565 scanlines!) */
+#define P4_SDIO_BUF_SIZE    4096
+#define P4_LINK_MAGIC0      0x50  /* 'P' */
+#define P4_LINK_MAGIC1      0x34  /* '4' */
+
+typedef enum {
+    P4_LINK_MSG_TELEMETRY = 0x01, /* P4 -> C6: p4_link_telemetry_t */
+    P4_LINK_MSG_FB_RECT   = 0x02, /* P4 -> C6: p4_link_fb_rect_hdr_t + RGB565 pixels */
+    P4_LINK_MSG_SCHEMA    = 0x03, /* P4 -> C6: UTF-8 JSON control schema */
+    P4_LINK_MSG_CTRL_SET  = 0x04, /* Bidirectional: p4_link_ctrl_set_t */
+    P4_LINK_MSG_KEY_EVENT = 0x05, /* C6 -> P4: p4_link_key_event_t */
+    P4_LINK_MSG_LED_STATE = 0x06, /* P4 -> C6: raw LED brightness bytes */
+    P4_LINK_MSG_PING      = 0x07, /* Bidirectional heartbeat / schema request */
+    P4_LINK_MSG_LOG       = 0x08, /* C6 -> P4: short UTF-8 status/log line */
+    P4_LINK_MSG_SET_WIFI  = 0x09, /* P4 -> C6: p4_link_set_wifi_t (saves NVS + reconnects) */
+} p4_link_msg_type_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  magic0;
+    uint8_t  magic1;
+    uint8_t  type;
+    uint8_t  flags;
+    uint16_t len;
+} p4_link_hdr_t;
+
+typedef struct __attribute__((packed)) {
+    float    cpu_load_pct;
+    float    cpu_peak_pct;
+    float    peak_l;
+    float    peak_r;
+    uint32_t xruns;
+    uint32_t sample_rate;
+    uint16_t block_frames;
+    uint16_t fb_width;
+    uint16_t fb_height;
+    uint8_t  midi_connected;
+    uint8_t  reserved;
+    uint32_t midi_rx_packets;
+    char     midi_device[48];
+} p4_link_telemetry_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t x;
+    uint16_t y;
+    uint16_t w;
+    uint16_t h;
+    uint8_t  encoding; /* 0 = RAW RGB565 LE */
+    uint8_t  reserved;
+} p4_link_fb_rect_hdr_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t ctrl_id;
+    uint16_t reserved;
+    float    value;
+} p4_link_ctrl_set_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  type;     /* 1 = NOTE_ON, 2 = NOTE_OFF, 3 = CC, 4 = PITCH_BEND */
+    uint8_t  channel;
+    uint16_t id;
+    float    value;
+} p4_link_key_event_t;
+
+typedef struct __attribute__((packed)) {
+    char ssid[33];
+    char pass[65];
+} p4_link_set_wifi_t;
+
+#ifdef __cplusplus
+}
+#endif

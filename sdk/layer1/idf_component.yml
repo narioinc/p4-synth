@@ -1,0 +1,7 @@
+version: "0.1.0"
+description: "P4-1 Synth Layer 1 Native SDK (ESP32-P4 + ESP-DSP PIE SIMD)"
+dependencies:
+  idf: ">=5.4.0"
+  espressif/esp-dsp: "^1.5.0"
+  espressif/usb: "^1.0.0"
+  espressif/esp_serial_slave_link: ">=1.0.0"

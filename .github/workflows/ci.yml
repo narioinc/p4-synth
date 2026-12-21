@@ -1,0 +1,65 @@
+name: P4-1 Synth CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-web-and-docs:
+    name: Build Web UI & Docusaurus
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build Web UI bundle
+        run: python3 scripts/build.py webui
+      - name: Build Docusaurus docs
+        run: python3 scripts/build.py docs
+      - name: Upload Web UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-bundle
+          path: firmware/c6-radio/main/webui_bundle.html
+      - name: Upload Docusaurus site
+        uses: actions/upload-artifact@v4
+        with:
+          name: docusaurus-site
+          path: docs/build
+
+  build-firmware:
+    name: Build Firmware (${{ matrix.target }})
+    needs: build-web-and-docs
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32p4
+            cmd: p4
+            artifact: dist/p4-synth-esp32p4.bin
+          - target: esp32c6
+            cmd: c6
+            artifact: dist/p4-synth-esp32c6.bin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Web UI bundle
+        if: matrix.target == 'esp32c6'
+        uses: actions/download-artifact@v4
+        with:
+          name: webui-bundle
+          path: firmware/c6-radio/main
+      - name: Build ${{ matrix.target }}
+        env:
+          SKIP_WEBUI: "1"
+        run: python3 scripts/build.py ${{ matrix.cmd }}
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.target }}
+          path: ${{ matrix.artifact }}

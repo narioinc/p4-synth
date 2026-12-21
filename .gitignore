@@ -1,0 +1,30 @@
+# Build artifacts
+build/
+dist/
+.p4-port-build/
+*.bin
+*.elf
+*.map
+
+# ESP-IDF generated files
+sdkconfig
+sdkconfig.old
+managed_components/
+dependencies.lock
+
+# Node / WebUI / Docusaurus
+node_modules/
+.docusaurus/
+.cache-loader/
+webui/dist/
+docs/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/

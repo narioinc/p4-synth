@@ -1,0 +1,639 @@
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/event_groups.h"
+#include "esp_log.h"
+#include "esp_err.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_event.h"
+#include "esp_netif.h"
+#include "esp_wifi.h"
+#include "esp_ota_ops.h"
+#include "esp_http_server.h"
+#include "nvs_flash.h"
+#include "nvs.h"
+#include "mdns.h"
+#include "driver/sdio_slave.h"
+#include "lwip/sockets.h"
+
+#include "p4_link_proto.h"
+
+extern const char webui_html_start[] asm("_binary_webui_bundle_html_start");
+extern const char webui_html_end[]   asm("_binary_webui_bundle_html_end");
+
+static const char *TAG = "p4_c6_radio";
+static void delayed_reboot_task(void *arg);
+
+#ifndef P4_DEFAULT_WIFI_SSID
+#define P4_DEFAULT_WIFI_SSID ""
+#endif
+#ifndef P4_DEFAULT_WIFI_PASS
+#define P4_DEFAULT_WIFI_PASS ""
+#endif
+
+#define AP_FALLBACK_SSID  "P4-1-Synth-Setup"
+#define MDNS_HOSTNAME     "p4-synth"
+
+/* ============================================================================
+ * WebSocket Client Tracking
+ * ============================================================================ */
+#define MAX_WS_CLIENTS 4
+static httpd_handle_t s_httpd = NULL;
+static SemaphoreHandle_t s_ws_tx_mux = NULL;
+static int s_ws_fds[MAX_WS_CLIENTS] = {-1, -1, -1, -1};
+static p4_link_telemetry_t s_telem;
+static bool s_has_telem = false;
+static char s_schema_json[4096];
+static size_t s_schema_len = 0;
+static char s_leds_json[512];
+static size_t s_leds_len = 0;
+
+static void ws_add_client(int fd)
+{
+    int nodelay = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] == fd) return;
+    }
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] < 0) { s_ws_fds[i] = fd; return; }
+    }
+    s_ws_fds[0] = fd;
+}
+
+static void ws_remove_client(int fd)
+{
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] == fd) s_ws_fds[i] = -1;
+    }
+}
+
+static int ws_client_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] >= 0) n++;
+    }
+    return n;
+}
+
+static void ws_broadcast(httpd_ws_type_t type, const uint8_t *payload, size_t len)
+{
+    if (!s_httpd || !s_ws_tx_mux || len == 0) return;
+    if (xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    httpd_ws_frame_t frame = {
+        .final = true,
+        .fragmented = false,
+        .type = type,
+        .payload = (uint8_t *)payload,
+        .len = len,
+    };
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        int fd = s_ws_fds[i];
+        if (fd < 0) continue;
+        if (httpd_ws_get_fd_info(s_httpd, fd) == HTTPD_WS_CLIENT_INVALID) {
+            s_ws_fds[i] = -1;
+            continue;
+        }
+        if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            continue;
+        }
+        esp_err_t serr = httpd_ws_send_frame_async(s_httpd, fd, &frame);
+        if (serr != ESP_OK) {
+            s_ws_fds[i] = -1;
+        }
+    }
+    xSemaphoreGive(s_ws_tx_mux);
+}
+
+/* ============================================================================
+ * 4-bit SDIO Slave Link to ESP32-P4
+ * ============================================================================ */
+#define SDIO_RX_BUFS 14
+#define SDIO_TX_BUFS 4
+
+static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_rx_bufs[SDIO_RX_BUFS][P4_SDIO_BUF_SIZE];
+static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_bufs[SDIO_TX_BUFS][P4_SDIO_BUF_SIZE];
+static bool s_tx_in_use[SDIO_TX_BUFS];
+static bool s_sdio_started = false;
+
+static void reclaim_tx_bufs(void)
+{
+    void *arg = NULL;
+    while (sdio_slave_send_get_finished(&arg, 0) == ESP_OK) {
+        uintptr_t idx = (uintptr_t)arg;
+        if (idx < SDIO_TX_BUFS) s_tx_in_use[idx] = false;
+    }
+}
+
+static bool sdio_send_frame(p4_link_msg_type_t type, const void *payload, uint16_t len)
+{
+    if (!s_sdio_started || sizeof(p4_link_hdr_t) + len > P4_SDIO_BUF_SIZE) return false;
+    reclaim_tx_bufs();
+    int slot = -1;
+    for (int i = 0; i < SDIO_TX_BUFS; i++) {
+        if (!s_tx_in_use[i]) { slot = i; break; }
+    }
+    if (slot < 0) return false;
+
+    p4_link_hdr_t *hdr = (p4_link_hdr_t *)s_tx_bufs[slot];
+    hdr->magic0 = P4_LINK_MAGIC0;
+    hdr->magic1 = P4_LINK_MAGIC1;
+    hdr->type   = (uint8_t)type;
+    hdr->flags  = 0;
+    hdr->len    = len;
+    if (payload && len > 0) {
+        memcpy(s_tx_bufs[slot] + sizeof(p4_link_hdr_t), payload, len);
+    }
+    size_t total = sizeof(p4_link_hdr_t) + len;
+    if (sdio_slave_send_queue(s_tx_bufs[slot], total, (void *)(uintptr_t)slot, 0) != ESP_OK) {
+        return false;
+    }
+    s_tx_in_use[slot] = true;
+    return true;
+}
+
+static void sdio_slave_rx_task(void *arg)
+{
+    (void)arg;
+    static uint8_t pkt_copy[P4_SDIO_BUF_SIZE];
+    static uint8_t ws_bin[P4_SDIO_BUF_SIZE];
+    char json_buf[256];
+
+    while (1) {
+        sdio_slave_buf_handle_t hdl = NULL;
+        uint8_t *ptr = NULL;
+        size_t len = 0;
+        if (sdio_slave_recv(&hdl, &ptr, &len, portMAX_DELAY) != ESP_OK) {
+            continue;
+        }
+        if (len > sizeof(pkt_copy)) len = sizeof(pkt_copy);
+        memcpy(pkt_copy, ptr, len);
+        /* Immediately return DMA buffer to SDIO slave BEFORE any Wi-Fi/TCP work! */
+        sdio_slave_recv_load_buf(hdl);
+
+        if (len >= sizeof(p4_link_hdr_t)) {
+            const p4_link_hdr_t *hdr = (const p4_link_hdr_t *)pkt_copy;
+            if (hdr->magic0 == P4_LINK_MAGIC0 && hdr->magic1 == P4_LINK_MAGIC1 &&
+                sizeof(p4_link_hdr_t) + hdr->len <= len) {
+                const uint8_t *payload = pkt_copy + sizeof(p4_link_hdr_t);
+
+                if (hdr->type == P4_LINK_MSG_TELEMETRY && hdr->len >= sizeof(p4_link_telemetry_t)) {
+                    memcpy(&s_telem, payload, sizeof(s_telem));
+                    s_telem.midi_device[sizeof(s_telem.midi_device) - 1] = '\0';
+                    s_has_telem = true;
+                    int n = snprintf(json_buf, sizeof(json_buf),
+                                     "{\"type\":\"telem\",\"cpu\":%.2f,\"peak\":%.2f,"
+                                     "\"pk_l\":%.2f,\"pk_r\":%.2f,\"xruns\":%lu,"
+                                     "\"midi_ok\":%u,\"midi_dev\":\"%s\"}",
+                                     s_telem.cpu_load_pct, s_telem.cpu_peak_pct,
+                                     s_telem.peak_l, s_telem.peak_r,
+                                     (unsigned long)s_telem.xruns,
+                                     (unsigned)s_telem.midi_connected,
+                                     s_telem.midi_device);
+                    if (n > 0) {
+                        ws_broadcast(HTTPD_WS_TYPE_TEXT, (const uint8_t *)json_buf, (size_t)n);
+                    }
+                } else if (hdr->type == P4_LINK_MSG_FB_RECT && hdr->len > sizeof(p4_link_fb_rect_hdr_t)) {
+                    /* Forward binary rect packet only when at least one browser WS is open */
+                    if (ws_client_count() > 0 && 1 + hdr->len <= sizeof(ws_bin)) {
+                        ws_bin[0] = (uint8_t)P4_LINK_MSG_FB_RECT;
+                        memcpy(ws_bin + 1, payload, hdr->len);
+                        ws_broadcast(HTTPD_WS_TYPE_BINARY, ws_bin, 1 + hdr->len);
+                    }
+                } else if (hdr->type == P4_LINK_MSG_CTRL_SET && hdr->len >= sizeof(p4_link_ctrl_set_t)) {
+                    p4_link_ctrl_set_t cs;
+                    memcpy(&cs, payload, sizeof(cs));
+                    int n = snprintf(json_buf, sizeof(json_buf),
+                                     "{\"type\":\"ctrl\",\"id\":%u,\"v\":%.3f}",
+                                     (unsigned)cs.ctrl_id, cs.value);
+                    if (n > 0) ws_broadcast(HTTPD_WS_TYPE_TEXT, (const uint8_t *)json_buf, (size_t)n);
+                } else if (hdr->type == P4_LINK_MSG_SCHEMA && hdr->len < sizeof(s_schema_json)) {
+                    memcpy(s_schema_json, payload, hdr->len);
+                    s_schema_json[hdr->len] = '\0';
+                    s_schema_len = hdr->len;
+                    ws_broadcast(HTTPD_WS_TYPE_TEXT, (const uint8_t *)s_schema_json, s_schema_len);
+                } else if (hdr->type == P4_LINK_MSG_LED_STATE && hdr->len > 0 && hdr->len < sizeof(s_leds_json)) {
+                    memcpy(s_leds_json, payload, hdr->len);
+                    s_leds_json[hdr->len] = '\0';
+                    s_leds_len = hdr->len;
+                    ws_broadcast(HTTPD_WS_TYPE_TEXT, (const uint8_t *)s_leds_json, s_leds_len);
+                } else if (hdr->type == P4_LINK_MSG_SET_WIFI && hdr->len >= sizeof(p4_link_set_wifi_t)) {
+                    p4_link_set_wifi_t wc;
+                    memcpy(&wc, payload, sizeof(wc));
+                    wc.ssid[sizeof(wc.ssid) - 1] = '\0';
+                    wc.pass[sizeof(wc.pass) - 1] = '\0';
+                    if (wc.ssid[0] != '\0') {
+                        nvs_handle_t nvs;
+                        if (nvs_open("wifi_cfg", NVS_READWRITE, &nvs) == ESP_OK) {
+                            nvs_set_str(nvs, "ssid", wc.ssid);
+                            nvs_set_str(nvs, "pass", wc.pass);
+                            nvs_commit(nvs);
+                            nvs_close(nvs);
+                        }
+                        char ack[96];
+                        snprintf(ack, sizeof(ack), "Saved Wi-Fi '%s' via SDIO; rebooting C6...", wc.ssid);
+                        sdio_send_frame(P4_LINK_MSG_LOG, ack, (uint16_t)strlen(ack));
+                        xTaskCreate(delayed_reboot_task, "sdio_wifi_rb", 2048, NULL, 5, NULL);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void init_sdio_slave(void)
+{
+    sdio_slave_config_t cfg = {
+        .sending_mode = SDIO_SLAVE_SEND_PACKET,
+        .send_queue_size = SDIO_TX_BUFS,
+        .recv_buffer_size = P4_SDIO_BUF_SIZE,
+        .timing = SDIO_SLAVE_TIMING_PSEND_PSAMPLE,
+    };
+    ESP_ERROR_CHECK(sdio_slave_initialize(&cfg));
+    for (int i = 0; i < SDIO_RX_BUFS; i++) {
+        sdio_slave_buf_handle_t h = sdio_slave_recv_register_buf(s_rx_bufs[i]);
+        ESP_ERROR_CHECK(sdio_slave_recv_load_buf(h));
+    }
+    ESP_ERROR_CHECK(sdio_slave_start());
+    s_sdio_started = true;
+    xTaskCreate(sdio_slave_rx_task, "sdio_rx", 4096, NULL, 5, NULL);
+    ESP_LOGI(TAG, "4-bit SDIO Slave ready (buf=%d bytes)", P4_SDIO_BUF_SIZE);
+}
+
+/* ============================================================================
+ * Wi-Fi STA + SoftAP Captive Portal + mDNS (p4-synth.local)
+ * ============================================================================ */
+static EventGroupHandle_t s_wifi_ev;
+#define WIFI_CONNECTED_BIT BIT0
+#define WIFI_FAIL_BIT      BIT1
+static int s_retry_cnt = 0;
+static int s_last_disconn_reason = 0;
+static char s_tried_ssid[33] = {0};
+
+static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    (void)arg;
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
+        esp_wifi_connect();
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *ev = (wifi_event_sta_disconnected_t *)data;
+        s_last_disconn_reason = ev ? ev->reason : -1;
+        if (s_retry_cnt < 10) {
+            s_retry_cnt++;
+            esp_wifi_connect();
+        } else {
+            xEventGroupSetBits(s_wifi_ev, WIFI_FAIL_BIT);
+        }
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *ev = (ip_event_got_ip_t *)data;
+        ESP_LOGI(TAG, "Wi-Fi STA connected, IP=" IPSTR, IP2STR(&ev->ip_info.ip));
+        s_retry_cnt = 0;
+        xEventGroupSetBits(s_wifi_ev, WIFI_CONNECTED_BIT);
+    }
+}
+
+static void start_mdns(void)
+{
+    ESP_ERROR_CHECK(mdns_init());
+    ESP_ERROR_CHECK(mdns_hostname_set(MDNS_HOSTNAME));
+    ESP_ERROR_CHECK(mdns_instance_name_set("P4-1 Synth"));
+    mdns_service_add("P4-1 Synth Web UI", "_http", "_tcp", 80, NULL, 0);
+    ESP_LOGI(TAG, "mDNS active: http://%s.local", MDNS_HOSTNAME);
+}
+
+static bool try_sta_connect(const char *ssid, const char *pass)
+{
+    if (!ssid || ssid[0] == '\0') return false;
+    snprintf(s_tried_ssid, sizeof(s_tried_ssid), "%.32s", ssid);
+    s_retry_cnt = 0;
+    xEventGroupClearBits(s_wifi_ev, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
+
+    ESP_LOGI(TAG, "Connecting to Wi-Fi SSID='%s'...", ssid);
+    wifi_config_t sta = {0};
+    snprintf((char *)sta.sta.ssid, sizeof(sta.sta.ssid), "%.31s", ssid);
+    snprintf((char *)sta.sta.password, sizeof(sta.sta.password), "%.63s", pass ? pass : "");
+    if (pass && pass[0] != '\0') {
+        sta.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    }
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
+    ESP_ERROR_CHECK(esp_wifi_start());
+
+    EventBits_t bits = xEventGroupWaitBits(s_wifi_ev, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
+                                           pdFALSE, pdFALSE, pdMS_TO_TICKS(15000));
+    if (bits & WIFI_CONNECTED_BIT) {
+        /* Disable modem sleep for ultra-low-latency WebSocket display streaming */
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        return true;
+    }
+    esp_wifi_stop();
+    return false;
+}
+
+static void init_wifi(void)
+{
+    s_wifi_ev = xEventGroupCreate();
+    ESP_ERROR_CHECK(esp_netif_init());
+    ESP_ERROR_CHECK(esp_event_loop_create_default());
+    esp_netif_create_default_wifi_sta();
+    esp_netif_create_default_wifi_ap();
+
+    wifi_init_config_t wcfg = WIFI_INIT_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(esp_wifi_init(&wcfg));
+    ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, &wifi_event_handler, NULL));
+    ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, &wifi_event_handler, NULL));
+
+    char n_ssid[33] = {0}, n_pass[65] = {0};
+    nvs_handle_t nvs;
+    if (nvs_open("wifi_cfg", NVS_READONLY, &nvs) == ESP_OK) {
+        size_t sl = sizeof(n_ssid), pl = sizeof(n_pass);
+        nvs_get_str(nvs, "ssid", n_ssid, &sl);
+        nvs_get_str(nvs, "pass", n_pass, &pl);
+        nvs_close(nvs);
+    }
+
+    bool connected = try_sta_connect(n_ssid, n_pass);
+    if (!connected && P4_DEFAULT_WIFI_SSID[0] != '\0' && strcmp(n_ssid, P4_DEFAULT_WIFI_SSID) != 0) {
+        connected = try_sta_connect(P4_DEFAULT_WIFI_SSID, P4_DEFAULT_WIFI_PASS);
+        if (connected && nvs_open("wifi_cfg", NVS_READWRITE, &nvs) == ESP_OK) {
+            nvs_set_str(nvs, "ssid", P4_DEFAULT_WIFI_SSID);
+            nvs_set_str(nvs, "pass", P4_DEFAULT_WIFI_PASS);
+            nvs_commit(nvs);
+            nvs_close(nvs);
+        }
+    }
+
+    if (!connected) {
+        ESP_LOGW(TAG, "Starting SoftAP '%s' for Wi-Fi provisioning (last_reason=%d)",
+                 AP_FALLBACK_SSID, s_last_disconn_reason);
+        wifi_config_t ap = {
+            .ap = {
+                .ssid = AP_FALLBACK_SSID,
+                .ssid_len = sizeof(AP_FALLBACK_SSID) - 1,
+                .channel = 1,
+                .max_connection = 4,
+                .authmode = WIFI_AUTH_OPEN,
+            },
+        };
+        ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+        ESP_ERROR_CHECK(esp_wifi_start());
+    }
+
+    start_mdns();
+
+    char msg[128];
+    if (connected) {
+        esp_netif_ip_info_t ip = {0};
+        esp_netif_t *netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        if (netif) esp_netif_get_ip_info(netif, &ip);
+        snprintf(msg, sizeof(msg), "C6 Wi-Fi STA OK: http://%s.local (IP=" IPSTR ")",
+                 MDNS_HOSTNAME, IP2STR(&ip.ip));
+    } else {
+        snprintf(msg, sizeof(msg), "C6 Wi-Fi AP fallback '%s' (tried='%s' reason=%d)",
+                 AP_FALLBACK_SSID, s_tried_ssid, s_last_disconn_reason);
+    }
+    sdio_send_frame(P4_LINK_MSG_LOG, msg, (uint16_t)strlen(msg));
+}
+
+/* ============================================================================
+ * HTTP + WebSocket + Wi-Fi Provisioning + C6 OTA Server
+ * ============================================================================ */
+static void delayed_reboot_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(500));
+    esp_restart();
+}
+
+static bool json_get_str(const char *json, const char *key, char *out, size_t out_len)
+{
+    char pat[48];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
+    const char *p = strstr(json, pat);
+    if (!p) return false;
+    p = strchr(p + strlen(pat), ':');
+    if (!p) return false;
+    p = strchr(p, '"');
+    if (!p) return false;
+    p++;
+    size_t i = 0;
+    while (*p && *p != '"' && i + 1 < out_len) {
+        out[i++] = *p++;
+    }
+    out[i] = '\0';
+    return true;
+}
+
+static esp_err_t index_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "text/html");
+    return httpd_resp_send(req, webui_html_start, (ssize_t)(webui_html_end - webui_html_start));
+}
+
+static esp_err_t status_get_handler(httpd_req_t *req)
+{
+    char buf[320];
+    int n = snprintf(buf, sizeof(buf),
+                     "{\"device\":\"p4-1-synth\",\"has_telem\":%s,\"cpu\":%.2f,\"xruns\":%lu,"
+                     "\"midi\":\"%s\",\"schema_len\":%u,\"ws_clients\":%d,"
+                     "\"tried_ssid\":\"%s\",\"last_reason\":%d}",
+                     s_has_telem ? "true" : "false",
+                     s_telem.cpu_load_pct,
+                     (unsigned long)s_telem.xruns,
+                     s_telem.midi_connected ? s_telem.midi_device : "none",
+                     (unsigned)s_schema_len,
+                     ws_client_count(),
+                     s_tried_ssid,
+                     s_last_disconn_reason);
+    httpd_resp_set_type(req, "application/json");
+    return httpd_resp_send(req, buf, n);
+}
+
+static esp_err_t ws_handler(httpd_req_t *req)
+{
+    int fd = httpd_req_to_sockfd(req);
+    ws_add_client(fd);
+
+    httpd_ws_frame_t pkt = {0};
+    if (httpd_ws_recv_frame(req, &pkt, 0) != ESP_OK || pkt.len == 0 || pkt.len > 256) {
+        return ESP_OK;
+    }
+    uint8_t buf[256];
+    pkt.payload = buf;
+    if (httpd_ws_recv_frame(req, &pkt, pkt.len) != ESP_OK) {
+        ws_remove_client(httpd_req_to_sockfd(req));
+        return ESP_FAIL;
+    }
+
+    if (pkt.type == HTTPD_WS_TYPE_BINARY && pkt.len >= 1) {
+        uint8_t msg_type = buf[0];
+        if (msg_type == P4_LINK_MSG_PING) {
+            ws_add_client(httpd_req_to_sockfd(req));
+            if (s_ws_tx_mux && xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(100)) == pdTRUE) {
+                if (s_schema_len > 0) {
+                    httpd_ws_frame_t sf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)s_schema_json, .len = s_schema_len };
+                    httpd_ws_send_frame(req, &sf);
+                }
+                if (s_leds_len > 0) {
+                    httpd_ws_frame_t lf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)s_leds_json, .len = s_leds_len };
+                    httpd_ws_send_frame(req, &lf);
+                }
+                if (s_has_telem) {
+                    char tbuf[256];
+                    int tn = snprintf(tbuf, sizeof(tbuf),
+                                      "{\"type\":\"telem\",\"cpu\":%.2f,\"peak\":%.2f,"
+                                      "\"pk_l\":%.2f,\"pk_r\":%.2f,\"xruns\":%lu,"
+                                      "\"midi_ok\":%u,\"midi_dev\":\"%s\"}",
+                                      s_telem.cpu_load_pct, s_telem.cpu_peak_pct,
+                                      s_telem.peak_l, s_telem.peak_r,
+                                      (unsigned long)s_telem.xruns,
+                                      (unsigned)s_telem.midi_connected,
+                                      s_telem.midi_device);
+                    if (tn > 0) {
+                        httpd_ws_frame_t tf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)tbuf, .len = (size_t)tn };
+                        httpd_ws_send_frame(req, &tf);
+                    }
+                }
+                xSemaphoreGive(s_ws_tx_mux);
+            }
+            sdio_send_frame(P4_LINK_MSG_PING, NULL, 0);
+        } else if (msg_type == P4_LINK_MSG_CTRL_SET && pkt.len >= 7) {
+            p4_link_ctrl_set_t cs = {0};
+            memcpy(&cs.ctrl_id, &buf[1], 2);
+            memcpy(&cs.value, &buf[3], 4);
+            sdio_send_frame(P4_LINK_MSG_CTRL_SET, &cs, sizeof(cs));
+        } else if (msg_type == P4_LINK_MSG_KEY_EVENT && pkt.len >= 9) {
+            p4_link_key_event_t ke = {0};
+            ke.type = buf[1];
+            ke.channel = buf[2];
+            memcpy(&ke.id, &buf[3], 2);
+            memcpy(&ke.value, &buf[5], 4);
+            sdio_send_frame(P4_LINK_MSG_KEY_EVENT, &ke, sizeof(ke));
+        }
+    }
+    return ESP_OK;
+}
+
+static esp_err_t wifi_post_handler(httpd_req_t *req)
+{
+    char body[256] = {0};
+    int len = req->content_len < (int)sizeof(body) - 1 ? req->content_len : (int)sizeof(body) - 1;
+    if (httpd_req_recv(req, body, len) > 0) {
+        char ssid[33] = {0}, pass[65] = {0};
+        if (json_get_str(body, "ssid", ssid, sizeof(ssid)) && ssid[0] != '\0') {
+            json_get_str(body, "pass", pass, sizeof(pass));
+            nvs_handle_t nvs;
+            if (nvs_open("wifi_cfg", NVS_READWRITE, &nvs) == ESP_OK) {
+                nvs_set_str(nvs, "ssid", ssid);
+                nvs_set_str(nvs, "pass", pass);
+                nvs_commit(nvs);
+                nvs_close(nvs);
+            }
+        }
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"rebooting\":true}", HTTPD_RESP_USE_STRLEN);
+    xTaskCreate(delayed_reboot_task, "reboot", 2048, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+static esp_err_t ota_c6_post_handler(httpd_req_t *req)
+{
+    if (req->content_len <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty body");
+        return ESP_FAIL;
+    }
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No OTA partition");
+        return ESP_FAIL;
+    }
+    esp_ota_handle_t ota = 0;
+    if (esp_ota_begin(part, (size_t)req->content_len, &ota) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_begin failed");
+        return ESP_FAIL;
+    }
+
+    uint8_t buf[1024];
+    int rem = req->content_len;
+    while (rem > 0) {
+        int r = httpd_req_recv(req, (char *)buf, rem < (int)sizeof(buf) ? rem : (int)sizeof(buf));
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            esp_ota_abort(ota);
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Recv failed");
+            return ESP_FAIL;
+        }
+        if (esp_ota_write(ota, buf, (size_t)r) != ESP_OK) {
+            esp_ota_abort(ota);
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Write failed");
+            return ESP_FAIL;
+        }
+        rem -= r;
+    }
+
+    if (esp_ota_end(ota) != ESP_OK || esp_ota_set_boot_partition(part) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "OTA verify failed");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"rebooting\":true}", HTTPD_RESP_USE_STRLEN);
+    xTaskCreate(delayed_reboot_task, "ota_reboot", 2048, NULL, 5, NULL);
+    return ESP_OK;
+}
+
+static esp_err_t captive_redirect_handler(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    httpd_resp_set_status(req, "302 Temporary Redirect");
+    httpd_resp_set_hdr(req, "Location", "/");
+    httpd_resp_send(req, NULL, 0);
+    return ESP_OK;
+}
+
+static void start_http_server(void)
+{
+    if (!s_ws_tx_mux) {
+        s_ws_tx_mux = xSemaphoreCreateMutex();
+    }
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = 8;
+    cfg.stack_size = 6144;
+    ESP_ERROR_CHECK(httpd_start(&s_httpd, &cfg));
+
+    static const httpd_uri_t u_idx  = { .uri = "/",           .method = HTTP_GET,  .handler = index_get_handler };
+    static const httpd_uri_t u_stat = { .uri = "/api/status", .method = HTTP_GET,  .handler = status_get_handler };
+    static const httpd_uri_t u_ws   = { .uri = "/ws",         .method = HTTP_GET,  .handler = ws_handler, .is_websocket = true };
+    static const httpd_uri_t u_wifi = { .uri = "/api/wifi",   .method = HTTP_POST, .handler = wifi_post_handler };
+    static const httpd_uri_t u_ota  = { .uri = "/api/ota/c6", .method = HTTP_POST, .handler = ota_c6_post_handler };
+
+    httpd_register_uri_handler(s_httpd, &u_idx);
+    httpd_register_uri_handler(s_httpd, &u_stat);
+    httpd_register_uri_handler(s_httpd, &u_ws);
+    httpd_register_uri_handler(s_httpd, &u_wifi);
+    httpd_register_uri_handler(s_httpd, &u_ota);
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
+}
+
+void app_main(void)
+{
+    esp_err_t ret = nvs_flash_init();
+    if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        ESP_ERROR_CHECK(nvs_flash_init());
+    }
+
+    init_sdio_slave();
+    init_wifi();
+    start_http_server();
+
+    /* Only cancel OTA rollback AFTER SDIO, Wi-Fi, and HTTP server are all up */
+    esp_ota_mark_app_valid_cancel_rollback();
+    ESP_LOGI(TAG, "P4-1 Synth ESP32-C6 Web UI, Virtual Display & OTA Server ready!");
+}

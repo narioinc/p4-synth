@@ -1,0 +1,28 @@
+idf_component_register(
+    SRCS
+        "src/p4synth.c"
+        "audio/es8311_codec.c"
+        "audio/p4_audio.c"
+        "dsp/p4_dsp_poly.c"
+        "midi/p4_usb_midi.c"
+        "controls/p4_controls.c"
+        "display/p4_display.c"
+        "net/p4_sdio_link.c"
+    INCLUDE_DIRS
+        "include"
+        "../common"
+    PRIV_INCLUDE_DIRS
+        "audio"
+    REQUIRES
+        driver
+        esp_driver_i2s
+        esp_driver_i2c
+        esp_driver_gpio
+        esp_driver_sdmmc
+        sdmmc
+        esp_timer
+        esp_hal_usb
+        espressif__esp-dsp
+        espressif__usb
+        espressif__esp_serial_slave_link
+)

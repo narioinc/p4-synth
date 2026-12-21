@@ -1,0 +1,15 @@
+idf_component_register(
+    SRCS
+        "main.c"
+    INCLUDE_DIRS
+        "."
+    EMBED_FILES
+        "../../../firmware/c6-radio/build/bootloader/bootloader.bin"
+        "../../../firmware/c6-radio/build/partition_table/partition-table.bin"
+        "../../../firmware/c6-radio/build/p4_synth_c6_radio.bin"
+    REQUIRES
+        driver
+        esp_driver_gpio
+        esp_driver_sdmmc
+        espressif__esp-serial-flasher
+)

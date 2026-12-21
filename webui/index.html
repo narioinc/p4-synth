@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>P4-1 Synth — Virtual Display & Control Surface</title>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="ws-dot"></span>
+        <h1>P4-1 Synth</h1>
+        <span class="sub">ESP32-P4 + ESP-DSP</span>
+      </div>
+      <div class="badges">
+        <span id="midi-badge" class="badge">MIDI: scanning...</span>
+        <span id="cpu-badge" class="badge">DSP: --%</span>
+        <button id="wifi-btn" class="btn-sm">Wi-Fi</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="card display-card">
+        <div class="card-hdr">
+          <span>Virtual Display</span>
+          <span id="fps-badge" class="muted">240×240</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="vdisplay" width="240" height="240"></canvas>
+        </div>
+        <div class="meters">
+          <div class="meter"><span>L</span><div class="bar"><div id="pk-l"></div></div></div>
+          <div class="meter"><span>R</span><div class="bar"><div id="pk-r"></div></div></div>
+        </div>
+      </section>
+
+      <section class="card controls-card">
+        <div class="card-hdr">
+          <span id="panel-title">Control Surface</span>
+          <span id="xrun-badge" class="muted">xruns: 0</span>
+        </div>
+        <div id="controls" class="controls-grid"></div>
+      </section>
+    </main>
+
+    <section class="card piano-card">
+      <div class="card-hdr">
+        <span>Virtual Keyboard (Touch / Mouse / QWERTY Z-M)</span>
+        <div class="oct-btns">
+          <button id="oct-down" class="btn-sm">Oct -</button>
+          <span id="oct-label" class="muted">C4</span>
+          <button id="oct-up" class="btn-sm">Oct +</button>
+        </div>
+      </div>
+      <div id="piano" class="piano"></div>
+    </section>
+
+    <dialog id="wifi-dialog" class="modal">
+      <h3>Wi-Fi Configuration</h3>
+      <label>SSID <input id="wifi-ssid" type="text" placeholder="Network Name" /></label>
+      <label>Password <input id="wifi-pass" type="password" placeholder="Password" /></label>
+      <div class="modal-actions">
+        <button id="wifi-cancel" class="btn-sm">Cancel</button>
+        <button id="wifi-save" class="btn-primary">Save & Reboot C6</button>
+      </div>
+    </dialog>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

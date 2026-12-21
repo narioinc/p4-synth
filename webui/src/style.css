@@ -1,0 +1,138 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: #090d16;
+  color: #e2e8f0;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 0.75rem; }
+#app { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 0.75rem; }
+
+.topbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 0.5rem; padding: 0.65rem 1rem; background: #111827; border: 1px solid #1f2937; border-radius: 12px;
+}
+.brand { display: flex; align-items: center; gap: 0.6rem; }
+.brand h1 { margin: 0; font-size: 1.15rem; letter-spacing: 0.03em; }
+.sub { color: #64748b; font-size: 0.8rem; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; display: inline-block; }
+.dot.ok { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
+
+.badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.badge { background: #1e293b; color: #38bdf8; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.78rem; font-family: monospace; }
+.btn-sm, .btn-primary {
+  border: 1px solid #334155; background: #1e293b; color: #e2e8f0; border-radius: 8px;
+  padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem;
+}
+.btn-primary { background: #0284c7; border-color: #38bdf8; }
+
+.layout { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 0.75rem; }
+@media (max-width: 760px) { .layout { grid-template-columns: 1fr; } }
+
+.card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; padding: 0.85rem; }
+.card-hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.65rem; font-size: 0.85rem; font-weight: 600; color: #cbd5e1; }
+.muted { color: #64748b; font-family: monospace; font-size: 0.78rem; font-weight: 400; }
+
+.canvas-wrap { display: flex; justify-content: center; background: #05070c; border-radius: 10px; padding: 0.5rem; border: 1px solid #1e293b; }
+#vdisplay { width: 240px; height: 240px; image-rendering: pixelated; border-radius: 6px; }
+
+.meters { margin-top: 0.65rem; display: flex; flex-direction: column; gap: 0.3rem; }
+.meter { display: flex; align-items: center; gap: 0.45rem; font-size: 0.72rem; font-family: monospace; color: #94a3b8; }
+.bar { flex: 1; height: 7px; background: #1e293b; border-radius: 4px; overflow: hidden; }
+.bar > div { height: 100%; width: 0%; background: linear-gradient(90deg, #22c55e, #eab308 75%, #ef4444); transition: width 60ms linear; }
+
+.controls-grid { display: flex; flex-direction: column; gap: 0.75rem; }
+.ctrl-group { display: flex; flex-direction: column; gap: 0.4rem; }
+.ctrl-group-hdr { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: #38bdf8; font-weight: 700; }
+.ctrl-group-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 0.5rem; }
+
+.ctrl {
+  background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 0.55rem;
+  display: flex; flex-direction: column; gap: 0.35rem; justify-content: center;
+}
+.ctrl-knob, .ctrl-center { align-items: center; text-align: center; }
+.ctrl-hdr { font-size: 0.72rem; color: #94a3b8; font-weight: 600; letter-spacing: 0.02em; }
+.ctrl-val { font-size: 0.7rem; font-family: monospace; color: #38bdf8; }
+
+/* Rotary SVG Knob */
+.knob-svg { width: 56px; height: 56px; cursor: ns-resize; touch-action: none; user-select: none; }
+.knob-track { fill: none; stroke: #1e293b; stroke-width: 5; stroke-linecap: round; }
+.knob-fill { fill: none; stroke: #38bdf8; stroke-width: 5; stroke-linecap: round; filter: drop-shadow(0 0 3px rgba(56,189,248,0.5)); }
+.knob-body { fill: #172033; stroke: #334155; stroke-width: 1.5; }
+.knob-ptr { stroke: #f8fafc; stroke-width: 2.6; stroke-linecap: round; }
+
+/* Slider / Fader */
+.ctrl-slider label { font-size: 0.74rem; color: #94a3b8; display: flex; justify-content: space-between; }
+.ctrl-slider label span { font-family: monospace; color: #38bdf8; }
+.ctrl-slider input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: ew-resize; }
+
+/* Hardware Toggle Switch */
+.ctrl-switch {
+  width: 66px; height: 28px; border-radius: 999px; border: 1px solid #334155;
+  background: #1e293b; color: #94a3b8; cursor: pointer; position: relative;
+  display: flex; align-items: center; justify-content: flex-end; padding: 0 8px;
+  font-size: 0.66rem; font-family: monospace; font-weight: 700; transition: all 120ms ease;
+}
+.ctrl-switch .switch-thumb {
+  position: absolute; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+  background: #64748b; transition: transform 120ms ease, background 120ms ease;
+}
+.ctrl-switch.on { background: #0369a1; border-color: #38bdf8; color: #f0f9ff; justify-content: flex-start; box-shadow: 0 0 10px rgba(56,189,248,0.35); }
+.ctrl-switch.on .switch-thumb { transform: translateX(38px); background: #7dd3fc; }
+
+/* Tactile Momentary Button */
+.ctrl-btn {
+  width: 100%; padding: 0.55rem 0.45rem; border-radius: 8px; border: 1px solid #334155;
+  background: #1e293b; color: #e2e8f0; cursor: pointer; font-weight: 600; font-size: 0.78rem;
+  display: flex; align-items: center; justify-content: center; gap: 0.4rem; user-select: none; touch-action: none;
+}
+.btn-led { width: 8px; height: 8px; border-radius: 50%; background: #334155; flex-shrink: 0; transition: all 90ms ease; }
+.ctrl-btn.glow { border-color: #0ea5e966; background: #172554; }
+.ctrl-btn.glow .btn-led { background: #38bdf888; box-shadow: 0 0 4px #38bdf888; }
+.ctrl-btn.lit { background: #0369a1; border-color: #38bdf8; color: #f0f9ff; box-shadow: 0 0 12px rgba(56,189,248,0.45); }
+.ctrl-btn.lit .btn-led, .ctrl-btn.active .btn-led { background: #7dd3fc; box-shadow: 0 0 8px #38bdf8; }
+.ctrl-btn.active { background: #0284c7; border-color: #7dd3fc; box-shadow: 0 0 10px rgba(56,189,248,0.55); transform: translateY(1px); }
+
+/* Velocity / Pressure Pad */
+.ctrl-pad {
+  width: 100%; aspect-ratio: 1.35 / 1; border-radius: 8px; border: 2px solid #334155;
+  background: linear-gradient(180deg, #1e293b, #0f172a); color: #e2e8f0; cursor: pointer;
+  font-weight: 700; font-size: 0.78rem; user-select: none; touch-action: none;
+}
+.ctrl-pad.active { border-color: #f59e0b; background: radial-gradient(circle, #f59e0b55, #b4530933); box-shadow: 0 0 14px rgba(245,158,11,0.45); }
+
+/* Endless Notched Rotary Encoder */
+.enc-dial {
+  width: 44px; height: 44px; border-radius: 50%; border: 2px dashed #475569;
+  background: radial-gradient(circle at 35% 35%, #334155, #0f172a);
+  position: relative; cursor: ns-resize; touch-action: none; user-select: none;
+}
+.enc-notch {
+  position: absolute; top: 5px; left: 50%; width: 4px; height: 10px;
+  margin-left: -2px; border-radius: 2px; background: #38bdf8;
+}
+.enc-row { display: flex; gap: 0.35rem; width: 100%; }
+.enc-row button { flex: 1; padding: 0.2rem 0; font-weight: 700; }
+
+/* Read-only LED indicator */
+.ctrl-led-lamp { width: 18px; height: 18px; border-radius: 50%; background: #1e293b; border: 1px solid #334155; }
+.ctrl-led-lamp.on { background: #22c55e; border-color: #86efac; box-shadow: 0 0 10px #22c55e; }
+
+.piano { display: flex; position: relative; height: 112px; user-select: none; touch-action: none; gap: 2px; }
+.key-w {
+  flex: 1; background: #e2e8f0; color: #0f172a; border-radius: 0 0 6px 6px;
+  display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px;
+  font-size: 0.68rem; font-family: monospace; cursor: pointer; border: 1px solid #94a3b8;
+}
+.key-w.down { background: #38bdf8; color: #fff; }
+.key-b {
+  position: absolute; top: 0; width: 4.5%; height: 62%; background: #0f172a; color: #94a3b8;
+  border: 1px solid #334155; border-radius: 0 0 5px 5px; z-index: 2; cursor: pointer;
+}
+.key-b.down { background: #0284c7; }
+.oct-btns { display: flex; align-items: center; gap: 0.4rem; }
+
+.modal { background: #111827; color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 1.2rem; width: min(340px, 92vw); }
+.modal label { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.75rem; font-size: 0.82rem; color: #94a3b8; }
+.modal input { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; padding: 0.45rem; border-radius: 6px; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
