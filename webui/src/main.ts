@@ -206,13 +206,35 @@ function sendKey(noteOn: boolean, note: number, vel = 0.85) {
   sendBin(new Uint8Array(buf));
 }
 
-function sendCtrl(ctrlId: number, value: number) {
+const ctrlSendTimers = new Map<number, number>();
+const ctrlPendingVals = new Map<number, number>();
+const ctrlLastSentAt = new Map<number, number>();
+
+function flushCtrl(ctrlId: number) {
+  ctrlSendTimers.delete(ctrlId);
+  const v = ctrlPendingVals.get(ctrlId);
+  if (v === undefined) return;
+  ctrlPendingVals.delete(ctrlId);
+  ctrlLastSentAt.set(ctrlId, performance.now());
   const buf = new ArrayBuffer(7);
   const dv = new DataView(buf);
   dv.setUint8(0, 0x04);
   dv.setUint16(1, ctrlId, true);
-  dv.setFloat32(3, value, true);
+  dv.setFloat32(3, v, true);
   sendBin(new Uint8Array(buf));
+}
+
+function sendCtrl(ctrlId: number, value: number) {
+  ctrlPendingVals.set(ctrlId, value);
+  const now = performance.now();
+  const last = ctrlLastSentAt.get(ctrlId) ?? 0;
+  if (now - last >= 33) {
+    const t = ctrlSendTimers.get(ctrlId);
+    if (t !== undefined) clearTimeout(t);
+    flushCtrl(ctrlId);
+  } else if (!ctrlSendTimers.has(ctrlId)) {
+    ctrlSendTimers.set(ctrlId, window.setTimeout(() => flushCtrl(ctrlId), 33 - (now - last)));
+  }
 }
 
 function sendTouch(pointerId: number, pressed: boolean, x: number, y: number, pressure = 1.0) {

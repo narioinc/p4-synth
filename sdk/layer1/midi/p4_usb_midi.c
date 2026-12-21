@@ -142,9 +142,7 @@ static void midi_in_transfer_cb(usb_transfer_t *xfer)
             if (usb_host_transfer_submit(xfer) != ESP_OK) {
                 s_need_ep_recover = true;
             }
-        } else if (xfer->status == USB_TRANSFER_STATUS_STALL ||
-                   xfer->status == USB_TRANSFER_STATUS_ERROR ||
-                   xfer->status == USB_TRANSFER_STATUS_OVERFLOW) {
+        } else {
             ESP_LOGW(TAG, "USB-MIDI IN xfer status=%d — scheduling endpoint recovery", (int)xfer->status);
             s_need_ep_recover = true;
         }

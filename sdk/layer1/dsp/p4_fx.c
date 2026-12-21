@@ -27,12 +27,12 @@ void p4_moog_init(p4_moog_ladder_t *f, float sample_rate)
 
 void p4_moog_set(p4_moog_ladder_t *f, float cutoff_hz, float reso, float drive)
 {
-    if (cutoff_hz < 20.0f) cutoff_hz = 20.0f;
-    if (cutoff_hz > f->sr * 0.42f) cutoff_hz = f->sr * 0.42f;
+    if (cutoff_hz < 40.0f) cutoff_hz = 40.0f;
+    if (cutoff_hz > f->sr * 0.36f) cutoff_hz = f->sr * 0.36f;
     if (reso < 0.0f) reso = 0.0f;
-    if (reso > 0.98f) reso = 0.98f;
+    if (reso > 0.80f) reso = 0.80f;
     if (drive < 0.5f) drive = 0.5f;
-    if (drive > 5.0f) drive = 5.0f;
+    if (drive > 2.5f) drive = 2.5f;
     f->cutoff_hz = cutoff_hz;
     f->reso = reso;
     f->drive = drive;
@@ -45,10 +45,13 @@ float p4_moog_process(p4_moog_ladder_t *f, float x)
     float G2 = G * G;
     float G3 = G2 * G;
     float G4 = G2 * G2;
-    float k = 3.92f * f->reso;
+    /* Musical analog ladder ceiling (k <= 3.2) with passband compensation & feedback saturation */
+    float k = 3.2f * f->reso;
+    float comp = 1.0f + 0.35f * k;
 
     float S = G3 * f->s[0] + G2 * f->s[1] + G * f->s[2] + f->s[3];
-    float u = (tanhf(x * f->drive) - k * S) / (1.0f + k * G4);
+    float u = (tanhf(x * f->drive * comp) - k * tanhf(S)) / (1.0f + k * G4);
+    u = tanhf(u);
 
     for (int i = 0; i < 4; i++) {
         float v = (u - f->s[i]) * G;
@@ -286,7 +289,7 @@ void p4_comp_init(p4_compressor_t *c, float sample_rate)
 {
     memset(c, 0, sizeof(*c));
     c->sr = sample_rate > 0.0f ? sample_rate : 48000.0f;
-    p4_comp_set(c, 0.55f, 4.0f, 5.0f, 80.0f, 1.3f);
+    p4_comp_set(c, 0.65f, 3.5f, 4.0f, 90.0f, 1.0f);
 }
 
 void p4_comp_set(p4_compressor_t *c, float threshold, float ratio,

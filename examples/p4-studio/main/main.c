@@ -130,18 +130,32 @@ static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
     p4_mod_set_slot(&s_mod, 2, P4_MOD_SRC_TOUCH_Y, MOD_DST_CUTOFF, 0.5f);
     p4_mod_process(&s_mod);
 
-    float mod_cut   = p4_mod_get_dest(&s_mod, MOD_DST_CUTOFF, s_cutoff);
-    float mod_morph = p4_mod_get_dest(&s_mod, MOD_DST_MORPH, s_morph);
-    float cut_hz    = 80.0f * powf(160.0f, mod_cut);
-    p4_moog_set(&s_moog_l, cut_hz, s_reso, 1.35f);
-    p4_moog_set(&s_moog_r, cut_hz, s_reso, 1.35f);
-    p4_chorus_set(&s_chorus, 0.55f, 3.2f, s_chorus_mx);
-    p4_tape_delay_set(&s_delay, 360.0f, 0.48f, s_delay_mx, 0.30f);
-    p4_fdn_reverb_set(&s_reverb, 0.80f, 0.35f, s_rev_mx);
+    /* Smooth parameter updates (~10 ms 1-pole) + musical guardrails to prevent clicks/blowups */
+    static float sm_cut = 0.72f, sm_reso = 0.25f, sm_morph = 0.35f, sm_warp = 0.25f;
+    float tgt_cut   = p4_mod_get_dest(&s_mod, MOD_DST_CUTOFF, s_cutoff);
+    float tgt_morph = p4_mod_get_dest(&s_mod, MOD_DST_MORPH, s_morph);
+    sm_cut   += 0.14f * (tgt_cut - sm_cut);
+    sm_reso  += 0.12f * (s_reso * 0.75f - sm_reso); /* Guardrail: max 0.75 safe musical resonance */
+    sm_morph += 0.14f * (tgt_morph - sm_morph);
+    sm_warp  += 0.14f * (s_warp - sm_warp);
+
+    float cut_hz = 140.0f * powf(82.0f, sm_cut);    /* 140 Hz .. 11.5 kHz musical sweep */
+    p4_moog_set(&s_moog_l, cut_hz, sm_reso, 1.05f);
+    p4_moog_set(&s_moog_r, cut_hz, sm_reso, 1.05f);
+    p4_chorus_set(&s_chorus, 0.55f, 2.8f, s_chorus_mx * 0.75f);
+    p4_tape_delay_set(&s_delay, 360.0f, 0.44f, s_delay_mx * 0.65f, 0.22f);
+    p4_fdn_reverb_set(&s_reverb, 0.76f, 0.38f, s_rev_mx * 0.70f);
 
     const int eng = s_engine;
     static DRAM_ATTR float car_buf[P4_AUDIO_MAX_BLOCK_FRAMES];
     static DRAM_ATTR float voc_out[P4_AUDIO_MAX_BLOCK_FRAMES];
+
+    /* Dynamic polyphonic headroom scaling so 3..6 note chords never distort the tiny speaker */
+    int active_cnt = 0;
+    for (int v = 0; v < STUDIO_VOICES; v++) {
+        if (s_mpe.voices[v].active) active_cnt++;
+    }
+    float voice_scale = (active_cnt > 1) ? (0.24f / sqrtf((float)active_cnt)) : 0.24f;
 
     for (size_t i = 0; i < nframes; i++) {
         float ml = 0.0f, mr = 0.0f;
@@ -156,25 +170,25 @@ static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
                     s_env[v] *= 0.9985f;
                     if (s_env[v] < 0.0005f) { mv->active = false; s_env[v] = 0.0f; continue; }
                 }
-                s_wt_osc[v].morph = mod_morph;
-                s_wt_osc[v].warp = s_warp;
-                s_wt_osc[v].warp_mode = (s_warp > 0.65f) ? P4_WT_WARP_FOLD : P4_WT_WARP_BEND;
+                s_wt_osc[v].morph = sm_morph;
+                s_wt_osc[v].warp = sm_warp;
+                s_wt_osc[v].warp_mode = (sm_warp > 0.65f) ? P4_WT_WARP_FOLD : P4_WT_WARP_BEND;
                 float s = p4_wt_osc_process(&s_wt_osc[v], p4_mpe_voice_freq_hz(&s_mpe, (uint8_t)v));
-                float g = s_env[v] * mv->velocity * 0.35f;
+                float g = s_env[v] * mv->velocity * voice_scale;
                 ml += s * g;
                 mr += s * g;
             }
             car_buf[i] = ml;
         } else if (eng == ENG_KARPLUS) {
             for (int v = 0; v < STUDIO_VOICES; v++) {
-                float s = p4_ks_process(&s_ks[v]) * 0.55f;
+                float s = p4_ks_process(&s_ks[v]) * 0.35f;
                 ml += s;
                 mr += s;
             }
         } else {
             float exc = s_modal_exc;
             s_modal_exc *= 0.82f;
-            float s = p4_modal_process(&s_modal, exc) * 0.65f;
+            float s = p4_modal_process(&s_modal, exc) * 0.45f;
             ml = s;
             mr = s;
         }
@@ -247,8 +261,8 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
                 p4_ctrl_set_led(CTRL_LOOP_REC, 0);
             }
             break;
-        case CTRL_GAIN:   p4_audio_set_gain(1.0f + v * 4.0f); break;
-        case CTRL_VOLUME: p4_audio_set_volume((uint8_t)(v * 100.0f)); break;
+        case CTRL_GAIN:   p4_audio_set_gain(0.65f + v * 1.55f); break;
+        case CTRL_VOLUME: p4_audio_set_volume((uint8_t)(v * 92.0f)); break;
         default: break;
     }
 }
@@ -396,7 +410,7 @@ void app_main(void)
     p4_comp_init(&s_comp, 48000.0f);
     p4_looper_init(&s_looper, 48000, 6);
     p4_perf_init(&s_perf, 120.0f, NULL, NULL);
-    p4_perf_set_bpm(&s_perf, 120.0f, true); /* 24-PPQN USB-MIDI Clock Out -> Akai MPK4 Arp sync */
+    p4_perf_set_bpm(&s_perf, 120.0f, false); /* Keep USB-MIDI IN 100% dedicated on CH334 FS hub */
     p4_surface_init(on_surface_event, NULL);
     p4_surface_load_map();
 
@@ -416,8 +430,8 @@ void app_main(void)
         { .id = CTRL_LOOP_UNDO, .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "UNDO",     .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_LOOP_REV,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_SWITCH, .group = "Looper", .label = "REV",      .def = 0.0f,  .toggle = true, .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_LOOP_CLR,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "CLEAR",    .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
-        { .id = CTRL_GAIN,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master", .label = "Gain",     .def = 0.35f, .midi_cc = -1, .midi_note = -1 },
-        { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master", .label = "Master",   .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
+        { .id = CTRL_GAIN,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master", .label = "Gain",     .def = 0.25f, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master", .label = "Master",   .def = 0.85f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);
     p4_controls_set_callback(on_ctrl, NULL);
@@ -425,13 +439,14 @@ void app_main(void)
     p4_audio_config_t acfg = {
         .sample_rate = 48000,
         .block_frames = 64,
-        .volume_pct = 95,
+        .volume_pct = 82,
         .enable_speaker_pa = true,
         .enable_audio_in = true, /* Full-duplex ES8311 ADC for 16-band Vocoder */
         .render_cb = studio_render,
         .user_ctx = NULL,
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
+    p4_audio_set_gain(1.05f); /* Clean headroom on tiny NS4150B speaker for 6-voice chords */
     ESP_ERROR_CHECK(p4_audio_start());
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
