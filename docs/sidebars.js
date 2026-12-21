@@ -34,6 +34,7 @@ const sidebars = {
       items: [
         'synths/p4-granular',
         'synths/p4-fm8',
+        'synths/p4-studio',
       ],
     },
   ],
@@ -48,6 +49,8 @@ const sidebars = {
         'layer1/audio-engine',
         'layer1/ringbuf-events',
         'layer1/dsp-poly',
+        'layer1/fx-rack',
+        'layer1/advanced-synthesis',
       ],
     },
     {

@@ -1,0 +1,361 @@
+/*
+ * P4-STUDIO — Layer 1 Advanced DSP Showcase Synthesizer
+ *
+ * Integrates ALL 6 advanced Layer 1 DSP SDK modules simultaneously on ESP32-P4:
+ *   1. p4_wavetable.h — 6-voice Morphing Wavetable + Warp (PSRAM)
+ *   2. p4_physmod.h   — Karplus-Strong Plucked String + 16-Mode Modal Resonator
+ *   3. p4_spectral.h  — 16-Band Channel Vocoder (ES8311 Line-In) + 64-Band PIE FFT Spectrum
+ *   4. p4_fx.h        — ZDF Moog Ladder -> BBD Chorus -> Tape Delay -> Hadamard FDN Reverb -> Comp
+ *   5. p4_modmatrix.h — 16-Slot Bipolar Mod Matrix + MPE Voice Allocator
+ *   6. p4_looper.h    — 4-Track Beat-Synced Stereo Audio Looper in 32 MB PSRAM
+ */
+
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "esp_log.h"
+
+#include "p4synth/p4synth.h"
+#include "p4synth/p4_audio.h"
+#include "p4synth/p4_usb_midi.h"
+#include "p4synth/p4_controls.h"
+#include "p4synth/p4_display.h"
+#include "p4synth/p4_touch.h"
+#include "p4synth/p4_sdio_link.h"
+#include "p4synth/p4_sdcard.h"
+#include "p4synth/p4_storage.h"
+#include "p4synth/p4_fx.h"
+#include "p4synth/p4_modmatrix.h"
+#include "p4synth/p4_wavetable.h"
+#include "p4synth/p4_physmod.h"
+#include "p4synth/p4_spectral.h"
+#include "p4synth/p4_looper.h"
+
+static const char *TAG = "p4_studio";
+
+#define STUDIO_VOICES 6
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+enum {
+    ENG_WAVETABLE = 0,
+    ENG_KARPLUS,
+    ENG_MODAL,
+    ENG_VOCODER,
+};
+
+enum {
+    MOD_DST_CUTOFF = 0,
+    MOD_DST_MORPH  = 1,
+};
+
+enum {
+    CTRL_ENGINE = 0,
+    CTRL_MORPH,
+    CTRL_WARP,
+    CTRL_CUTOFF,
+    CTRL_RESO,
+    CTRL_CHORUS,
+    CTRL_DELAY,
+    CTRL_REVERB,
+    CTRL_LFO_RATE,
+    CTRL_LFO_DEPTH,
+    CTRL_LOOP_REC,
+    CTRL_LOOP_UNDO,
+    CTRL_LOOP_REV,
+    CTRL_LOOP_CLR,
+    CTRL_GAIN,
+    CTRL_VOLUME,
+};
+
+static p4_mpe_alloc_t      s_mpe;
+static p4_mod_matrix_t     s_mod;
+static p4_wavetable_bank_t s_wt_bank;
+static p4_wt_osc_t         s_wt_osc[STUDIO_VOICES];
+static p4_karplus_t        s_ks[STUDIO_VOICES];
+static p4_modal_bank_t     s_modal;
+static p4_vocoder_t        s_vocoder;
+static p4_spectrum_t       s_spectrum;
+static p4_moog_ladder_t    s_moog_l, s_moog_r;
+static p4_chorus_t         s_chorus;
+static p4_tape_delay_t     s_delay;
+static p4_fdn_reverb_t     s_reverb;
+static p4_compressor_t     s_comp;
+static p4_looper_t         s_looper;
+
+static float s_env[STUDIO_VOICES];
+static float s_modal_exc = 0.0f;
+static float s_lfo_phase = 0.0f;
+
+static volatile int   s_engine    = ENG_WAVETABLE;
+static volatile float s_morph     = 0.35f;
+static volatile float s_warp      = 0.25f;
+static volatile float s_cutoff    = 0.72f;
+static volatile float s_reso      = 0.30f;
+static volatile float s_chorus_mx = 0.30f;
+static volatile float s_delay_mx  = 0.25f;
+static volatile float s_rev_mx    = 0.32f;
+static volatile float s_lfo_rate  = 0.25f;
+static volatile float s_lfo_depth = 0.20f;
+static volatile bool  s_loop_rev  = false;
+
+static void IRAM_ATTR studio_render(float *out_l, float *out_r, size_t nframes,
+                                    const p4_event_t *events, size_t num_events, void *ctx)
+{
+    (void)ctx;
+    for (size_t e = 0; e < num_events; e++) {
+        int vi = p4_mpe_handle_event(&s_mpe, &events[e]);
+        if (events[e].type == P4_EVT_NOTE_ON && vi >= 0) {
+            float f = p4_mpe_voice_freq_hz(&s_mpe, (uint8_t)vi);
+            p4_ks_pluck(&s_ks[vi], f, events[e].value, 0.25f + s_morph * 0.65f, 0.55f + s_warp * 0.42f);
+            p4_modal_tune(&s_modal, f, s_warp, 0.3f + s_morph * 0.65f, 0.72f);
+            s_modal_exc = events[e].value * 0.85f;
+        }
+    }
+
+    /* Update LFO1 & 16-slot Modulation Matrix once per 1.33 ms block */
+    float lfo_hz = 0.1f + s_lfo_rate * 8.0f;
+    s_lfo_phase += (2.0f * (float)M_PI * lfo_hz * (float)nframes) / 48000.0f;
+    if (s_lfo_phase >= 2.0f * (float)M_PI) s_lfo_phase -= 2.0f * (float)M_PI;
+    p4_mod_set_source(&s_mod, P4_MOD_SRC_LFO1, sinf(s_lfo_phase));
+    p4_mod_set_slot(&s_mod, 0, P4_MOD_SRC_LFO1, MOD_DST_CUTOFF, s_lfo_depth * 0.45f);
+    p4_mod_set_slot(&s_mod, 1, P4_MOD_SRC_TOUCH_X, MOD_DST_MORPH, 0.5f);
+    p4_mod_set_slot(&s_mod, 2, P4_MOD_SRC_TOUCH_Y, MOD_DST_CUTOFF, 0.5f);
+    p4_mod_process(&s_mod);
+
+    float mod_cut   = p4_mod_get_dest(&s_mod, MOD_DST_CUTOFF, s_cutoff);
+    float mod_morph = p4_mod_get_dest(&s_mod, MOD_DST_MORPH, s_morph);
+    float cut_hz    = 80.0f * powf(160.0f, mod_cut);
+    p4_moog_set(&s_moog_l, cut_hz, s_reso, 1.35f);
+    p4_moog_set(&s_moog_r, cut_hz, s_reso, 1.35f);
+    p4_chorus_set(&s_chorus, 0.55f, 3.2f, s_chorus_mx);
+    p4_tape_delay_set(&s_delay, 360.0f, 0.48f, s_delay_mx, 0.30f);
+    p4_fdn_reverb_set(&s_reverb, 0.80f, 0.35f, s_rev_mx);
+
+    const int eng = s_engine;
+    static DRAM_ATTR float car_buf[P4_AUDIO_MAX_BLOCK_FRAMES];
+    static DRAM_ATTR float voc_out[P4_AUDIO_MAX_BLOCK_FRAMES];
+
+    for (size_t i = 0; i < nframes; i++) {
+        float ml = 0.0f, mr = 0.0f;
+        if (eng == ENG_WAVETABLE || eng == ENG_VOCODER) {
+            for (int v = 0; v < STUDIO_VOICES; v++) {
+                p4_mpe_voice_t *mv = &s_mpe.voices[v];
+                if (!mv->active) continue;
+                if (mv->gate) {
+                    s_env[v] += 0.008f;
+                    if (s_env[v] > 1.0f) s_env[v] = 1.0f;
+                } else {
+                    s_env[v] *= 0.9985f;
+                    if (s_env[v] < 0.0005f) { mv->active = false; s_env[v] = 0.0f; continue; }
+                }
+                s_wt_osc[v].morph = mod_morph;
+                s_wt_osc[v].warp = s_warp;
+                s_wt_osc[v].warp_mode = (s_warp > 0.65f) ? P4_WT_WARP_FOLD : P4_WT_WARP_BEND;
+                float s = p4_wt_osc_process(&s_wt_osc[v], p4_mpe_voice_freq_hz(&s_mpe, (uint8_t)v));
+                float g = s_env[v] * mv->velocity * 0.35f;
+                ml += s * g;
+                mr += s * g;
+            }
+            car_buf[i] = ml;
+        } else if (eng == ENG_KARPLUS) {
+            for (int v = 0; v < STUDIO_VOICES; v++) {
+                float s = p4_ks_process(&s_ks[v]) * 0.55f;
+                ml += s;
+                mr += s;
+            }
+        } else {
+            float exc = s_modal_exc;
+            s_modal_exc *= 0.82f;
+            float s = p4_modal_process(&s_modal, exc) * 0.65f;
+            ml = s;
+            mr = s;
+        }
+
+        out_l[i] = p4_moog_process(&s_moog_l, ml);
+        out_r[i] = p4_moog_process(&s_moog_r, mr);
+    }
+
+    if (eng == ENG_VOCODER) {
+        p4_vocoder_process_block(&s_vocoder, p4_audio_in_left(), car_buf, voc_out, nframes);
+        for (size_t i = 0; i < nframes; i++) {
+            out_l[i] = voc_out[i];
+            out_r[i] = voc_out[i];
+        }
+    }
+
+    /* Stereo FX Rack: BBD Chorus -> Tape Delay -> Hadamard FDN Reverb -> Looper -> Compressor */
+    p4_chorus_process_block(&s_chorus, out_l, out_r, nframes);
+    p4_tape_delay_process_block(&s_delay, out_l, out_r, nframes);
+    p4_fdn_reverb_process_block(&s_reverb, out_l, out_r, nframes);
+    p4_looper_process_block(&s_looper, out_l, out_r, out_l, out_r, nframes);
+    p4_comp_process_block(&s_comp, out_l, out_r, nframes);
+
+    /* Feed live 64-band PIE FFT Spectrum Analyzer */
+    p4_spectrum_push_block(&s_spectrum, out_l, nframes);
+}
+
+static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
+{
+    (void)src; (void)ctx;
+    switch (id) {
+        case CTRL_ENGINE:    s_engine = ((int)(v * 3.99f)) & 3; break;
+        case CTRL_MORPH:     s_morph = v; break;
+        case CTRL_WARP:      s_warp = v; break;
+        case CTRL_CUTOFF:    s_cutoff = v; break;
+        case CTRL_RESO:      s_reso = v; break;
+        case CTRL_CHORUS:    s_chorus_mx = v; break;
+        case CTRL_DELAY:     s_delay_mx = v; break;
+        case CTRL_REVERB:    s_rev_mx = v; break;
+        case CTRL_LFO_RATE:  s_lfo_rate = v; break;
+        case CTRL_LFO_DEPTH: s_lfo_depth = v; break;
+        case CTRL_LOOP_REC:
+            if (v > 0.5f) {
+                p4_looper_rec_toggle(&s_looper, 0);
+                p4_ctrl_set_led(CTRL_LOOP_REC,
+                                (s_looper.tracks[0].state == P4_LOOP_RECORDING ||
+                                 s_looper.tracks[0].state == P4_LOOP_OVERDUBBING) ? 255 : 0);
+            }
+            break;
+        case CTRL_LOOP_UNDO: if (v > 0.5f) p4_looper_undo(&s_looper, 0); break;
+        case CTRL_LOOP_REV:
+            s_loop_rev = (v > 0.5f);
+            p4_looper_set_fx(&s_looper, 0, s_loop_rev, false, 0.85f);
+            p4_ctrl_set_led(CTRL_LOOP_REV, s_loop_rev ? 255 : 0);
+            break;
+        case CTRL_LOOP_CLR:
+            if (v > 0.5f) {
+                p4_looper_clear(&s_looper, 0);
+                p4_ctrl_set_led(CTRL_LOOP_REC, 0);
+            }
+            break;
+        case CTRL_GAIN:   p4_audio_set_gain(1.0f + v * 4.0f); break;
+        case CTRL_VOLUME: p4_audio_set_volume((uint8_t)(v * 100.0f)); break;
+        default: break;
+    }
+}
+
+static void on_touch(const p4_touch_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    if (ev->type == P4_TOUCH_MOVE || ev->type == P4_TOUCH_DOWN) {
+        if (ev->y >= 28) {
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, ((float)ev->x / 239.0f) * 2.0f - 1.0f);
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, (1.0f - (float)(ev->y - 28) / 211.0f) * 2.0f - 1.0f);
+        }
+    } else if (ev->type == P4_TOUCH_UP) {
+        p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, 0.0f);
+        p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, 0.0f);
+    } else if (ev->type == P4_TOUCH_TAP && ev->y < 28) {
+        int next = (s_engine + 1) & 3;
+        p4_ctrl_set_value(CTRL_ENGINE, (float)next / 3.0f, P4_CTRL_SRC_HARDWARE);
+    }
+}
+
+static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
+{
+    (void)raw; (void)ctx;
+    if (ev->type == P4_EVT_CC) p4_controls_handle_midi_cc((uint8_t)ev->id, ev->value);
+}
+
+static void draw_ui(void)
+{
+    static const char *eng_names[4] = { "WAVETABLE", "KARPLUS", "MODAL-16", "VOCODER" };
+    static const char *lp_names[5]  = { "EMPTY", "REC", "PLAY", "OVERDUB", "MUTE" };
+    uint16_t bg = p4_rgb565(6, 10, 20);
+    uint16_t hdr = p4_rgb565(16, 24, 44);
+    uint16_t cyan = p4_rgb565(56, 189, 248);
+    uint16_t green = p4_rgb565(52, 211, 153);
+    uint16_t amber = p4_rgb565(251, 191, 36);
+    uint16_t white = p4_rgb565(241, 245, 249);
+
+    p4_gfx_fill_rect(0, 0, 240, 26, hdr);
+    p4_gfx_text(8, 9, "P4-STUDIO", cyan, hdr, 1);
+    p4_gfx_text(118, 9, eng_names[s_engine & 3], amber, hdr, 1);
+
+    p4_spectrum_compute(&s_spectrum);
+    p4_spectrum_draw(&s_spectrum, 4, 30, 232, 174, green, bg);
+    p4_gfx_rect(4, 30, 232, 174, p4_rgb565(30, 41, 59));
+
+    p4_gfx_fill_rect(0, 210, 240, 30, hdr);
+    char foot[40];
+    snprintf(foot, sizeof(foot), "LOOP:%s | CUT:%2d%%",
+             lp_names[s_looper.tracks[0].state % 5], (int)(s_cutoff * 100.0f));
+    p4_gfx_text(8, 220, foot, white, hdr, 1);
+}
+
+void app_main(void)
+{
+    ESP_LOGI(TAG, "=== P4-STUDIO Advanced Layer 1 DSP Showcase ===");
+    p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
+    ESP_ERROR_CHECK(p4synth_init(&cfg));
+    ESP_ERROR_CHECK(p4_display_init(240, 240));
+    ESP_ERROR_CHECK(p4_touch_init(NULL));
+    ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
+
+    p4_sd_init();
+    p4_mpe_init(&s_mpe, STUDIO_VOICES, 12.0f);
+    p4_mod_init(&s_mod);
+    p4_wt_bank_init_builtin(&s_wt_bank);
+    for (int v = 0; v < STUDIO_VOICES; v++) {
+        p4_wt_osc_init(&s_wt_osc[v], &s_wt_bank, 48000.0f);
+        p4_ks_init(&s_ks[v], 48000.0f);
+    }
+    p4_modal_init(&s_modal, 48000.0f);
+    p4_vocoder_init(&s_vocoder, 48000.0f);
+    p4_spectrum_init(&s_spectrum);
+    p4_moog_init(&s_moog_l, 48000.0f);
+    p4_moog_init(&s_moog_r, 48000.0f);
+    p4_chorus_init(&s_chorus, 48000.0f);
+    p4_tape_delay_init(&s_delay, 48000.0f, 1500);
+    p4_fdn_reverb_init(&s_reverb, 48000.0f);
+    p4_comp_init(&s_comp, 48000.0f);
+    p4_looper_init(&s_looper, 48000, 6);
+
+    ESP_ERROR_CHECK(p4_controls_init("P4-STUDIO (All Layer 1 DSP)", "layer1_studio"));
+    static const p4_ctrl_desc_t ctrls[] = {
+        { .id = CTRL_ENGINE,    .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Synth",  .label = "Engine",   .def = 0.00f, .midi_cc = 70, .midi_note = -1 },
+        { .id = CTRL_MORPH,     .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Synth",  .label = "Morph",    .def = 0.35f, .midi_cc = 1,  .midi_note = -1 },
+        { .id = CTRL_WARP,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Synth",  .label = "Warp",     .def = 0.25f, .midi_cc = 75, .midi_note = -1 },
+        { .id = CTRL_CUTOFF,    .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Moog",   .label = "Cutoff",   .def = 0.72f, .midi_cc = 74, .midi_note = -1 },
+        { .id = CTRL_RESO,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Moog",   .label = "Reso",     .def = 0.30f, .midi_cc = 71, .midi_note = -1 },
+        { .id = CTRL_CHORUS,    .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "FX Rack",.label = "Chorus",   .def = 0.30f, .midi_cc = 93, .midi_note = -1 },
+        { .id = CTRL_DELAY,     .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "FX Rack",.label = "Tape Dly", .def = 0.25f, .midi_cc = 94, .midi_note = -1 },
+        { .id = CTRL_REVERB,    .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "FX Rack",.label = "FDN Rev",  .def = 0.32f, .midi_cc = 91, .midi_note = -1 },
+        { .id = CTRL_LFO_RATE,  .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Mod",    .label = "LFO Rate", .def = 0.25f, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_LFO_DEPTH, .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Mod",    .label = "LFO Amt",  .def = 0.20f, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_LOOP_REC,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "LOOP REC", .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_LOOP_UNDO, .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "UNDO",     .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_LOOP_REV,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_SWITCH, .group = "Looper", .label = "REV",      .def = 0.0f,  .toggle = true, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_LOOP_CLR,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Looper", .label = "CLEAR",    .def = 0.0f,  .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_GAIN,      .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master", .label = "Gain",     .def = 0.35f, .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master", .label = "Master",   .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
+    };
+    for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);
+    p4_controls_set_callback(on_ctrl, NULL);
+
+    p4_audio_config_t acfg = {
+        .sample_rate = 48000,
+        .block_frames = 64,
+        .volume_pct = 95,
+        .enable_speaker_pa = true,
+        .enable_audio_in = true, /* Full-duplex ES8311 ADC for 16-band Vocoder */
+        .render_cb = studio_render,
+        .user_ctx = NULL,
+    };
+    ESP_ERROR_CHECK(p4_audio_init(&acfg));
+    ESP_ERROR_CHECK(p4_audio_start());
+
+    p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
+    mcfg.event_cb = on_midi;
+    ESP_ERROR_CHECK(p4_usb_midi_start(&mcfg));
+    ESP_ERROR_CHECK(p4_sdio_link_start());
+
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(50));
+        draw_ui();
+    }
+}

@@ -1,0 +1,52 @@
+#pragma once
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define P4_WT_FRAME_LEN 2048 /* Standard Serum / Vital wavetable frame size */
+
+typedef enum {
+    P4_WT_WARP_NONE = 0,
+    P4_WT_WARP_BEND,     /* Phase bend (asymmetric duty warp) */
+    P4_WT_WARP_SYNC,     /* Hard-sync harmonic sweep */
+    P4_WT_WARP_FOLD,     /* Wavefolder saturation */
+} p4_wt_warp_mode_t;
+
+typedef struct {
+    float   *frames;     /* num_frames * P4_WT_FRAME_LEN floats in 32 MB PSRAM */
+    uint16_t num_frames;
+    bool     owns_mem;
+} p4_wavetable_bank_t;
+
+typedef struct {
+    const p4_wavetable_bank_t *bank;
+    float sr;
+    float phase;
+    float morph;         /* 0.0 .. 1.0 across bank->num_frames */
+    float warp;          /* 0.0 .. 1.0 warp intensity */
+    p4_wt_warp_mode_t warp_mode;
+} p4_wt_osc_t;
+
+/**
+ * @brief Generate a built-in 16-frame morphing wavetable bank in PSRAM
+ *        (Sine -> Warm Analog -> Supersaw -> PWM -> Formant -> Vocal -> Bell -> Metallic).
+ */
+bool p4_wt_bank_init_builtin(p4_wavetable_bank_t *bank);
+
+/**
+ * @brief Load a Serum/Vital multi-frame 16-bit PCM .wav wavetable from microSD into PSRAM.
+ */
+bool p4_wt_bank_load_sd(p4_wavetable_bank_t *bank, const char *wav_path);
+
+void  p4_wt_bank_free(p4_wavetable_bank_t *bank);
+void  p4_wt_osc_init(p4_wt_osc_t *osc, const p4_wavetable_bank_t *bank, float sample_rate);
+float p4_wt_osc_process(p4_wt_osc_t *osc, float freq_hz);
+
+#ifdef __cplusplus
+}
+#endif

@@ -12,6 +12,7 @@ Every synthesizer under [`examples/`](https://github.com/narioinc/p4-synth/tree/
 | **[P4-NOVA](../p4-nova/overview)** | `examples/p4-nova/` (`firmware/p4-base/`) | **Flagship Default** | 4-Track Groovebox (VA-Poly, 4-Op FM, PSRAM Sampler, 8-Voice Drums) | 16-step Sequencer, Euclidean `GEN`, `ARP`, Direct-to-SD Stereo Tape Recorder, 5-page Touch UI, 31 controls |
 | **[P4-Granular](./p4-granular)** | `examples/p4-granular/` | Reference Synth | 16-Grain Hann-Windowed Stereo PSRAM Cloud | Auto-loads microSD `/sdcard/samples` WAV, Touch XY grain scrubber, stereo feedback reverb, `HOLD` drone |
 | **[P4-FM8](./p4-fm8)** | `examples/p4-fm8/` | Reference Synth | 6-Voice × 8-Operator (48-Op) Polyphonic DX/FM | 4 classic FM topologies, 240×240 operator diagram, Touch XY Mod-Index & Feedback pad |
+| **[P4-STUDIO](./p4-studio)** | `examples/p4-studio/` | Advanced DSP Showcase | Wavetable + Karplus-Strong + 16-Mode Modal + 16-Band Vocoder | Full FX Rack (Moog/Chorus/Tape/FDN/Comp), Mod Matrix + MPE, PSRAM Looper, 64-Band PIE FFT Spectrum |
 
 ---
 
