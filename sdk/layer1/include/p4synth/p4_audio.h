@@ -59,6 +59,13 @@ esp_err_t p4_audio_set_volume(uint8_t volume_pct);
 esp_err_t p4_audio_set_speaker_pa(bool enable);
 
 /**
+ * @brief Set software master output gain boost (0.25 .. 6.0, default 2.2) with
+ *        smooth tanhf() soft-limiting before 32-bit I2S conversion.
+ */
+void  p4_audio_set_gain(float gain);
+float p4_audio_get_gain(void);
+
+/**
  * @brief Push a MIDI/control event from Core 0 into the Core 1 lock-free queue.
  */
 bool p4_audio_post_event(const p4_event_t *evt);

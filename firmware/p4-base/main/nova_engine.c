@@ -633,6 +633,7 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_DLY_FB:  s_proj.delay_fb  = value * 0.85f; break;
     case NOVA_CTRL_REV_MIX: s_proj.reverb_mix = value; break;
     case NOVA_CTRL_DRIVE:   s_proj.drive = value; break;
+    case NOVA_CTRL_GAIN:    p4_audio_set_gain(1.0f + value * 4.0f); break;
     case NOVA_CTRL_VOLUME:  p4_audio_set_volume((uint8_t)(value * 100.0f)); break;
     default: break;
     }

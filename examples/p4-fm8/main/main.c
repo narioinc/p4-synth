@@ -44,6 +44,7 @@ enum {
     CTRL_ATTACK,
     CTRL_DECAY,
     CTRL_RELEASE,
+    CTRL_GAIN,
     CTRL_VOLUME,
 };
 
@@ -208,6 +209,7 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
         case CTRL_ATTACK:   s_attack = v; break;
         case CTRL_DECAY:    s_decay = v; break;
         case CTRL_RELEASE:  s_release = v; break;
+        case CTRL_GAIN:     p4_audio_set_gain(1.0f + v * 4.0f); break;
         case CTRL_VOLUME:   s_vol = v; p4_audio_set_volume((uint8_t)(v * 100.0f)); break;
         default: break;
     }
@@ -291,6 +293,7 @@ void app_main(void)
         { .id = CTRL_ATTACK,   .type = P4_CTRL_POT,   .widget = P4_WIDGET_KNOB,   .group = "Envelope", .label = "Attack",   .def = 0.02f, .midi_cc = 73, .midi_note = -1 },
         { .id = CTRL_DECAY,    .type = P4_CTRL_POT,   .widget = P4_WIDGET_KNOB,   .group = "Envelope", .label = "Decay",    .def = 0.35f, .midi_cc = 75, .midi_note = -1 },
         { .id = CTRL_RELEASE,  .type = P4_CTRL_POT,   .widget = P4_WIDGET_KNOB,   .group = "Envelope", .label = "Release",  .def = 0.28f, .midi_cc = 72, .midi_note = -1 },
+        { .id = CTRL_GAIN,     .type = P4_CTRL_POT,   .widget = P4_WIDGET_KNOB,   .group = "Master",   .label = "Gain",     .def = 0.35f, .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_VOLUME,   .type = P4_CTRL_FADER, .widget = P4_WIDGET_SLIDER, .group = "Master",   .label = "Master",   .def = 0.90f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);

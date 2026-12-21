@@ -32,6 +32,7 @@ static volatile bool s_running = false;
 
 static p4_audio_config_t s_cfg;
 static p4_audio_stats_t s_stats;
+static volatile float s_master_gain = 2.2f;
 
 static inline float clamp_f32(float x)
 {
@@ -83,12 +84,20 @@ static void IRAM_ATTR audio_core1_task(void *arg)
             s_cfg.render_cb(s_left, s_right, frames, s_block_events, n_evt, s_cfg.user_ctx);
         }
 
-        /* Peak metering + interleave float32 -> 32-bit signed I2S stereo */
+        /* Master gain + soft limiter + peak metering + interleave float32 -> 32-bit I2S stereo */
         float pk_l = 0.0f;
         float pk_r = 0.0f;
+        const float mg = s_master_gain;
         for (size_t i = 0; i < frames; i++) {
-            float l = clamp_f32(s_left[i]);
-            float r = clamp_f32(s_right[i]);
+            float l = s_left[i] * mg;
+            float r = s_right[i] * mg;
+            if (mg > 1.01f) {
+                l = isfinite(l) ? tanhf(l) : 0.0f;
+                r = isfinite(r) ? tanhf(r) : 0.0f;
+            } else {
+                l = clamp_f32(l);
+                r = clamp_f32(r);
+            }
             float al = fabsf(l);
             float ar = fabsf(r);
             if (al > pk_l) pk_l = al;
@@ -218,6 +227,19 @@ esp_err_t p4_audio_set_volume(uint8_t volume_pct)
 esp_err_t p4_audio_set_speaker_pa(bool enable)
 {
     return p4_es8311_set_speaker_pa(enable);
+}
+
+void p4_audio_set_gain(float gain)
+{
+    if (!isfinite(gain)) return;
+    if (gain < 0.25f) gain = 0.25f;
+    if (gain > 6.0f)  gain = 6.0f;
+    s_master_gain = gain;
+}
+
+float p4_audio_get_gain(void)
+{
+    return s_master_gain;
 }
 
 bool p4_audio_post_event(const p4_event_t *evt)

@@ -45,6 +45,7 @@ enum {
     CTRL_CUTOFF,
     CTRL_REVERB,
     CTRL_HOLD,
+    CTRL_GAIN,
     CTRL_VOLUME,
 };
 
@@ -246,6 +247,7 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
         case CTRL_CUTOFF:  s_cutoff = v; break;
         case CTRL_REVERB:  s_reverb = v; break;
         case CTRL_HOLD:    s_hold = (v > 0.5f); p4_ctrl_set_led(CTRL_HOLD, s_hold ? 255 : 0); break;
+        case CTRL_GAIN:    p4_audio_set_gain(1.0f + v * 4.0f); break;
         case CTRL_VOLUME:  s_vol = v; p4_audio_set_volume((uint8_t)(v * 100.0f)); break;
         default: break;
     }
@@ -350,6 +352,7 @@ void app_main(void)
         { .id = CTRL_CUTOFF,  .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Tone",   .label = "Cutoff",  .def = 0.78f, .midi_cc = 74, .midi_note = -1 },
         { .id = CTRL_REVERB,  .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Tone",   .label = "Reverb",  .def = 0.45f, .midi_cc = 91, .midi_note = -1 },
         { .id = CTRL_HOLD,    .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_SWITCH, .group = "Perf",   .label = "HOLD",    .def = 0.0f,  .toggle = true, .midi_cc = 64, .midi_note = -1 },
+        { .id = CTRL_GAIN,    .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Perf",   .label = "Gain",    .def = 0.35f, .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_VOLUME,  .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Perf",   .label = "Master",  .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);

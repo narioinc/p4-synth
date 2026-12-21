@@ -73,6 +73,7 @@ enum {
     NOVA_CTRL_DLY_FB    = 344, /* Delay feedback */
     NOVA_CTRL_REV_MIX   = 345, /* Stereo PSRAM reverb mix */
     NOVA_CTRL_DRIVE     = 346, /* Master bus saturation */
+    NOVA_CTRL_GAIN      = 347, /* Layer 1 Master Output Gain boost (1.0x..5.0x) */
     NOVA_CTRL_VOLUME    = 114, /* Master ES8311 headphone volume (CC 7) */
 };
 
