@@ -73,7 +73,7 @@ static volatile float s_pitch   = 0.50f; /* 0.5 = 1.0x (-12..+12 st) */
 static volatile float s_cutoff  = 0.78f;
 static volatile float s_reverb  = 0.45f;
 static volatile bool  s_hold    = false;
-static volatile float s_vol     = 0.85f;
+static volatile float s_vol     = 0.95f;
 
 /* Polyphonic pitch tracking (last held note sets cloud transposition) */
 static volatile int   s_held_notes = 0;
@@ -113,7 +113,7 @@ static void build_default_cloud_buffer(void)
             float w = (h < 3) ? (1.0f - 0.35f * morph) : (0.35f + 0.65f * morph);
             s += w * sinf(2.0f * (float)M_PI * f * t);
         }
-        s_src_buf[i] = tanhf(s * 0.28f);
+        s_src_buf[i] = tanhf(s * 0.55f);
     }
 }
 
@@ -155,7 +155,7 @@ static void spawn_grain(void)
         .len = len_frames,
         .pan_l = cosf(pan * (float)M_PI * 0.5f),
         .pan_r = sinf(pan * (float)M_PI * 0.5f),
-        .gain = 0.32f,
+        .gain = 0.65f,
     };
 }
 
@@ -233,8 +233,8 @@ static void IRAM_ATTR granular_render(float *out_l, float *out_r, size_t nframes
             if (++s_rev_idx_r >= REV_R_LEN) s_rev_idx_r = 0;
         }
 
-        out_l[i] = tanhf((s_lp_l * (1.0f - rev_mix) + dl * rev_mix) * vol);
-        out_r[i] = tanhf((s_lp_r * (1.0f - rev_mix) + dr * rev_mix) * vol);
+        out_l[i] = tanhf((s_lp_l * (1.0f - rev_mix) + dl * rev_mix) * vol * 1.8f);
+        out_r[i] = tanhf((s_lp_r * (1.0f - rev_mix) + dr * rev_mix) * vol * 1.8f);
     }
 }
 
@@ -354,7 +354,7 @@ void app_main(void)
         { .id = CTRL_CUTOFF,  .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Tone",   .label = "Cutoff",  .def = 0.78f, .midi_cc = 74, .midi_note = -1 },
         { .id = CTRL_REVERB,  .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Tone",   .label = "Reverb",  .def = 0.45f, .midi_cc = 91, .midi_note = -1 },
         { .id = CTRL_HOLD,    .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_SWITCH, .group = "Perf",   .label = "HOLD",    .def = 0.0f,  .toggle = true, .midi_cc = 64, .midi_note = -1 },
-        { .id = CTRL_VOLUME,  .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Perf",   .label = "Master",  .def = 0.85f, .midi_cc = 7,  .midi_note = -1 },
+        { .id = CTRL_VOLUME,  .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Perf",   .label = "Master",  .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) p4_ctrl_register(&ctrls[i]);
     p4_controls_set_callback(on_ctrl, NULL);
@@ -362,7 +362,7 @@ void app_main(void)
     p4_audio_config_t acfg = {
         .sample_rate = 48000,
         .block_frames = 64,
-        .volume_pct = 90,
+        .volume_pct = 98,
         .enable_speaker_pa = true,
         .render_cb = granular_render,
         .user_ctx = NULL,
