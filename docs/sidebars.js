@@ -32,6 +32,7 @@ const sidebars = {
       ],
     },
     'building',
+    'roadmap',
   ],
 };
 

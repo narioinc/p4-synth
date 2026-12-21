@@ -1,0 +1,78 @@
+---
+sidebar_position: 6
+title: Roadmap & Next Steps
+---
+
+# Roadmap & Next Steps
+
+This page tracks the planned next phases of development for **P4-1 Synth** across **Layer 1 (`sdk/layer1`)**, **Layer 2 (`sdk/layer2-fm1` + `p4-port`)**, **ESP32-C6 / Web UI**, and **Hardware Integration**.
+
+---
+
+## Audit: Remaining `felucca-bsp` HAL Gaps
+
+To make `p4-port` completely hands-off across all community M-VAVE FM-1 forks (Felucca, SLOOP 1/2, JIANT FM, Melodee, X0X, SMK-37), the following HAL surfaces remain to be completed or backed by real P4 peripherals:
+
+### Missing Headers & Public Symbols
+| Header | Missing Symbols / Gaps | Impact |
+| :--- | :--- | :--- |
+| **`fm1_flash_map.h`** | Region layout constants (`FL_JEDEC_OK`, `FL_OTA`) | Forks inspecting flash partitions or storage layout |
+| **`fm1_led_anim.h`** | `fm1_anim_bright`, `fm1_anim_level`, `fm1_anim_q` | Power-on LED sweeps & breathing animations |
+| **`fm1_lcd_hw.h`** | `fm1_padled_send`, `fm1_padled_done` | Extended RGB/pad LED chains |
+| **`fm1_sys.h`** | `fm1_core_reset`, `fm1_enter_update`, `fm1_updata_parm_clear`, `fm1_peek8` | Reboot/bootloader menu items & diagnostics |
+| **`fm1_irq.h`** | `fm1_fault`, `fm1_fault_c`, `fm1_core1_fault_c`, `fm1_fatal_common` | Crash screen / fault handler hooks |
+| **`fm1_usb.h`** | `fm1_usb_ep4_rxbuf`, bidirectional SysEx ring | Enables upstream Web Editor SysEx (`editor.c`) & MIDI Out |
+| **`smk_input.h`** | SMK-37 Pro/Elite 37-key + 16-pad HAL | Enables porting SMK-37 firmware variants |
+
+### Stubbed Subsystems Needing Real P4 Backends
+1. **Persistent Flash Storage (`fm1_flash.h`)**: Currently RAM-only — needs a dedicated **2 MB ESP32-P4 SPI Flash partition (`fm1_storage`)** so saved songs, patterns, and presets survive reboot.
+2. **Bidirectional USB-MIDI + SysEx (`fm1_usb.h`)**: Enables MIDI Clock Out and SLOOP/JIANT Web Editor SysEx over WebSocket.
+3. **Hardware TRS MIDI IN/OUT (`fm1_uart.h`)**: Map to an ESP32-P4 UART at `31,250` baud for 3.5 mm TRS MIDI breakout boards.
+4. **Parallel Dual-Core Offload (`fm1_multicore.h` / `fm1_cpu1.h`)**: Map `fm1_mc_run()` to a Core 1 worker task for heavy multi-track firmwares.
+
+---
+
+## Achieving True "1-Command, Zero-Maintenance" Porting (`p4-port v2`)
+
+Four architectural upgrades eliminate per-firmware manual tweaks permanently:
+
+1. **Pure-C99 HAL Isolation (Zero Macro Collisions)**: Strip all ESP-IDF / FreeRTOS `#include`s out of `sdk/layer2-fm1/adapters/felucca-bsp/include/fm1_*.h` and place all ESP-IDF implementations inside `felucca_bsp_p4.c`. Prevents macros like `HZ`, `BIT`, `MIN`, `MAX` from colliding with bare-metal FM-1 C code.
+2. **Dynamic Upstream Asset Generator Runner**: Instead of a hardcoded list of `gen_*.py` scripts in `p4_port.py`, import the upstream repo's own `tools/build.py` in a subprocess, redirect `GEN`/`OUT` to `.p4-port-build/projects/<app>/gen/`, and invoke `build.generate()` directly (with a `Makefile`/`build.sh` fallback).
+3. **Automatic Linker Section Discovery**: Scan upstream `__attribute__((section("...")))` directives (and/or compiled `.o` sections via `readelf -S`) to auto-emit `p4_auto_sections.lf`, routing custom executable sections to `flash_text` and writable sections to `dram0_bss`.
+4. **Universal HAL Superset + Optional `.p4-port.yml` Manifest**: Cover 95%+ of FM-1 repos with zero config while allowing optional declarative overrides for exotic forks.
+
+---
+
+## Phased Development Roadmap
+
+### Phase 6 — Universal `p4-port v2` & Persistent FM-1 Storage (Layer 2)
+- [ ] Refactor `felucca-bsp/include/fm1_*.h` to pure C99 headers backed by `felucca_bsp_p4.c`
+- [ ] Complete `felucca-bsp` superset (`fm1_flash_map.h`, `fm1_led_anim.h`, `fm1_padled_*`, `fm1_sys.h`, `fm1_irq.h`)
+- [ ] Dynamic upstream `tools/build.py:generate()` runner in `p4_port.py`
+- [ ] Automatic `.lf` linker fragment generator for custom ELF sections
+- [ ] Real 2 MB `fm1_storage` SPI Flash partition backing `fm1_flash.h` and `sloop3_hal_p4.c`
+- [ ] Verify 1-command zero-modification builds across 4+ repos (SLOOP 1, SLOOP 3, JIANT FM, Melodee / X0X / `fm1_open`)
+
+### Phase 7 — Layer 1 Audio & DSP Expansion
+- [ ] **PSRAM Sample & Wavetable Engine (`p4_sampler.h`)**: Multi-MB WAV/SF2/wavetable banks in 32 MB PSRAM with cubic/Hermite interpolation
+- [ ] **PIE-Accelerated Stereo FX Rack (`p4_fx.h`)**: SVF/Biquad filter, Chorus/Flanger, PSRAM Ping-Pong Delay (10+ s), FDN Reverb, Master Compressor/Limiter
+- [ ] **Expanded MIDI Engine**: MIDI Out (clock/transport/CC feedback to Akai MPK Mini Mk4), bidirectional SysEx, MPE, and TRS UART MIDI
+- [ ] **ES8311 Line-In / Audio Recording**: Enable `I2S DIN=GPIO11` for live sampling, vocoding, and audio-through FX
+- [ ] **Preset & Patch Manager (`p4_storage.h`)**: LittleFS / SD-card JSON preset banks + Web UI drag-and-drop WAV/patch upload
+
+### Phase 8 — Physical Hardware Control Surface & Display Sinks (Layer 1)
+- [ ] **Physical Control Drivers (`sdk/layer1/controls/hw_*.c`)**: Debounced GPIO button/LED matrix, PCNT/ISR quadrature encoders, ADC pots/faders & FSR pressure-sensitive pads (with I2C/SPI ADC & mux expanders)
+- [ ] **Bidirectional Hardware ↔ Web UI Sync**: Physical knob turns update the browser live; Web UI changes update hardware LEDs
+- [ ] **Physical Display Sinks (`sdk/layer1/display/sinks/`)**: Ready-to-use **SPI ST7789 (240×240)** and **MIPI-DSI (4"/7" IPS)** sinks mirroring the browser Virtual Display simultaneously
+- [ ] **Declarative Board Layout Config**: Single pin/widget mapping table for hardware builders
+
+### Phase 9 — Multi-Firmware Switcher & Web UI Studio (C6 + Web UI)
+- [ ] **Multi-Slot Synth Launcher (16 MB Flash)**: Store 3–4 synths on P4 simultaneously (e.g. *P4-1 Base*, *JIANT FM*, *SLOOP 3*, *SLOOP 1*) and switch from `http://p4-synth.local`
+- [ ] **Wireless ESP32-P4 OTA**: Upload P4 `.bin` images from the browser → C6 → SDIO → P4 OTA slot
+- [ ] **Web MIDI Bridge**: Route MIDI controllers plugged into a laptop/phone directly to the P4-1 Synth via browser Web MIDI over WebSocket
+- [ ] **Web UI Studio Enhancements**: Mobile/tablet responsive touch mode, full-screen Virtual Display, live oscilloscope/spectrum overlay, and SysEx Web Editor bridge
+
+### Phase 10 — Packaging, Releases & Community Ecosystem
+- [ ] **Automated GitHub Releases**: Tag-triggered CI publishing pre-built `.bin` bundles for P4, C6, and showcase synths
+- [ ] **Layer 1 Reference Synths**: *P4-Poly* (16-voice VA/Wavetable), *P4-Granular* (PSRAM cloud synth), *P4-FM8* (8-op SIMD FM)
+- [ ] **Reference Carrier PCB & Enclosure**: KiCad schematic for physical encoders, faders, TRS MIDI, and attached LCD on Waveshare Rev 1.2
