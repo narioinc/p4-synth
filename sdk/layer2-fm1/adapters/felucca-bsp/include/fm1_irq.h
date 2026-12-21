@@ -4,7 +4,7 @@
 #define FM1_CRASH_MAGIC 0x43525348u
 
 typedef struct {
-    uint32_t magic, count, flags;
+    uint32_t magic, count, flags, core;
     uint32_t pc, sp, msg, cause, vec, emu, dbg, rets;
     uint32_t r[16];
 } fm1_crash_t;

@@ -20,6 +20,8 @@ static const int8_t FM1_KEYMAP[6][FM1_NCOL] = {
 static volatile struct {
     uint32_t notes;
     uint32_t buttons;
+    uint32_t virt;
+    uint32_t vtap;
 } fm1_in;
 
 static volatile uint32_t fm1_remote_btn;
@@ -45,3 +47,4 @@ static inline uint32_t fm1_input_note_edges(void) { fm1_input_scan(); return fm1
 static inline void fm1_led_key(uint32_t id, int on) { fm1_virt_led_set((int)id, on ? 255 : 0); }
 static inline void fm1_led_glow(uint32_t id, int on) { fm1_virt_led_set((int)id, on ? 64 : 0); }
 static inline void fm1_led_clear(void) { for (int i = 0; i < 14; i++) fm1_virt_led_set(i, 0); }
+static inline void fm1__led_lines(uint32_t m) { (void)m; }
