@@ -318,3 +318,176 @@ void p4_comp_process_block(p4_compressor_t *c, float *left, float *right, size_t
         right[i] = tanhf(right[i] * gain);
     }
 }
+
+/* ============================================================================
+ * 7. Buchla-Style West-Coast Wavefolder
+ * ============================================================================ */
+void p4_wavefolder_init(p4_wavefolder_t *wf)
+{
+    if (!wf) return;
+    wf->drive = 2.0f;
+    wf->symmetry = 0.0f;
+    wf->mix = 0.0f;
+}
+
+void p4_wavefolder_set(p4_wavefolder_t *wf, float drive, float symmetry, float mix)
+{
+    if (!wf) return;
+    wf->drive = fmaxf(1.0f, fminf(drive, 8.0f));
+    wf->symmetry = fmaxf(-0.5f, fminf(symmetry, 0.5f));
+    wf->mix = fmaxf(0.0f, fminf(mix, 1.0f));
+}
+
+void p4_wavefolder_process_block(p4_wavefolder_t *wf, float *left, float *right, size_t n)
+{
+    if (!wf || wf->mix <= 0.001f) return;
+    const float dry = 1.0f - wf->mix;
+    const float wet = wf->mix;
+    for (size_t i = 0; i < n; i++) {
+        float wl = sinf((left[i]  + wf->symmetry) * wf->drive) * 0.85f;
+        float wr = sinf((right[i] + wf->symmetry) * wf->drive) * 0.85f;
+        left[i]  = left[i]  * dry + wl * wet;
+        right[i] = right[i] * dry + wr * wet;
+    }
+}
+
+/* ============================================================================
+ * 8. Lo-Fi Bitcrusher & Sample-Rate Decimator
+ * ============================================================================ */
+void p4_bitcrusher_init(p4_bitcrusher_t *bc)
+{
+    if (!bc) return;
+    memset(bc, 0, sizeof(*bc));
+    bc->bits = 12.0f;
+    bc->downsample = 1;
+    bc->mix = 0.0f;
+}
+
+void p4_bitcrusher_set(p4_bitcrusher_t *bc, float bits, uint16_t downsample, float mix)
+{
+    if (!bc) return;
+    bc->bits = fmaxf(2.0f, fminf(bits, 16.0f));
+    bc->downsample = (downsample < 1) ? 1 : (downsample > 32 ? 32 : downsample);
+    bc->mix = fmaxf(0.0f, fminf(mix, 1.0f));
+}
+
+void p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right, size_t n)
+{
+    if (!bc || bc->mix <= 0.001f) return;
+    const float levels = powf(2.0f, bc->bits - 1.0f);
+    const float inv_lvl = 1.0f / levels;
+    const float dry = 1.0f - bc->mix;
+    const float wet = bc->mix;
+    for (size_t i = 0; i < n; i++) {
+        if (bc->hold_cnt == 0) {
+            bc->hold_l = floorf(left[i]  * levels + 0.5f) * inv_lvl;
+            bc->hold_r = floorf(right[i] * levels + 0.5f) * inv_lvl;
+        }
+        if (++bc->hold_cnt >= bc->downsample) bc->hold_cnt = 0;
+        left[i]  = left[i]  * dry + bc->hold_l * wet;
+        right[i] = right[i] * dry + bc->hold_r * wet;
+    }
+}
+
+/* ============================================================================
+ * 9. 6-Stage Stereo All-Pass Phaser
+ * ============================================================================ */
+void p4_phaser_init(p4_phaser_t *ph, float sample_rate)
+{
+    if (!ph) return;
+    memset(ph, 0, sizeof(*ph));
+    ph->sr = sample_rate > 0.0f ? sample_rate : 48000.0f;
+    ph->rate_hz = 0.45f;
+    ph->depth = 0.7f;
+    ph->feedback = 0.45f;
+    ph->mix = 0.0f;
+}
+
+void p4_phaser_set(p4_phaser_t *ph, float rate_hz, float depth, float feedback, float mix)
+{
+    if (!ph) return;
+    ph->rate_hz = fmaxf(0.05f, fminf(rate_hz, 6.0f));
+    ph->depth = fmaxf(0.0f, fminf(depth, 1.0f));
+    ph->feedback = fmaxf(-0.80f, fminf(feedback, 0.80f));
+    ph->mix = fmaxf(0.0f, fminf(mix, 1.0f));
+}
+
+void p4_phaser_process_block(p4_phaser_t *ph, float *left, float *right, size_t n)
+{
+    if (!ph || ph->mix <= 0.001f) return;
+    const float inc = (2.0f * (float)M_PI * ph->rate_hz) / ph->sr;
+    const float wet = ph->mix;
+    for (size_t i = 0; i < n; i++) {
+        float lfo_l = 0.5f + 0.5f * sinf(ph->phase);
+        float lfo_r = 0.5f + 0.5f * cosf(ph->phase);
+        float fl = 280.0f + ph->depth * 2600.0f * lfo_l;
+        float fr = 280.0f + ph->depth * 2600.0f * lfo_r;
+        float gl = tanf((float)M_PI * fl / ph->sr);
+        float gr = tanf((float)M_PI * fr / ph->sr);
+        float al = (gl - 1.0f) / (gl + 1.0f);
+        float ar = (gr - 1.0f) / (gr + 1.0f);
+
+        float xl = left[i]  + ph->fb_l * ph->feedback;
+        float xr = right[i] + ph->fb_r * ph->feedback;
+        for (int s = 0; s < P4_PHASER_STAGES; s++) {
+            float yl = -al * xl + ph->z_l[s];
+            ph->z_l[s] = flush_denorm(xl + al * yl);
+            xl = yl;
+            float yr = -ar * xr + ph->z_r[s];
+            ph->z_r[s] = flush_denorm(xr + ar * yr);
+            xr = yr;
+        }
+        ph->fb_l = tanhf(xl);
+        ph->fb_r = tanhf(xr);
+        left[i]  = left[i]  * (1.0f - wet * 0.5f) + xl * wet * 0.5f;
+        right[i] = right[i] * (1.0f - wet * 0.5f) + xr * wet * 0.5f;
+
+        ph->phase += inc;
+        if (ph->phase >= 2.0f * (float)M_PI) ph->phase -= 2.0f * (float)M_PI;
+    }
+}
+
+/* ============================================================================
+ * 10. Stereo Through-Zero Flanger
+ * ============================================================================ */
+void p4_flanger_init(p4_flanger_t *fl, float sample_rate)
+{
+    if (!fl) return;
+    memset(fl, 0, sizeof(*fl));
+    fl->sr = sample_rate > 0.0f ? sample_rate : 48000.0f;
+    fl->rate_hz = 0.30f;
+    fl->depth_ms = 2.5f;
+    fl->feedback = 0.45f;
+    fl->mix = 0.0f;
+}
+
+void p4_flanger_set(p4_flanger_t *fl, float rate_hz, float depth_ms, float feedback, float mix)
+{
+    if (!fl) return;
+    fl->rate_hz = fmaxf(0.05f, fminf(rate_hz, 5.0f));
+    fl->depth_ms = fmaxf(0.2f, fminf(depth_ms, 6.0f));
+    fl->feedback = fmaxf(-0.78f, fminf(feedback, 0.78f));
+    fl->mix = fmaxf(0.0f, fminf(mix, 1.0f));
+}
+
+void p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_t n)
+{
+    if (!fl || fl->mix <= 0.001f) return;
+    const uint32_t mask = P4_FLANGER_BUF_LEN - 1u;
+    const float inc = (2.0f * (float)M_PI * fl->rate_hz) / fl->sr;
+    const float depth = (fl->depth_ms * 0.001f) * fl->sr;
+    const float wet = fl->mix;
+    for (size_t i = 0; i < n; i++) {
+        float dl = 4.0f + (0.5f + 0.5f * sinf(fl->phase)) * depth;
+        float dr = 4.0f + (0.5f + 0.5f * cosf(fl->phase)) * depth;
+        float wl = read_delay_lin(fl->buf_l, mask, fl->wr, dl);
+        float wr = read_delay_lin(fl->buf_r, mask, fl->wr, dr);
+        fl->buf_l[fl->wr] = tanhf(left[i]  + wl * fl->feedback);
+        fl->buf_r[fl->wr] = tanhf(right[i] + wr * fl->feedback);
+        left[i]  = left[i]  * (1.0f - wet * 0.5f) + wl * wet * 0.5f;
+        right[i] = right[i] * (1.0f - wet * 0.5f) + wr * wet * 0.5f;
+        fl->wr = (fl->wr + 1u) & mask;
+        fl->phase += inc;
+        if (fl->phase >= 2.0f * (float)M_PI) fl->phase -= 2.0f * (float)M_PI;
+    }
+}

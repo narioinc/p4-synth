@@ -112,3 +112,30 @@ void p4_comp_process_block(p4_compressor_t *c, float *left, float *right, size_t
 | `ratio` | `float` (`1.0 .. 20.0`) | Compression slope (`gain_red = pow(env / threshold, 1/ratio - 1)`). |
 | `attack_ms`, `release_ms` | `float` (`0.5..`, `5.0..` ms) | Exponential detector coefficients `exp(-1 / (ms * 0.001 * Fs))` for stereo-linked peak envelope following. |
 | `makeup` | `float` (`0.5 .. 4.0`) | Post-compression gain boost protected by final `tanhf()` soft ceiling. |
+
+---
+
+## 7. Buchla Wavefolder, Bitcrusher, 6-Stage Phaser & Stereo Flanger
+
+```c
+void p4_wavefolder_init(p4_wavefolder_t *wf);
+void p4_wavefolder_set(p4_wavefolder_t *wf, float drive, float symmetry, float mix);
+void p4_wavefolder_process_block(p4_wavefolder_t *wf, float *left, float *right, size_t n);
+
+void p4_bitcrusher_init(p4_bitcrusher_t *bc);
+void p4_bitcrusher_set(p4_bitcrusher_t *bc, float bits, uint16_t downsample, float mix);
+void p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right, size_t n);
+
+void p4_phaser_init(p4_phaser_t *ph, float sample_rate);
+void p4_phaser_set(p4_phaser_t *ph, float rate_hz, float depth, float feedback, float mix);
+void p4_phaser_process_block(p4_phaser_t *ph, float *left, float *right, size_t n);
+
+void p4_flanger_init(p4_flanger_t *fl, float sample_rate);
+void p4_flanger_set(p4_flanger_t *fl, float rate_hz, float depth_ms, float feedback, float mix);
+void p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_t n);
+```
+| Parameter | Type & Range | DSP / Mathematical Need |
+| :--- | :--- | :--- |
+| `drive`, `symmetry` | `float` (`1..8`), `float` (`-0.5..+0.5`) | West-Coast sine wavefolding `sin((x + symmetry) * drive)`; non-zero `symmetry` introduces even-order harmonics alongside odd folds. |
+| `bits`, `downsample` | `float` (`2..16`), `uint16_t` (`1..32`) | Quantizes amplitude to `2^(bits-1)` discrete steps and holds each sample for `downsample` frames for authentic 8-bit/12-bit aliasing grit. |
+| `rate_hz`, `depth`, `feedback` | `float` | Drives quadrature L/R LFOs across 6 cascaded first-order all-pass notch stages (`a = (g-1)/(g+1)`) in `p4_phaser`, or sub-6 ms comb delay lines in `p4_flanger`. |

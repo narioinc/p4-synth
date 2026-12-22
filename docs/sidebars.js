@@ -35,6 +35,7 @@ const sidebars = {
         'synths/p4-granular',
         'synths/p4-fm8',
         'synths/p4-studio',
+        'synths/p4-groovebox',
       ],
     },
   ],
@@ -51,6 +52,8 @@ const sidebars = {
         'layer1/dsp-poly',
         'layer1/fx-rack',
         'layer1/advanced-synthesis',
+        'layer1/sampler-drums-tuning',
+        'layer1/convolver-pitch-graph',
       ],
     },
     {
@@ -71,6 +74,7 @@ const sidebars = {
       items: [
         'layer1/usb-midi',
         'layer1/midi-surface-perf',
+        'layer1/sequencer-recorder-netmidi',
         'layer1/sdcard-storage',
         'layer1/sdio-link',
         'layer1/multi-slot-ota',
