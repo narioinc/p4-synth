@@ -33,6 +33,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -58,6 +61,18 @@ jobs:
           cd examples/p4-fm8
           idf.py -DIDF_TARGET=esp32p4 build
           cp build/p4_fm8.bin ../../release-artifacts/p4-fm8-esp32p4.bin
+      - name: Build ESP32-P4 P4-STUDIO (Advanced DSP Showcase)
+        run: |
+          source /opt/esp/idf/export.sh
+          cd examples/p4-studio
+          idf.py -DIDF_TARGET=esp32p4 build
+          cp build/p4_studio.bin ../../release-artifacts/p4-studio-esp32p4.bin
+      - name: Build ESP32-P4 P4-GROOVEBOX (808 + Sampler + Euclid)
+        run: |
+          source /opt/esp/idf/export.sh
+          cd examples/p4-groovebox
+          idf.py -DIDF_TARGET=esp32p4 build
+          cp build/p4_groovebox.bin ../../release-artifacts/p4-groovebox-esp32p4.bin
       - name: Build ESP32-C6 Wi-Fi 6 + Web UI Companion
         run: |
           source /opt/esp/idf/export.sh
