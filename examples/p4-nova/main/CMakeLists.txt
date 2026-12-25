@@ -4,6 +4,7 @@ idf_component_register(
     SRCS
         "${NOVA_SRC_DIR}/main.c"
         "${NOVA_SRC_DIR}/nova_engine.c"
+        "${NOVA_SRC_DIR}/nova_presets.c"
         "${NOVA_SRC_DIR}/nova_ui.c"
     INCLUDE_DIRS
         "${NOVA_SRC_DIR}"

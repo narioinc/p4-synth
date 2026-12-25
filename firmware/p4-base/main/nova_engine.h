@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include "p4synth/p4_ringbuf.h"
 #include "p4synth/p4_sdcard.h"
+#include "nova_presets.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -52,10 +53,12 @@ enum {
 
     /* Track / SD Studio Encoders & Actions */
     NOVA_CTRL_TRK_ENC   = 320, /* Select active track (0..3) */
-    NOVA_CTRL_SMP_ENC   = 321, /* Select SD sample / FM algo / VA wave */
+    NOVA_CTRL_SMP_ENC   = 321, /* Select Voice / Preset (16 iconic engines per track!) */
     NOVA_CTRL_SLOT_ENC  = 322, /* Select SD project slot (1..8) */
     NOVA_CTRL_SD_SAVE   = 323, /* Save project to SD slot */
     NOVA_CTRL_SD_LOAD   = 324, /* Load project from SD slot */
+    NOVA_CTRL_VOICE_PREV= 325, /* Previous voice preset for active track */
+    NOVA_CTRL_VOICE_NEXT= 326, /* Next voice preset for active track */
 
     /* Synth & Filter Knobs (apply to active track) */
     NOVA_CTRL_SHAPE     = 330, /* VA Wave / FM Algo / Sample Start / Drum Pitch */
@@ -103,6 +106,7 @@ typedef struct {
     float release;     /* 0..1 */
     uint8_t muted;
     uint8_t sample_idx;
+    uint8_t voice_idx; /* 0..15 iconic synth / kit preset for this track */
     nova_step_t steps[NOVA_NUM_STEPS];
 } nova_track_cfg_t;
 
@@ -158,6 +162,8 @@ nova_page_t nova_engine_get_page(void);
 uint8_t     nova_engine_get_active_track(void);
 void        nova_engine_select_track(uint8_t track);
 void        nova_engine_toggle_track_mute(uint8_t track);
+void        nova_engine_select_voice(uint8_t track, uint8_t voice_idx);
+void        nova_engine_step_voice(uint8_t track, int delta);
 void        nova_engine_toggle_step(uint8_t track, uint8_t step);
 void        nova_engine_select_slot(uint8_t slot);
 void        nova_engine_load_settings(void);

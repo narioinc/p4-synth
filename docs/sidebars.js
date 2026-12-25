@@ -4,18 +4,14 @@ const sidebars = {
     'intro',
     {
       type: 'category',
-      label: 'Hardware & Architecture',
+      label: 'Hardware & Transport',
       collapsed: false,
       items: [
         'hardware-setup',
-        'architecture',
         'transport-and-webui',
-        'display-and-knob-sync-optimizations',
-        'system-and-dsp-optimizations',
       ],
     },
     'building',
-    'roadmap',
   ],
 
   synthsSidebar: [
@@ -26,7 +22,6 @@ const sidebars = {
       collapsed: false,
       items: [
         'p4-nova/overview',
-        'p4-nova/architecture-internals',
       ],
     },
     {

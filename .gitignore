@@ -24,6 +24,9 @@ __pycache__/
 *.pyc
 .venv/
 
+# Internal non-committed planning / architecture notes
+INTERNAL_ARCHITECTURE_AND_PLANNING.md
+
 # OS / Editor
 .DS_Store
 .vscode/

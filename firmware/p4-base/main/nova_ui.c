@@ -26,9 +26,11 @@ void nova_ui_register_controls(void)
         { .id = NOVA_CTRL_PG_SET,   .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Pages",     .label = "SETTINGS",.def = 0.0f, .midi_cc = -1, .midi_note = -1 },
 
         /* Track & SD Studio Encoders / Actions */
-        { .id = NOVA_CTRL_TRK_ENC,  .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "TRACK",   .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
-        { .id = NOVA_CTRL_SMP_ENC,  .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "SAMPLE",  .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
-        { .id = NOVA_CTRL_SLOT_ENC, .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "SD SLOT", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_TRK_ENC,   .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "TRACK",   .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_SMP_ENC,   .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "VOICE",   .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_VOICE_PREV,.type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Track & SD",.label = "VOICE -", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_VOICE_NEXT,.type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Track & SD",.label = "VOICE +", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_SLOT_ENC,  .type = P4_CTRL_ENCODER, .widget = P4_WIDGET_ENCODER, .group = "Track & SD",.label = "SD SLOT", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_SD_SAVE,  .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Track & SD",.label = "SAVE SD", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_SD_LOAD,  .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Track & SD",.label = "LOAD SD", .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
 
@@ -212,8 +214,8 @@ static void hd_draw_page_mix(const nova_ui_snapshot_t *snap)
         p4_gfx_fill_rect(16, y, 1248, 78, row_bg);
         if (sel) p4_gfx_rect(16, y, 1248, 78, col);
 
-        char lbl[20];
-        snprintf(lbl, sizeof(lbl), "%d: %s", t + 1, track_name(t));
+        char lbl[24];
+        snprintf(lbl, sizeof(lbl), "%.15s", nova_preset_get_name((uint8_t)t, snap->tracks[t].voice_idx));
         draw_btn(26, y + 10, 224, 58, lbl, 2,
                  sel ? col : C_PANEL,
                  sel ? C_BG : col,
@@ -286,12 +288,21 @@ static void hd_draw_page_synth(const nova_ui_snapshot_t *snap)
                  sel ? tcol : C_PANEL, sel ? C_BG : tcol, sel ? C_WHITE : C_BORDER);
     }
 
-    /* Upper XY Pads (y = 136..316, h = 180) */
+    /* Voice Preset Selector Bar (y = 132..180): [ < PREV ] | 01/16: Korg Polysix | [ NEXT > ] */
+    draw_btn(24, 132, 164, 48, "< PREV", 2, C_PANEL2, C_WHITE, col);
+    char vbar[48];
+    snprintf(vbar, sizeof(vbar), "VOICE %02u/16: %s",
+             (unsigned)(tc->voice_idx & 15u) + 1u,
+             nova_preset_get_name(snap->active_track, tc->voice_idx));
+    draw_btn(200, 132, 880, 48, vbar, 2, C_PANEL, col, col);
+    draw_btn(1092, 132, 164, 48, "NEXT >", 2, C_PANEL2, C_WHITE, col);
+
+    /* Upper XY Pads (y = 188..330, h = 142) */
     /* ADSR Box: x = 24..632 */
-    p4_gfx_fill_rect(24, 136, 608, 180, C_PANEL);
-    p4_gfx_rect(24, 136, 608, 180, C_BORDER);
-    p4_gfx_text(40, 148, "ADSR ENVELOPE  (DRAG: DECAY x SUSTAIN)", C_MUTED, C_PANEL, 2);
-    int x0 = 48, y_bot = 298, y_top = 180;
+    p4_gfx_fill_rect(24, 188, 608, 142, C_PANEL);
+    p4_gfx_rect(24, 188, 608, 142, C_BORDER);
+    p4_gfx_text(40, 198, "ADSR ENVELOPE  (DRAG: DECAY x SUSTAIN)", C_MUTED, C_PANEL, 2);
+    int x0 = 48, y_bot = 316, y_top = 224;
     int xa = x0 + 24 + (int)(tc->attack * 120.0f);
     int xd = xa + 32 + (int)(tc->decay  * 150.0f);
     int ys = y_bot - (int)(tc->sustain * (float)(y_bot - y_top));
@@ -306,25 +317,25 @@ static void hd_draw_page_synth(const nova_ui_snapshot_t *snap)
     }
 
     /* SVF Filter Box: x = 648..1256 */
-    p4_gfx_fill_rect(648, 136, 608, 180, C_PANEL);
-    p4_gfx_rect(648, 136, 608, 180, C_BORDER);
-    p4_gfx_text(664, 148, "SVF FILTER  (DRAG: CUTOFF x RESONANCE)", C_MUTED, C_PANEL, 2);
+    p4_gfx_fill_rect(648, 188, 608, 142, C_PANEL);
+    p4_gfx_rect(648, 188, 608, 142, C_BORDER);
+    p4_gfx_text(664, 198, "SVF FILTER  (DRAG: CUTOFF x RESONANCE)", C_MUTED, C_PANEL, 2);
     int fx = 696 + (int)(tc->cutoff * 420.0f);
-    int fy_pk = 228 - (int)(tc->reso * 54.0f);
+    int fy_pk = 266 - (int)(tc->reso * 42.0f);
     for (int dy = 0; dy < 3; dy++) {
-        p4_gfx_line(670, 228 - dy, fx - 32, 228 - dy, C_CYAN);
-        p4_gfx_line(fx - 32, 228 - dy, fx, fy_pk - dy, C_CYAN);
-        p4_gfx_line(fx, fy_pk - dy, fx + 72, 300 - dy, C_CYAN);
+        p4_gfx_line(670, 266 - dy, fx - 32, 266 - dy, C_CYAN);
+        p4_gfx_line(fx - 32, 266 - dy, fx, fy_pk - dy, C_CYAN);
+        p4_gfx_line(fx, fy_pk - dy, fx + 72, 318 - dy, C_CYAN);
     }
 
-    /* 4 Giant Horizontal Touch Sliders (y = 334 + i*74, bar x=210..1130, w=920, h=54) */
+    /* 4 Giant Horizontal Touch Sliders (y = 342 + i*72, bar x=210..1130, w=920, h=54) */
     static const char *labels[4] = { "SHAPE", "TIMBRE", "CUTOFF", "RESO" };
     const float vals[4] = { tc->shape, tc->timbre, tc->cutoff, tc->reso };
     const uint16_t cols[4] = { col, col, C_CYAN, C_AMBER };
     for (int i = 0; i < 4; i++) {
-        int y = 334 + i * 74;
+        int y = 342 + i * 72;
         p4_gfx_text(28, y + 16, labels[i], C_WHITE, C_BG, 3);
-        draw_bar(210, y, 920, 56, vals[i], cols[i], 18);
+        draw_bar(210, y, 920, 54, vals[i], cols[i], 18);
         char pct[8];
         snprintf(pct, sizeof(pct), "%3d%%", (int)(vals[i] * 100.0f));
         p4_gfx_text(1152, y + 16, pct, cols[i], C_BG, 3);
@@ -567,7 +578,9 @@ static void sm_draw_page_synth(const nova_ui_snapshot_t *snap)
 {
     const nova_track_cfg_t *tc = &snap->tracks[snap->active_track];
     uint16_t col = track_color(snap->active_track);
-    char hdr[36]; snprintf(hdr, sizeof(hdr), "TRK %d: %s ENGINE", (int)snap->active_track + 1, track_name(snap->active_track));
+    char hdr[36]; snprintf(hdr, sizeof(hdr), "T%d:%02u %s", (int)snap->active_track + 1,
+                           (unsigned)(tc->voice_idx & 15u) + 1u,
+                           nova_preset_get_name(snap->active_track, tc->voice_idx));
     p4_gfx_text(8, 32, hdr, col, C_BG, 1);
     p4_gfx_fill_rect(8, 48, 132, 64, C_PANEL); p4_gfx_rect(8, 48, 132, 64, C_BORDER);
     p4_gfx_fill_rect(148, 48, 84, 64, C_PANEL); p4_gfx_rect(148, 48, 84, 64, C_BORDER);
@@ -806,15 +819,24 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 if (t >= 0 && t < NOVA_NUM_TRACKS) nova_engine_select_track((uint8_t)t);
                 return;
             }
-            if (p4_touch_in_rect(ev, 24, 136, 608, 180)) {
+            /* Voice Selector Bar (y = 130..182): < PREV | NAME | NEXT > */
+            if (ev->y >= 130 && ev->y < 184) {
+                if (ev->x < 200) {
+                    p4_ctrl_set_value(NOVA_CTRL_VOICE_PREV, 1.0f, P4_CTRL_SRC_HARDWARE);
+                } else {
+                    p4_ctrl_set_value(NOVA_CTRL_VOICE_NEXT, 1.0f, P4_CTRL_SRC_HARDWARE);
+                }
+                return;
+            }
+            if (p4_touch_in_rect(ev, 24, 188, 608, 142)) {
                 s_drag_mode = DRAG_XY_ADSR;
-                s_drag_x0 = 24; s_drag_w = 608; s_drag_y0 = 136; s_drag_h = 180;
+                s_drag_x0 = 24; s_drag_w = 608; s_drag_y0 = 188; s_drag_h = 142;
                 apply_drag(ev);
                 return;
             }
-            if (p4_touch_in_rect(ev, 648, 136, 608, 180)) {
+            if (p4_touch_in_rect(ev, 648, 188, 608, 142)) {
                 s_drag_mode = DRAG_XY_FILTER;
-                s_drag_x0 = 648; s_drag_w = 608; s_drag_y0 = 136; s_drag_h = 180;
+                s_drag_x0 = 648; s_drag_w = 608; s_drag_y0 = 188; s_drag_h = 142;
                 apply_drag(ev);
                 return;
             }
@@ -822,8 +844,8 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 NOVA_CTRL_SHAPE, NOVA_CTRL_TIMBRE, NOVA_CTRL_CUTOFF, NOVA_CTRL_RESO
             };
             for (int i = 0; i < 4; i++) {
-                int y = 326 + i * 74;
-                if (ev->y >= y && ev->y < y + 72 && ev->x >= 180) {
+                int y = 336 + i * 72;
+                if (ev->y >= y && ev->y < y + 70 && ev->x >= 180) {
                     s_drag_mode = DRAG_SLIDER;
                     s_drag_ctrl = syn_ctrls[i];
                     s_drag_x0 = 210; s_drag_w = 920;
