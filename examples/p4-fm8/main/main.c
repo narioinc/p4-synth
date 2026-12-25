@@ -92,7 +92,10 @@ static void note_on(uint8_t note, float vel)
         s_next_voice = (s_next_voice + 1) % FM8_VOICES;
     }
     fm8_voice_t *v = &s_voices[slot];
-    memset(v, 0, sizeof(*v));
+    bool silent = (!v->active || v->env < 0.01f);
+    if (silent) {
+        memset(v, 0, sizeof(*v));
+    }
     v->active = true;
     v->gate = true;
     v->note = note;
@@ -316,7 +319,8 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_sdio_link_start());
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(80));
+        vTaskDelay(pdMS_TO_TICKS(40));
         draw_ui();
+        p4_display_present();
     }
 }

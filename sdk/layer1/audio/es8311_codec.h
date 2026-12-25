@@ -3,10 +3,17 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "driver/i2c_master.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/**
+ * @brief Return (and lazily initialize) the shared board I2C0 master bus (GPIO 7 SDA, GPIO 8 SCL).
+ *        Shared safely by ES8311 (0x18), Waveshare 7-DSI-TOUCH-A MCU (0x45), and GT9271/GT911 (0x5D/0x14).
+ */
+i2c_master_bus_handle_t p4_board_get_i2c_bus(void);
 
 typedef struct {
     int i2c_sda_gpio;

@@ -17,6 +17,7 @@ typedef struct {
     float cutoff_hz;
     float reso;      /* 0.0 .. 1.0 (self-oscillates smoothly near 0.95) */
     float drive;     /* 1.0 .. 4.0 input saturation */
+    float g_coef;    /* Precomputed G = g / (1 + g) — eliminates 96k/s tanf() on Core 1 */
 } p4_moog_ladder_t;
 
 void  p4_moog_init(p4_moog_ladder_t *f, float sample_rate);

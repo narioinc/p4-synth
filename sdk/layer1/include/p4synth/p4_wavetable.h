@@ -8,18 +8,21 @@
 extern "C" {
 #endif
 
-#define P4_WT_FRAME_LEN 2048 /* Standard Serum / Vital wavetable frame size */
+#define P4_WT_FRAME_LEN  2048 /* Standard Serum / Vital wavetable frame size */
+#define P4_WT_MIP_LEVELS 8    /* 8-octave Nyquist band-limited mipmap pyramid */
 
 typedef enum {
     P4_WT_WARP_NONE = 0,
     P4_WT_WARP_BEND,     /* Phase bend (asymmetric duty warp) */
-    P4_WT_WARP_SYNC,     /* Hard-sync harmonic sweep */
-    P4_WT_WARP_FOLD,     /* Wavefolder saturation */
+    P4_WT_WARP_SYNC,     /* Hard-sync harmonic sweep (PolyBLEP anti-aliased) */
+    P4_WT_WARP_FOLD,     /* 2x oversampled wavefolder saturation */
 } p4_wt_warp_mode_t;
 
 typedef struct {
-    float   *frames;     /* num_frames * P4_WT_FRAME_LEN floats in 32 MB PSRAM */
+    float   *frames;     /* num_frames * P4_WT_FRAME_LEN floats (base mip 0) in PSRAM */
+    float   *mipmaps;    /* Optional: P4_WT_MIP_LEVELS * num_frames * P4_WT_FRAME_LEN in PSRAM */
     uint16_t num_frames;
+    uint8_t  num_mips;   /* 1 if no mipmaps, P4_WT_MIP_LEVELS when band-limited mipmaps built */
     bool     owns_mem;
 } p4_wavetable_bank_t;
 

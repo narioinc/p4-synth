@@ -28,7 +28,8 @@ typedef enum {
     NOVA_PAGE_SYNTH = 2,
     NOVA_PAGE_FX    = 3,
     NOVA_PAGE_SD    = 4,
-    NOVA_NUM_PAGES  = 5,
+    NOVA_PAGE_SET   = 5,
+    NOVA_NUM_PAGES  = 6,
 } nova_page_t;
 
 /* Control IDs exposed via Layer 1 p4_controls */
@@ -47,6 +48,7 @@ enum {
     NOVA_CTRL_PG_SYNTH  = 312,
     NOVA_CTRL_PG_FX     = 313,
     NOVA_CTRL_PG_SD     = 314,
+    NOVA_CTRL_PG_SET    = 315,
 
     /* Track / SD Studio Encoders & Actions */
     NOVA_CTRL_TRK_ENC   = 320, /* Select active track (0..3) */
@@ -74,6 +76,10 @@ enum {
     NOVA_CTRL_REV_MIX   = 345, /* Stereo PSRAM reverb mix */
     NOVA_CTRL_DRIVE     = 346, /* Master bus saturation */
     NOVA_CTRL_GAIN      = 347, /* Layer 1 Master Output Gain boost (1.0x..5.0x) */
+    NOVA_CTRL_BRIGHT    = 348, /* 7" DSI Screen Backlight Brightness (5%..100%) */
+    NOVA_CTRL_SPK_PA    = 349, /* Onboard NS4150B Speaker PA Enable (0/1) */
+    NOVA_CTRL_PANIC     = 350, /* All Notes Off / MIDI Panic */
+    NOVA_CTRL_SAVE_CFG  = 351, /* Save Global Settings to NVS Flash */
     NOVA_CTRL_VOLUME    = 114, /* Master ES8311 headphone volume (CC 7) */
 };
 
@@ -126,6 +132,10 @@ typedef struct {
     float       delay_fb;
     float       reverb_mix;
     float       drive;
+    float       brightness;       /* 0.05 .. 1.0 (5% .. 100%) */
+    float       master_vol;       /* 0.0 .. 1.0 (0% .. 100%) */
+    float       master_gain;      /* 0.0 .. 1.0 (maps to 1.0x .. 5.0x) */
+    bool        speaker_pa;
     float       trk_peak[NOVA_NUM_TRACKS];
     int         last_note;
     int         num_sd_samples;
@@ -144,6 +154,14 @@ void nova_engine_note_event(bool note_on, uint8_t note, float velocity);
 void nova_engine_get_snapshot(nova_ui_snapshot_t *out);
 void nova_engine_sync_leds(void);
 void nova_engine_toast(const char *msg);
+nova_page_t nova_engine_get_page(void);
+uint8_t     nova_engine_get_active_track(void);
+void        nova_engine_select_track(uint8_t track);
+void        nova_engine_toggle_track_mute(uint8_t track);
+void        nova_engine_toggle_step(uint8_t track, uint8_t step);
+void        nova_engine_select_slot(uint8_t slot);
+void        nova_engine_load_settings(void);
+void        nova_engine_save_settings(void);
 
 /* Core 1 hard-real-time audio callback */
 void nova_engine_render(

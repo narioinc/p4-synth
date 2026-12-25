@@ -1,4 +1,7 @@
 #include "p4synth/p4synth.h"
+#include "p4synth/p4_ota.h"
+#include "p4synth/p4_display.h"
+#include "p4synth/p4_fastmath.h"
 #include "esp_log.h"
 #include "esp_dsp.h"
 
@@ -6,7 +9,7 @@ static const char *TAG = "p4synth_l1";
 
 const char *p4synth_version_string(void)
 {
-    return "0.1.0";
+    return "0.2.0";
 }
 
 esp_err_t p4synth_init(const p4synth_config_t *config)
@@ -16,11 +19,21 @@ esp_err_t p4synth_init(const p4synth_config_t *config)
         cfg = *config;
     }
 
-    ESP_LOGI(TAG, "P4-1 Synth Layer 1 SDK v%s initializing (sr=%lu Hz, block=%u frames, speaker_pa=%d)",
+    ESP_LOGI(TAG, "P4-1 Synth Layer 1 SDK v%s initializing (sr=%lu Hz, block=%u frames, speaker_pa=%d, disp_mode=%d)",
              p4synth_version_string(),
              (unsigned long)cfg.sample_rate,
              (unsigned)cfg.block_frames,
-             (int)cfg.enable_speaker_pa);
+             (int)cfg.enable_speaker_pa,
+             (int)cfg.display_mode);
+
+    /* Populate DRAM-resident fastmath sine LUT before any DSP engine starts */
+    p4_fastmath_init();
+
+    /* Apply mutually-exclusive display mode (AUTO / PHYSICAL / VIRTUAL) before display init */
+    p4_display_set_mode(cfg.display_mode);
+
+    /* Mandatory, non-revocable Multi-Slot OTA initialization (always compiled & active) */
+    p4_ota_init();
 
     /* Quick sanity check that ESP-DSP PIE SIMD math links cleanly */
     float a[4] __attribute__((aligned(16))) = {1.0f, 2.0f, 3.0f, 4.0f};

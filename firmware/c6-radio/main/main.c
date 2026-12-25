@@ -22,8 +22,8 @@
 
 #include "p4_link_proto.h"
 
-extern const char webui_html_start[] asm("_binary_webui_bundle_html_start");
-extern const char webui_html_end[]   asm("_binary_webui_bundle_html_end");
+extern const uint8_t webui_html_gz_start[] asm("_binary_webui_bundle_html_gz_start");
+extern const uint8_t webui_html_gz_end[]   asm("_binary_webui_bundle_html_gz_end");
 
 static const char *TAG = "p4_c6_radio";
 static void delayed_reboot_task(void *arg);
@@ -44,7 +44,9 @@ static void delayed_reboot_task(void *arg);
 #define MAX_WS_CLIENTS 4
 static httpd_handle_t s_httpd = NULL;
 static SemaphoreHandle_t s_ws_tx_mux = NULL;
+static SemaphoreHandle_t s_sdio_tx_mux = NULL;
 static int s_ws_fds[MAX_WS_CLIENTS] = {-1, -1, -1, -1};
+static int s_last_notified_clients = -1;
 static p4_link_telemetry_t s_telem;
 static bool s_has_telem = false;
 static char s_schema_json[4096];
@@ -57,25 +59,7 @@ static SemaphoreHandle_t s_p4_ota_ack_sem = NULL;
 static volatile uint16_t s_p4_ota_ack_seq = 0;
 static volatile int16_t  s_p4_ota_ack_status = 0;
 
-static void ws_add_client(int fd)
-{
-    int nodelay = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-        if (s_ws_fds[i] == fd) return;
-    }
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-        if (s_ws_fds[i] < 0) { s_ws_fds[i] = fd; return; }
-    }
-    s_ws_fds[0] = fd;
-}
-
-static void ws_remove_client(int fd)
-{
-    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
-        if (s_ws_fds[i] == fd) s_ws_fds[i] = -1;
-    }
-}
+static bool sdio_send_frame(p4_link_msg_type_t type, const void *payload, uint16_t len);
 
 static int ws_client_count(void)
 {
@@ -86,10 +70,59 @@ static int ws_client_count(void)
     return n;
 }
 
+static void notify_p4_client_count(void)
+{
+    int cnt = ws_client_count();
+    if (cnt != s_last_notified_clients) {
+        s_last_notified_clients = cnt;
+        uint8_t c = (uint8_t)cnt;
+        sdio_send_frame(P4_LINK_MSG_CLIENT_STATE, &c, 1);
+        /* Dynamic Wi-Fi power-save: zero-latency WIFI_PS_NONE while a browser WS is active,
+         * cool WIFI_PS_MIN_MODEM when no browser is connected. */
+        wifi_mode_t mode = WIFI_MODE_NULL;
+        if (esp_wifi_get_mode(&mode) == ESP_OK && (mode == WIFI_MODE_STA || mode == WIFI_MODE_APSTA)) {
+            esp_wifi_set_ps(cnt > 0 ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+        }
+    }
+}
+
+static void ws_add_client(int fd)
+{
+    int nodelay = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    /* Bounded 25 ms send timeout prevents a stalled/background browser tab from blocking sdio_rx! */
+    struct timeval tv = { .tv_sec = 0, .tv_usec = 25000 };
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] == fd) return;
+    }
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] < 0) {
+            s_ws_fds[i] = fd;
+            notify_p4_client_count();
+            return;
+        }
+    }
+    s_ws_fds[0] = fd;
+    notify_p4_client_count();
+}
+
+static void ws_remove_client(int fd)
+{
+    bool changed = false;
+    for (int i = 0; i < MAX_WS_CLIENTS; i++) {
+        if (s_ws_fds[i] == fd) {
+            s_ws_fds[i] = -1;
+            changed = true;
+        }
+    }
+    if (changed) notify_p4_client_count();
+}
+
 static void ws_broadcast(httpd_ws_type_t type, const uint8_t *payload, size_t len)
 {
     if (!s_httpd || !s_ws_tx_mux || len == 0) return;
-    if (xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(100)) != pdTRUE) return;
+    if (xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(35)) != pdTRUE) return;
     httpd_ws_frame_t frame = {
         .final = true,
         .fragmented = false,
@@ -97,69 +130,109 @@ static void ws_broadcast(httpd_ws_type_t type, const uint8_t *payload, size_t le
         .payload = (uint8_t *)payload,
         .len = len,
     };
+    bool removed = false;
     for (int i = 0; i < MAX_WS_CLIENTS; i++) {
         int fd = s_ws_fds[i];
         if (fd < 0) continue;
-        if (httpd_ws_get_fd_info(s_httpd, fd) == HTTPD_WS_CLIENT_INVALID) {
+        httpd_ws_client_info_t info = httpd_ws_get_fd_info(s_httpd, fd);
+        if (info == HTTPD_WS_CLIENT_INVALID) {
             s_ws_fds[i] = -1;
+            removed = true;
             continue;
         }
-        if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        if (info != HTTPD_WS_CLIENT_WEBSOCKET) {
             continue;
         }
         esp_err_t serr = httpd_ws_send_frame_async(s_httpd, fd, &frame);
         if (serr != ESP_OK) {
             s_ws_fds[i] = -1;
+            removed = true;
         }
     }
     xSemaphoreGive(s_ws_tx_mux);
+    if (removed) notify_p4_client_count();
 }
 
 /* ============================================================================
  * 4-bit SDIO Slave Link to ESP32-P4
  * ============================================================================ */
-#define SDIO_RX_BUFS 14
-#define SDIO_TX_BUFS 4
+#define SDIO_RX_BUFS 16
+#define SDIO_TX_BUFS 16
+#define SDIO_TX_CTRL_SIZE 256
 
 static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_rx_bufs[SDIO_RX_BUFS][P4_SDIO_BUF_SIZE];
-static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_bufs[SDIO_TX_BUFS][P4_SDIO_BUF_SIZE];
+static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_bufs[SDIO_TX_BUFS][SDIO_TX_CTRL_SIZE];
+static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_ota_buf[P4_SDIO_BUF_SIZE];
 static bool s_tx_in_use[SDIO_TX_BUFS];
+static bool s_tx_ota_in_use = false;
 static bool s_sdio_started = false;
 
-static void reclaim_tx_bufs(void)
+static void reclaim_tx_bufs_locked(void)
 {
     void *arg = NULL;
     while (sdio_slave_send_get_finished(&arg, 0) == ESP_OK) {
         uintptr_t idx = (uintptr_t)arg;
-        if (idx < SDIO_TX_BUFS) s_tx_in_use[idx] = false;
+        if (idx == 0xFFFFu) s_tx_ota_in_use = false;
+        else if (idx < SDIO_TX_BUFS) s_tx_in_use[idx] = false;
     }
 }
 
 static bool sdio_send_frame(p4_link_msg_type_t type, const void *payload, uint16_t len)
 {
-    if (!s_sdio_started || sizeof(p4_link_hdr_t) + len > P4_SDIO_BUF_SIZE) return false;
-    reclaim_tx_bufs();
-    int slot = -1;
-    for (int i = 0; i < SDIO_TX_BUFS; i++) {
-        if (!s_tx_in_use[i]) { slot = i; break; }
-    }
-    if (slot < 0) return false;
+    if (!s_sdio_started || !s_sdio_tx_mux || sizeof(p4_link_hdr_t) + len > P4_SDIO_BUF_SIZE) return false;
+    if (xSemaphoreTake(s_sdio_tx_mux, pdMS_TO_TICKS(50)) != pdTRUE) return false;
 
-    p4_link_hdr_t *hdr = (p4_link_hdr_t *)s_tx_bufs[slot];
+    reclaim_tx_bufs_locked();
+    size_t total = sizeof(p4_link_hdr_t) + len;
+    uint8_t *dst = NULL;
+    void *tag = NULL;
+
+    if (total > SDIO_TX_CTRL_SIZE) {
+        /* Large OTA / Wi-Fi payload uses dedicated 4 KB DMA buffer */
+        for (int tries = 0; tries < 20 && s_tx_ota_in_use; tries++) {
+            xSemaphoreGive(s_sdio_tx_mux);
+            vTaskDelay(pdMS_TO_TICKS(1));
+            if (xSemaphoreTake(s_sdio_tx_mux, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+            reclaim_tx_bufs_locked();
+        }
+        if (s_tx_ota_in_use) { xSemaphoreGive(s_sdio_tx_mux); return false; }
+        dst = s_tx_ota_buf;
+        tag = (void *)(uintptr_t)0xFFFFu;
+    } else {
+        int slot = -1;
+        for (int tries = 0; tries < 5 && slot < 0; tries++) {
+            for (int i = 0; i < SDIO_TX_BUFS; i++) {
+                if (!s_tx_in_use[i]) { slot = i; break; }
+            }
+            if (slot < 0) {
+                xSemaphoreGive(s_sdio_tx_mux);
+                vTaskDelay(pdMS_TO_TICKS(1));
+                if (xSemaphoreTake(s_sdio_tx_mux, pdMS_TO_TICKS(50)) != pdTRUE) return false;
+                reclaim_tx_bufs_locked();
+            }
+        }
+        if (slot < 0) { xSemaphoreGive(s_sdio_tx_mux); return false; }
+        dst = s_tx_bufs[slot];
+        tag = (void *)(uintptr_t)slot;
+    }
+
+    p4_link_hdr_t *hdr = (p4_link_hdr_t *)dst;
     hdr->magic0 = P4_LINK_MAGIC0;
     hdr->magic1 = P4_LINK_MAGIC1;
     hdr->type   = (uint8_t)type;
     hdr->flags  = 0;
     hdr->len    = len;
     if (payload && len > 0) {
-        memcpy(s_tx_bufs[slot] + sizeof(p4_link_hdr_t), payload, len);
+        memcpy(dst + sizeof(p4_link_hdr_t), payload, len);
     }
-    size_t total = sizeof(p4_link_hdr_t) + len;
-    if (sdio_slave_send_queue(s_tx_bufs[slot], total, (void *)(uintptr_t)slot, 0) != ESP_OK) {
-        return false;
+
+    esp_err_t err = sdio_slave_send_queue(dst, total, tag, pdMS_TO_TICKS(10));
+    if (err == ESP_OK) {
+        if ((uintptr_t)tag == 0xFFFFu) s_tx_ota_in_use = true;
+        else s_tx_in_use[(uintptr_t)tag] = true;
     }
-    s_tx_in_use[slot] = true;
-    return true;
+    xSemaphoreGive(s_sdio_tx_mux);
+    return (err == ESP_OK);
 }
 
 static void sdio_slave_rx_task(void *arg)
@@ -194,11 +267,12 @@ static void sdio_slave_rx_task(void *arg)
                     int n = snprintf(json_buf, sizeof(json_buf),
                                      "{\"type\":\"telem\",\"cpu\":%.2f,\"peak\":%.2f,"
                                      "\"pk_l\":%.2f,\"pk_r\":%.2f,\"xruns\":%lu,"
-                                     "\"midi_ok\":%u,\"midi_dev\":\"%s\"}",
+                                     "\"midi_ok\":%u,\"disp_phys\":%u,\"midi_dev\":\"%s\"}",
                                      s_telem.cpu_load_pct, s_telem.cpu_peak_pct,
                                      s_telem.peak_l, s_telem.peak_r,
                                      (unsigned long)s_telem.xruns,
                                      (unsigned)s_telem.midi_connected,
+                                     (unsigned)s_telem.disp_physical,
                                      s_telem.midi_device);
                     if (n > 0) {
                         ws_broadcast(HTTPD_WS_TYPE_TEXT, (const uint8_t *)json_buf, (size_t)n);
@@ -207,6 +281,13 @@ static void sdio_slave_rx_task(void *arg)
                     /* Forward binary rect packet only when at least one browser WS is open */
                     if (ws_client_count() > 0 && 1 + hdr->len <= sizeof(ws_bin)) {
                         ws_bin[0] = (uint8_t)P4_LINK_MSG_FB_RECT;
+                        memcpy(ws_bin + 1, payload, hdr->len);
+                        ws_broadcast(HTTPD_WS_TYPE_BINARY, ws_bin, 1 + hdr->len);
+                    }
+                } else if (hdr->type == P4_LINK_MSG_CTRL_BATCH && hdr->len >= sizeof(p4_link_ctrl_batch_hdr_t)) {
+                    /* Zero-JSON binary batch forwarding (up to 128 controls in 1 WS binary frame!) */
+                    if (ws_client_count() > 0 && 1 + hdr->len <= sizeof(ws_bin)) {
+                        ws_bin[0] = (uint8_t)P4_LINK_MSG_CTRL_BATCH;
                         memcpy(ws_bin + 1, payload, hdr->len);
                         ws_broadcast(HTTPD_WS_TYPE_BINARY, ws_bin, 1 + hdr->len);
                     }
@@ -263,9 +344,12 @@ static void sdio_slave_rx_task(void *arg)
 
 static void init_sdio_slave(void)
 {
+    if (!s_sdio_tx_mux) {
+        s_sdio_tx_mux = xSemaphoreCreateMutex();
+    }
     sdio_slave_config_t cfg = {
         .sending_mode = SDIO_SLAVE_SEND_PACKET,
-        .send_queue_size = SDIO_TX_BUFS,
+        .send_queue_size = SDIO_TX_BUFS + 2,
         .recv_buffer_size = P4_SDIO_BUF_SIZE,
         .timing = SDIO_SLAVE_TIMING_PSEND_PSAMPLE,
     };
@@ -447,8 +531,11 @@ static bool json_get_str(const char *json, const char *key, char *out, size_t ou
 
 static esp_err_t index_get_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html");
-    return httpd_resp_send(req, webui_html_start, (ssize_t)(webui_html_end - webui_html_start));
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)webui_html_gz_start,
+                           (ssize_t)(webui_html_gz_end - webui_html_gz_start));
 }
 
 static esp_err_t status_get_handler(httpd_req_t *req)
@@ -490,33 +577,26 @@ static esp_err_t ws_handler(httpd_req_t *req)
         uint8_t msg_type = buf[0];
         if (msg_type == P4_LINK_MSG_PING) {
             ws_add_client(httpd_req_to_sockfd(req));
-            if (s_ws_tx_mux && xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(100)) == pdTRUE) {
-                if (s_schema_len > 0) {
-                    httpd_ws_frame_t sf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)s_schema_json, .len = s_schema_len };
-                    httpd_ws_send_frame(req, &sf);
-                }
-                if (s_leds_len > 0) {
-                    httpd_ws_frame_t lf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)s_leds_json, .len = s_leds_len };
-                    httpd_ws_send_frame(req, &lf);
-                }
-                if (s_has_telem) {
-                    char tbuf[256];
-                    int tn = snprintf(tbuf, sizeof(tbuf),
-                                      "{\"type\":\"telem\",\"cpu\":%.2f,\"peak\":%.2f,"
-                                      "\"pk_l\":%.2f,\"pk_r\":%.2f,\"xruns\":%lu,"
-                                      "\"midi_ok\":%u,\"midi_dev\":\"%s\"}",
-                                      s_telem.cpu_load_pct, s_telem.cpu_peak_pct,
-                                      s_telem.peak_l, s_telem.peak_r,
-                                      (unsigned long)s_telem.xruns,
-                                      (unsigned)s_telem.midi_connected,
-                                      s_telem.midi_device);
-                    if (tn > 0) {
-                        httpd_ws_frame_t tf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)tbuf, .len = (size_t)tn };
-                        httpd_ws_send_frame(req, &tf);
-                    }
+            /* Forward PING straight to P4 for fresh live schema/LED/slot snapshot (no stale boot cache jump!) */
+            if (s_has_telem && s_ws_tx_mux && xSemaphoreTake(s_ws_tx_mux, pdMS_TO_TICKS(35)) == pdTRUE) {
+                char tbuf[256];
+                int tn = snprintf(tbuf, sizeof(tbuf),
+                                  "{\"type\":\"telem\",\"cpu\":%.2f,\"peak\":%.2f,"
+                                  "\"pk_l\":%.2f,\"pk_r\":%.2f,\"xruns\":%lu,"
+                                  "\"midi_ok\":%u,\"disp_phys\":%u,\"midi_dev\":\"%s\"}",
+                                  s_telem.cpu_load_pct, s_telem.cpu_peak_pct,
+                                  s_telem.peak_l, s_telem.peak_r,
+                                  (unsigned long)s_telem.xruns,
+                                  (unsigned)s_telem.midi_connected,
+                                  (unsigned)s_telem.disp_physical,
+                                  s_telem.midi_device);
+                if (tn > 0) {
+                    httpd_ws_frame_t tf = { .final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)tbuf, .len = (size_t)tn };
+                    httpd_ws_send_frame(req, &tf);
                 }
                 xSemaphoreGive(s_ws_tx_mux);
             }
+            notify_p4_client_count();
             sdio_send_frame(P4_LINK_MSG_PING, NULL, 0);
         } else if (msg_type == P4_LINK_MSG_CTRL_SET && pkt.len >= 7) {
             p4_link_ctrl_set_t cs = {0};
@@ -643,11 +723,13 @@ static esp_err_t slots_switch_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+#define P4_OTA_CHUNK_SIZE 3840 /* Fits inside 4096-byte SDIO DMA buffer (~2x fewer roundtrips) */
+
 static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
                                  uint32_t total_size, const void *data, size_t len)
 {
-    static uint8_t pkt[sizeof(p4_link_ota_hdr_t) + 2048];
-    if (len > 2048) return false;
+    static uint8_t pkt[sizeof(p4_link_ota_hdr_t) + P4_OTA_CHUNK_SIZE];
+    if (len > P4_OTA_CHUNK_SIZE) return false;
     p4_link_ota_hdr_t oh = { .cmd = cmd, .slot = slot, .seq = seq, .total_size = total_size };
     memcpy(pkt, &oh, sizeof(oh));
     if (data && len > 0) memcpy(pkt + sizeof(oh), data, len);
@@ -690,7 +772,7 @@ static esp_err_t ota_p4_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
-    static uint8_t rxbuf[2048];
+    static uint8_t rxbuf[P4_OTA_CHUNK_SIZE];
     int rem = req->content_len;
     while (rem > 0) {
         int to_read = rem > (int)sizeof(rxbuf) ? (int)sizeof(rxbuf) : rem;
@@ -728,6 +810,81 @@ static esp_err_t captive_redirect_handler(httpd_req_t *req, httpd_err_code_t err
     return ESP_OK;
 }
 
+static void udp_net_midi_task(void *arg)
+{
+    (void)arg;
+    int sock_osc = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    int sock_rtp = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+
+    struct sockaddr_in addr = { 0 };
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+
+    if (sock_osc >= 0) {
+        addr.sin_port = htons(9000);
+        if (bind(sock_osc, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            close(sock_osc);
+            sock_osc = -1;
+        } else {
+            ESP_LOGI(TAG, "UDP OSC listener active on port 9000");
+        }
+    }
+    if (sock_rtp >= 0) {
+        addr.sin_port = htons(5004);
+        if (bind(sock_rtp, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+            close(sock_rtp);
+            sock_rtp = -1;
+        } else {
+            ESP_LOGI(TAG, "UDP RTP-MIDI listener active on port 5004");
+        }
+    }
+
+    uint8_t pkt[2 + 240];
+    while (sock_osc >= 0 || sock_rtp >= 0) {
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        int maxfd = -1;
+        if (sock_osc >= 0) { FD_SET(sock_osc, &rfds); if (sock_osc > maxfd) maxfd = sock_osc; }
+        if (sock_rtp >= 0) { FD_SET(sock_rtp, &rfds); if (sock_rtp > maxfd) maxfd = sock_rtp; }
+        struct timeval tv = { .tv_sec = 0, .tv_usec = 200000 };
+        if (select(maxfd + 1, &rfds, NULL, NULL, &tv) <= 0) continue;
+
+        if (sock_osc >= 0 && FD_ISSET(sock_osc, &rfds)) {
+            int n = recvfrom(sock_osc, pkt + 2, sizeof(pkt) - 2, 0, NULL, NULL);
+            if (n > 0) {
+                pkt[0] = P4_NET_MIDI_PROTO_OSC;
+                pkt[1] = 0;
+                sdio_send_frame(P4_LINK_MSG_NET_MIDI, pkt, (uint16_t)(n + 2));
+            }
+        }
+        if (sock_rtp >= 0 && FD_ISSET(sock_rtp, &rfds)) {
+            struct sockaddr_in peer = { 0 };
+            socklen_t plen = sizeof(peer);
+            int n = recvfrom(sock_rtp, pkt + 2, sizeof(pkt) - 2, 0, (struct sockaddr *)&peer, &plen);
+            if (n >= 12) {
+                /* Auto-accept AppleMIDI (0xFFFF 'IN') session invitations on port 5004 */
+                if (pkt[2] == 0xFF && pkt[3] == 0xFF && pkt[4] == 'I' && pkt[5] == 'N' && n >= 16) {
+                    uint8_t reply[32];
+                    memcpy(reply, pkt + 2, 16);
+                    reply[2] = 'O'; reply[3] = 'K';
+                    const char *name = "P4-1-Synth";
+                    size_t nlen = strlen(name) + 1;
+                    memcpy(reply + 16, name, nlen);
+                    sendto(sock_rtp, reply, 16 + nlen, 0, (struct sockaddr *)&peer, plen);
+                } else if ((pkt[2] & 0xC0) == 0x80 && n > 12) {
+                    /* Standard RTP-MIDI packet: strip 12-byte RTP header & forward MIDI command section */
+                    size_t midi_len = (size_t)(n - 12);
+                    memmove(pkt + 2, pkt + 14, midi_len);
+                    pkt[0] = P4_NET_MIDI_PROTO_RTP;
+                    pkt[1] = 0;
+                    sdio_send_frame(P4_LINK_MSG_NET_MIDI, pkt, (uint16_t)(midi_len + 2));
+                }
+            }
+        }
+    }
+    vTaskDelete(NULL);
+}
+
 static void start_http_server(void)
 {
     if (!s_ws_tx_mux) {
@@ -756,6 +913,7 @@ static void start_http_server(void)
     httpd_register_uri_handler(s_httpd, &u_sw);
     httpd_register_uri_handler(s_httpd, &u_otap4);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
+    xTaskCreate(udp_net_midi_task, "udp_midi", 3072, NULL, 5, NULL);
 }
 
 void app_main(void)

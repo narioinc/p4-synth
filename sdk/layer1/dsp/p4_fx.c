@@ -3,14 +3,24 @@
 #include <string.h>
 #include <math.h>
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 
-static inline float flush_denorm(float x)
+static inline float IRAM_ATTR flush_denorm(float x)
 {
     return (fabsf(x) < 1e-20f || !isfinite(x)) ? 0.0f : x;
+}
+
+static inline float IRAM_ATTR fx_fast_tanhf(float x)
+{
+    if (!isfinite(x)) return 0.0f;
+    if (x > 3.0f)  return 1.0f;
+    if (x < -3.0f) return -1.0f;
+    float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
 /* ============================================================================
@@ -20,9 +30,7 @@ void p4_moog_init(p4_moog_ladder_t *f, float sample_rate)
 {
     memset(f, 0, sizeof(*f));
     f->sr = sample_rate > 0.0f ? sample_rate : 48000.0f;
-    f->cutoff_hz = 2000.0f;
-    f->reso = 0.2f;
-    f->drive = 1.2f;
+    p4_moog_set(f, 2000.0f, 0.2f, 1.2f);
 }
 
 void p4_moog_set(p4_moog_ladder_t *f, float cutoff_hz, float reso, float drive)
@@ -36,22 +44,23 @@ void p4_moog_set(p4_moog_ladder_t *f, float cutoff_hz, float reso, float drive)
     f->cutoff_hz = cutoff_hz;
     f->reso = reso;
     f->drive = drive;
+    float g = tanf((float)M_PI * cutoff_hz / f->sr);
+    f->g_coef = g / (1.0f + g);
 }
 
-float p4_moog_process(p4_moog_ladder_t *f, float x)
+float IRAM_ATTR p4_moog_process(p4_moog_ladder_t *f, float x)
 {
-    float g = tanf((float)M_PI * f->cutoff_hz / f->sr);
-    float G = g / (1.0f + g);
+    float G = f->g_coef;
     float G2 = G * G;
     float G3 = G2 * G;
     float G4 = G2 * G2;
-    /* Musical analog ladder ceiling (k <= 3.2) with passband compensation & feedback saturation */
+    /* Musical analog ladder ceiling (k <= 3.2) with passband compensation & IRAM Padé saturation */
     float k = 3.2f * f->reso;
     float comp = 1.0f + 0.35f * k;
 
     float S = G3 * f->s[0] + G2 * f->s[1] + G * f->s[2] + f->s[3];
-    float u = (tanhf(x * f->drive * comp) - k * tanhf(S)) / (1.0f + k * G4);
-    u = tanhf(u);
+    float u = (fx_fast_tanhf(x * f->drive * comp) - k * fx_fast_tanhf(S)) / (1.0f + k * G4);
+    u = fx_fast_tanhf(u);
 
     for (int i = 0; i < 4; i++) {
         float v = (u - f->s[i]) * G;
@@ -200,17 +209,22 @@ void p4_tape_delay_process_block(p4_tape_delay_t *d, float *left, float *right, 
         float rp_r = (float)d->wr - (base_samps * 0.75f - mod); /* Ping-pong offset */
         while (rp_l < 0.0f) rp_l += (float)d->max_frames;
         while (rp_r < 0.0f) rp_r += (float)d->max_frames;
-        uint32_t il = (uint32_t)rp_l % d->max_frames;
-        uint32_t ir = (uint32_t)rp_r % d->max_frames;
+        uint32_t il0 = (uint32_t)rp_l % d->max_frames;
+        uint32_t il1 = (il0 + 1u >= d->max_frames) ? 0u : (il0 + 1u);
+        float fl = rp_l - floorf(rp_l);
+        uint32_t ir0 = (uint32_t)rp_r % d->max_frames;
+        uint32_t ir1 = (ir0 + 1u >= d->max_frames) ? 0u : (ir0 + 1u);
+        float fr = rp_r - floorf(rp_r);
 
-        float dl = d->buf_l[il];
-        float dr = d->buf_r[ir];
+        /* Linear-interpolated delay read eliminates wow/flutter stepping crackles */
+        float dl = d->buf_l[il0] + fl * (d->buf_l[il1] - d->buf_l[il0]);
+        float dr = d->buf_r[ir0] + fr * (d->buf_r[ir1] - d->buf_r[ir0]);
         /* Warm tape lowpass in feedback path */
-        d->tone_lp_l += 0.35f * (dl - d->tone_lp_l);
-        d->tone_lp_r += 0.35f * (dr - d->tone_lp_r);
+        d->tone_lp_l = flush_denorm(d->tone_lp_l + 0.35f * (dl - d->tone_lp_l));
+        d->tone_lp_r = flush_denorm(d->tone_lp_r + 0.35f * (dr - d->tone_lp_r));
 
-        d->buf_l[d->wr] = tanhf(left[i]  + d->tone_lp_r * d->feedback);
-        d->buf_r[d->wr] = tanhf(right[i] + d->tone_lp_l * d->feedback);
+        d->buf_l[d->wr] = fx_fast_tanhf(left[i]  + d->tone_lp_r * d->feedback);
+        d->buf_r[d->wr] = fx_fast_tanhf(right[i] + d->tone_lp_l * d->feedback);
 
         left[i]  = left[i]  * (1.0f - d->mix * 0.5f) + dl * d->mix;
         right[i] = right[i] * (1.0f - d->mix * 0.5f) + dr * d->mix;
@@ -271,7 +285,7 @@ void p4_fdn_reverb_process_block(p4_fdn_reverb_t *r, float *left, float *right, 
 
         for (int k = 0; k < 4; k++) {
             r->damp_lp[k] = flush_denorm(r->damp_lp[k] + lp_a * (h[k] - r->damp_lp[k]));
-            r->line[k][r->idx[k]] = tanhf(r->damp_lp[k] + ((k & 1) ? in_r : in_l));
+            r->line[k][r->idx[k]] = fx_fast_tanhf(r->damp_lp[k] + ((k & 1) ? in_r : in_l));
             if (++r->idx[k] >= r->len[k]) r->idx[k] = 0;
         }
 
@@ -302,8 +316,9 @@ void p4_comp_set(p4_compressor_t *c, float threshold, float ratio,
     c->rel_coef = expf(-1.0f / (0.001f * fmaxf(5.0f, release_ms) * c->sr));
 }
 
-void p4_comp_process_block(p4_compressor_t *c, float *left, float *right, size_t n)
+void IRAM_ATTR p4_comp_process_block(p4_compressor_t *c, float *left, float *right, size_t n)
 {
+    const float slope = 1.0f - (1.0f / c->ratio);
     for (size_t i = 0; i < n; i++) {
         float det = fmaxf(fabsf(left[i]), fabsf(right[i]));
         float coef = (det > c->env) ? c->atk_coef : c->rel_coef;
@@ -311,11 +326,12 @@ void p4_comp_process_block(p4_compressor_t *c, float *left, float *right, size_t
 
         float gain = c->makeup;
         if (c->env > c->threshold) {
+            /* Fast branchless gain reduction — avoids Flash-resident powf() per sample */
             float over = c->env / c->threshold;
-            gain *= powf(over, (1.0f / c->ratio) - 1.0f);
+            gain /= (1.0f + (over - 1.0f) * slope);
         }
-        left[i]  = tanhf(left[i]  * gain);
-        right[i] = tanhf(right[i] * gain);
+        left[i]  = fx_fast_tanhf(left[i]  * gain);
+        right[i] = fx_fast_tanhf(right[i] * gain);
     }
 }
 

@@ -41,6 +41,24 @@ static i2c_master_bus_handle_t s_i2c_bus = NULL;
 static i2c_master_dev_handle_t s_i2c_dev = NULL;
 static int s_pa_gpio = -1;
 
+i2c_master_bus_handle_t p4_board_get_i2c_bus(void)
+{
+    if (!s_i2c_bus) {
+        i2c_master_bus_config_t bus_cfg = {
+            .i2c_port = I2C_NUM_0,
+            .sda_io_num = 7, /* P4SYNTH_BOARD_I2C_SDA_GPIO */
+            .scl_io_num = 8, /* P4SYNTH_BOARD_I2C_SCL_GPIO */
+            .clk_source = I2C_CLK_SRC_DEFAULT,
+            .glitch_ignore_cnt = 7,
+            .flags.enable_internal_pullup = true,
+        };
+        if (i2c_new_master_bus(&bus_cfg, &s_i2c_bus) != ESP_OK) {
+            s_i2c_bus = NULL;
+        }
+    }
+    return s_i2c_bus;
+}
+
 static esp_err_t es8311_write(uint8_t reg, uint8_t val)
 {
     uint8_t buf[2] = {reg, val};
@@ -173,8 +191,9 @@ esp_err_t p4_es8311_init(const p4_es8311_config_t *cfg)
 
     vTaskDelay(pdMS_TO_TICKS(20));
 
-    ESP_ERROR_CHECK(p4_es8311_set_mute(false));
+    /* Keep muted & PA off here if caller pre-loads silence; caller unmutes cleanly after DMA primes */
     ESP_ERROR_CHECK(p4_es8311_set_volume(cfg->volume_pct));
+    ESP_ERROR_CHECK(p4_es8311_set_mute(false));
     ESP_ERROR_CHECK(p4_es8311_set_speaker_pa(cfg->enable_speaker_pa));
 
     ESP_LOGI(TAG, "ES8311 ready (sr=%lu Hz, 32-bit I2S, vol=%u%%, speaker_pa=%d)",

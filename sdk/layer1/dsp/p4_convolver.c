@@ -5,6 +5,7 @@
 #include <string.h>
 #include <math.h>
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 #include "esp_dsp.h"
 
 #ifndef M_PI
@@ -77,6 +78,7 @@ bool p4_convolver_load_ir(p4_convolver_t *c, const float *ir, size_t len)
 
     memset(c->fdl, 0, (size_t)P4_CONV_MAX_PARTS * (size_t)(P4_CONV_FFT_SIZE * 2) * sizeof(float));
     memset(c->in_prev, 0, sizeof(c->in_prev));
+    memset(c->in_prev_r, 0, sizeof(c->in_prev_r));
     c->fdl_head = 0;
 
     /* Compute RMS energy normalization so arbitrary IRs maintain unity perceived gain */
@@ -166,18 +168,19 @@ void p4_convolver_set_mix(p4_convolver_t *c, float mix)
     c->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_convolver_process_block(p4_convolver_t *c, float *left, float *right, size_t n)
+void IRAM_ATTR p4_convolver_process_block(p4_convolver_t *c, float *left, float *right, size_t n)
 {
     if (!c || !c->ready || n != P4_CONV_BLOCK_SIZE || c->mix <= 0.001f) return;
 
-    /* 1. Overlap-save input assembly: [prev 64 | cur 64] -> complex FFT */
+    /* 1. Real-packed TRUE-STEREO single-FFT trick: pack L into Re, R into Im!
+     *    Because h[n] is real, (L + j*R) * h == (L * h) + j*(R * h) in ONE complex FFT/IFFT! */
     for (int i = 0; i < P4_CONV_BLOCK_SIZE; i++) {
-        float m = 0.5f * (left[i] + right[i]);
         c->fft_work[i * 2]                              = c->in_prev[i];
-        c->fft_work[i * 2 + 1]                          = 0.0f;
-        c->fft_work[(i + P4_CONV_BLOCK_SIZE) * 2]       = m;
-        c->fft_work[(i + P4_CONV_BLOCK_SIZE) * 2 + 1]   = 0.0f;
-        c->in_prev[i] = m;
+        c->fft_work[i * 2 + 1]                          = c->in_prev_r[i];
+        c->fft_work[(i + P4_CONV_BLOCK_SIZE) * 2]       = left[i];
+        c->fft_work[(i + P4_CONV_BLOCK_SIZE) * 2 + 1]   = right[i];
+        c->in_prev[i]   = left[i];
+        c->in_prev_r[i] = right[i];
     }
     fft_forward(c->fft_work, P4_CONV_FFT_SIZE);
 
@@ -201,13 +204,14 @@ void p4_convolver_process_block(p4_convolver_t *c, float *left, float *right, si
     }
     c->fdl_head = (uint16_t)((c->fdl_head + 1u) % np);
 
-    /* 4. Inverse FFT -> take valid second half (overlap-save) */
+    /* 4. Inverse FFT -> extract true stereo Re (L) and Im (R) from valid second half */
     fft_inverse(c->acc_spec, P4_CONV_FFT_SIZE);
     const float wet = c->mix;
     const float dry = 1.0f - wet * 0.45f;
     for (int i = 0; i < P4_CONV_BLOCK_SIZE; i++) {
-        float w = c->acc_spec[(i + P4_CONV_BLOCK_SIZE) * 2];
-        left[i]  = left[i]  * dry + w * wet;
-        right[i] = right[i] * dry + w * wet;
+        float wl = c->acc_spec[(i + P4_CONV_BLOCK_SIZE) * 2];
+        float wr = c->acc_spec[(i + P4_CONV_BLOCK_SIZE) * 2 + 1];
+        left[i]  = left[i]  * dry + wl * wet;
+        right[i] = right[i] * dry + wr * wet;
     }
 }

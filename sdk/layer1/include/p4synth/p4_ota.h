@@ -22,6 +22,13 @@ typedef struct {
 } p4_ota_slot_info_t;
 
 /**
+ * @brief Mandatory, non-revocable OTA runtime initialization (invoked automatically
+ *        by p4synth_init() in every Layer 1 & Layer 2 firmware).
+ *        Logs installed OTA slots and marks the running image valid to confirm boot.
+ */
+esp_err_t p4_ota_init(void);
+
+/**
  * @brief Enumerate all OTA synth firmware slots in 16 MB SPI Flash.
  * @return Number of OTA partitions found (up to P4_OTA_MAX_SLOTS).
  */

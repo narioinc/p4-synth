@@ -1,0 +1,43 @@
+menu "P4-1 Synth Layer 1 SDK"
+
+    choice P4_DISPLAY_OUTPUT_MODE
+        prompt "Display Output Mode (Mutually Exclusive: Physical OR Virtual)"
+        default P4_DISPLAY_MODE_AUTO
+        help
+            Select whether synth graphics render to a physical display (e.g. Waveshare
+            7-DSI-TOUCH-A MIPI-DSI screen) OR to the browser WebSocket Virtual Display.
+            Physical and WebSocket Virtual Display are strictly mutually exclusive —
+            never both at the same time. WebUI knobs, switches, telemetry, MIDI, and
+            Multi-Slot OTA always remain active in every mode.
+
+        config P4_DISPLAY_MODE_AUTO
+            bool "Auto-Detect Physical DSI (Fallback to WebUI Virtual Display)"
+            help
+                Probes I2C0 (GPIO 7/8) at boot for an attached Waveshare 7-DSI-TOUCH-A
+                screen (0x45 backlight MCU / GT9271 touch). If attached, renders exclusively
+                on the 7" DSI display and disables WebSocket Virtual Display streaming
+                while keeping all WebUI controls and OTA active. If not attached, streams
+                to the browser WebUI Virtual Display.
+
+        config P4_DISPLAY_MODE_PHYSICAL
+            bool "Physical Display Only (Disable WebUI Virtual Display)"
+            help
+                Renders exclusively to an attached physical display (Waveshare 7-DSI-TOUCH-A
+                or SPI ST7789). WebSocket Virtual Display streaming is permanently disabled;
+                WebUI knobs, switches, telemetry, and OTA remain active.
+
+        config P4_DISPLAY_MODE_VIRTUAL
+            bool "WebUI Virtual Display Only (Disable Physical Display)"
+            help
+                Renders exclusively to the browser WebUI Virtual Display over SDIO/WebSocket.
+                Physical display probing and MIPI-DSI/SPI output are disabled.
+    endchoice
+
+    config P4_OTA_NON_REVOCABLE
+        bool
+        default y
+        help
+            Multi-Slot Wireless OTA (p4_ota) is a mandatory, non-revocable Layer 1 SDK
+            capability initialized automatically by p4synth_init() in every firmware.
+
+endmenu

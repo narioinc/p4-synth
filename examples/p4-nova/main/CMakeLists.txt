@@ -11,4 +11,5 @@ idf_component_register(
         layer1
         layer2-fm1
         esp_driver_uart
+        nvs_flash
 )

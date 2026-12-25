@@ -36,15 +36,15 @@ static bool akai_mpk4_translate(const p4_event_t *in_ev, p4_surface_event_t *out
             knob = (int)(in_ev->id - 22);
         } else if (in_ev->id >= 102 && in_ev->id <= 109) {
             knob = (int)(in_ev->id - 102);
-        } else if (in_ev->id >= 1 && in_ev->id <= 114) {
-            /* Map any custom/factory Akai Program knob CC (e.g. CC 1, 10, 91, 93) cleanly into 0..7 */
+        } else {
+            /* Explicit standard synth CC mappings only (no catch-all modulo aliasing!) */
             switch (in_ev->id) {
                 case 1:  knob = 0; break; /* Mod / Morph */
                 case 93: knob = 4; break; /* Chorus */
                 case 94: knob = 5; break; /* Delay */
                 case 91: knob = 6; break; /* Reverb */
                 case 7:  knob = 7; break; /* Master / Gain */
-                default: knob = (int)((in_ev->id - 1u) & 7u); break;
+                default: break;
             }
         }
         if (knob >= 0) {

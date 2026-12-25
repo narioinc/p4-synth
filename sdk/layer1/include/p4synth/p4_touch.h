@@ -181,6 +181,18 @@ static inline bool p4_touch_in_rect(const p4_touch_event_t *ev,
     return ev && ev->x >= x && ev->x < (x + w) && ev->y >= y && ev->y < (y + h);
 }
 
+/**
+ * @brief Utility: map a touch X coordinate inside horizontal bar [bar_x, bar_x + bar_w] to [0.0, 1.0].
+ */
+static inline float p4_touch_slider_norm(int16_t touch_x, int16_t bar_x, int16_t bar_w)
+{
+    if (bar_w <= 1) return 0.0f;
+    float v = (float)(touch_x - bar_x) / (float)(bar_w - 1);
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    return v;
+}
+
 #ifdef __cplusplus
 }
 #endif

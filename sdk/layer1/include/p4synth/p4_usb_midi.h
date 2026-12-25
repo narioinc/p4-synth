@@ -10,9 +10,12 @@
 extern "C" {
 #endif
 
+#define P4_USB_MIDI_MAX_DEVS 4
+
 typedef struct {
     bool connected;
     bool has_out_ep;
+    uint8_t connected_count;
     uint16_t vid;
     uint16_t pid;
     char product_name[64];

@@ -16,6 +16,35 @@ static esp_ota_handle_t        s_ota_handle = 0;
 static const esp_partition_t  *s_ota_part   = NULL;
 static bool                    s_ota_active = false;
 static uint32_t                s_ota_written = 0;
+static bool                    s_ota_inited = false;
+
+esp_err_t p4_ota_init(void)
+{
+    if (s_ota_inited) return ESP_OK;
+    s_ota_inited = true;
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK) {
+        if (state == ESP_OTA_IMG_PENDING_VERIFY) {
+            esp_err_t verr = esp_ota_mark_app_valid_cancel_rollback();
+            ESP_LOGI(TAG, "Confirmed OTA boot image in '%s' (cancel rollback: %s)",
+                     running->label, esp_err_to_name(verr));
+        }
+    }
+
+    p4_ota_slot_info_t slots[P4_OTA_MAX_SLOTS];
+    size_t n = p4_ota_list_slots(slots, P4_OTA_MAX_SLOTS);
+    ESP_LOGI(TAG, "Mandatory Multi-Slot OTA active (%u slots, running='%s'):",
+             (unsigned)n, running ? running->label : "unknown");
+    for (size_t i = 0; i < n; i++) {
+        ESP_LOGI(TAG, "  slot[%u] %s: %s (v%s)%s",
+                 (unsigned)slots[i].index, slots[i].label,
+                 slots[i].app_name, slots[i].valid ? slots[i].version : "-",
+                 slots[i].running ? " [RUNNING]" : "");
+    }
+    return ESP_OK;
+}
 
 static const esp_partition_t *find_slot_partition(uint8_t slot_idx)
 {

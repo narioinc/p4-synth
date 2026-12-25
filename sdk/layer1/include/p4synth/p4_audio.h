@@ -67,8 +67,28 @@ float p4_audio_get_gain(void);
 
 /**
  * @brief Push a MIDI/control event from Core 0 into the Core 1 lock-free queue.
+ *        Automatically stamps sample_offset in [0..block_frames-1] for <21 us jitter.
  */
 bool p4_audio_post_event(const p4_event_t *evt);
+
+/**
+ * @brief Sub-block event-slicing helper for sample-accurate Core 1 synth render callbacks.
+ *        Splits [0..num_frames) at each event's sample_offset, calling on_event() at the
+ *        exact sample boundary and render_span() for each contiguous audio slice.
+ */
+typedef void (*p4_audio_event_fn_t)(const p4_event_t *ev, void *ctx);
+typedef void (*p4_audio_span_fn_t)(float *left, float *right, size_t nframes, void *ctx);
+
+void p4_audio_render_sliced(
+    float *left,
+    float *right,
+    size_t num_frames,
+    const p4_event_t *events,
+    size_t num_events,
+    p4_audio_event_fn_t on_event,
+    p4_audio_span_fn_t render_span,
+    void *ctx
+);
 
 /**
  * @brief Snapshot latest real-time DSP telemetry (safe from Core 0).

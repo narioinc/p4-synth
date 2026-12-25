@@ -267,15 +267,39 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
     }
 }
 
+static int s_studio_drag_idx = -1;
+static const uint16_t k_studio_slider_ids[4] = { CTRL_MORPH, CTRL_CUTOFF, CTRL_RESO, CTRL_REVERB };
+
 static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
-    if (ev->type == P4_TOUCH_MOVE || ev->type == P4_TOUCH_DOWN) {
-        if (ev->y >= 28) {
-            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, ((float)ev->x / 239.0f) * 2.0f - 1.0f);
-            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, (1.0f - (float)(ev->y - 28) / 211.0f) * 2.0f - 1.0f);
+    if (ev->type == P4_TOUCH_DOWN) {
+        s_studio_drag_idx = -1;
+        /* Bottom 4 touch sliders (y = 128..206, 4 rows of 19 px, bar x=52..232) */
+        for (int i = 0; i < 4; i++) {
+            int ry = 126 + i * 20;
+            if (ev->y >= ry && ev->y < ry + 20) {
+                s_studio_drag_idx = i;
+                float v = p4_touch_slider_norm(ev->x, 52, 180);
+                p4_ctrl_set_value(k_studio_slider_ids[i], v, P4_CTRL_SRC_HARDWARE);
+                return;
+            }
         }
-    } else if (ev->type == P4_TOUCH_UP) {
+        /* Top FFT area: XY Mod Matrix pad */
+        if (ev->y >= 28 && ev->y < 126) {
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, ((float)ev->x / 239.0f) * 2.0f - 1.0f);
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, (1.0f - (float)(ev->y - 28) / 98.0f) * 2.0f - 1.0f);
+        }
+    } else if (ev->type == P4_TOUCH_MOVE) {
+        if (s_studio_drag_idx >= 0 && s_studio_drag_idx < 4) {
+            float v = p4_touch_slider_norm(ev->x, 52, 180);
+            p4_ctrl_set_value(k_studio_slider_ids[s_studio_drag_idx], v, P4_CTRL_SRC_HARDWARE);
+        } else if (ev->y >= 28 && ev->y < 126) {
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, ((float)ev->x / 239.0f) * 2.0f - 1.0f);
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, (1.0f - (float)(ev->y - 28) / 98.0f) * 2.0f - 1.0f);
+        }
+    } else if (ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) {
+        s_studio_drag_idx = -1;
         p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, 0.0f);
         p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, 0.0f);
     } else if (ev->type == P4_TOUCH_TAP && ev->y < 28) {
@@ -371,8 +395,29 @@ static void draw_ui(void)
     p4_gfx_text(118, 9, eng_names[s_engine & 3], amber, hdr, 1);
 
     p4_spectrum_compute(&s_spectrum);
-    p4_spectrum_draw(&s_spectrum, 4, 30, 232, 174, green, bg);
-    p4_gfx_rect(4, 30, 232, 174, p4_rgb565(30, 41, 59));
+    p4_spectrum_draw(&s_spectrum, 4, 30, 232, 92, green, bg);
+    p4_gfx_rect(4, 30, 232, 92, p4_rgb565(30, 41, 59));
+
+    /* 4 Interactive Touch Sliders below FFT */
+    static const char *sl_lbls[4] = { "MORPH", "CUTOF", "RESO", "REV" };
+    const uint16_t sl_cols[4] = { amber, cyan, p4_rgb565(244, 63, 94), green };
+    uint16_t border = p4_rgb565(38, 56, 88);
+    p4_gfx_fill_rect(0, 124, 240, 86, bg);
+    for (int i = 0; i < 4; i++) {
+        int ry = 128 + i * 20;
+        float val = p4_ctrl_get_value(k_studio_slider_ids[i]);
+        if (val < 0.0f) val = 0.0f;
+        if (val > 1.0f) val = 1.0f;
+        p4_gfx_text(6, ry + 3, sl_lbls[i], white, bg, 1);
+        p4_gfx_fill_rect(52, ry, 180, 14, hdr);
+        int fw = (int)(val * 178.0f);
+        if (fw > 0) p4_gfx_fill_rect(53, ry + 1, fw, 12, sl_cols[i]);
+        p4_gfx_rect(52, ry, 180, 14, border);
+        int tx = 53 + fw - 2;
+        if (tx < 53) tx = 53;
+        if (tx > 227) tx = 227;
+        p4_gfx_fill_rect(tx, ry + 1, 4, 12, white);
+    }
 
     p4_gfx_fill_rect(0, 210, 240, 30, hdr);
     char foot[44];
@@ -459,8 +504,9 @@ void app_main(void)
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(4));
         p4_perf_tick(&s_perf, (uint64_t)esp_timer_get_time());
-        if ((++ui_div % 12u) == 0u) {
+        if ((++ui_div % 9u) == 0u) {
             draw_ui();
+            p4_display_present();
         }
     }
 }

@@ -30,8 +30,27 @@ typedef struct {
 } p4_st7789_config_t;
 
 /**
- * @brief Initialize an SPI ST7789 display and register it as a Layer 1 display sink.
- *        Runs simultaneously alongside the browser Virtual Display!
+ * @brief Probe I2C0 (GPIO 7/8) for an attached Waveshare 7-DSI-TOUCH-A (Type A) screen
+ *        (checks onboard power/backlight MCU at 0x45 and Goodix GT9271/GT911 at 0x5D/0x14).
+ */
+bool p4_display_probe_waveshare_7dsi(void);
+
+/**
+ * @brief Initialize and attach the Waveshare 7-inch DSI LCD Type A (7-DSI-TOUCH-A,
+ *        ILI9881C 720x1280 2-lane MIPI-DSI + 0x45 I2C backlight + GT9271/GT911 multi-touch).
+ *        Automatically switches Layer 1 to physical-only display mode (stops WebSocket
+ *        Virtual Display streaming while keeping all WebUI controls & OTA active!).
+ */
+esp_err_t p4_display_attach_waveshare_7dsi(void);
+
+/**
+ * @brief Set Waveshare 7-DSI-TOUCH-A backlight brightness (0..100%).
+ */
+esp_err_t p4_display_set_backlight(uint8_t pct);
+
+/**
+ * @brief Initialize an SPI ST7789 display and register it as a physical Layer 1 display sink.
+ *        Disables WebSocket Virtual Display streaming (mutually exclusive).
  */
 esp_err_t p4_display_attach_st7789(const p4_st7789_config_t *cfg);
 

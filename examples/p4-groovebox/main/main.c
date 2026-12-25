@@ -311,8 +311,9 @@ void app_main(void)
         vTaskDelay(pdMS_TO_TICKS(4));
         p4_seq_tick(&s_seq, (uint64_t)esp_timer_get_time());
         p4_recorder_service();
-        if ((++ui_div % 10u) == 0u) {
+        if ((++ui_div % 9u) == 0u) {
             draw_ui();
+            p4_display_present();
         }
     }
 }

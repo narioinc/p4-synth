@@ -35,20 +35,17 @@ for (let c = 0; c < 65536; c++) {
   RGB565_LUT[c] = (0xFF000000 | (b << 16) | (g << 8) | r) >>> 0;
 }
 
-/* Coalesce multiple FB_RECT WebSocket packets into 1 GPU putImageData per animation frame */
+/* Coalesce FB_RECT WebSocket packets into 1 atomic tear-free GPU putImageData on FRAME_END */
 let dirtyX0 = 240, dirtyY0 = 240, dirtyX1 = 0, dirtyY1 = 0;
 let paintScheduled = false;
+let frameWatchdog: number | null = null;
+let physDisplayActive = false;
 
-function scheduleCanvasPaint(x: number, y: number, w: number, h: number) {
-  const x0 = x < 0 ? 0 : x;
-  const y0 = y < 0 ? 0 : y;
-  const x1 = x + w > 240 ? 240 : x + w;
-  const y1 = y + h > 240 ? 240 : y + h;
-  if (x1 <= x0 || y1 <= y0) return;
-  if (x0 < dirtyX0) dirtyX0 = x0;
-  if (y0 < dirtyY0) dirtyY0 = y0;
-  if (x1 > dirtyX1) dirtyX1 = x1;
-  if (y1 > dirtyY1) dirtyY1 = y1;
+function commitCanvasPaint() {
+  if (frameWatchdog !== null) {
+    clearTimeout(frameWatchdog);
+    frameWatchdog = null;
+  }
   if (!paintScheduled) {
     paintScheduled = true;
     requestAnimationFrame(() => {
@@ -59,6 +56,42 @@ function scheduleCanvasPaint(x: number, y: number, w: number, h: number) {
       dirtyX0 = 240; dirtyY0 = 240; dirtyX1 = 0; dirtyY1 = 0;
     });
   }
+}
+
+function scheduleCanvasPaint(x: number, y: number, w: number, h: number, frameEnd: boolean) {
+  const x0 = x < 0 ? 0 : x;
+  const y0 = y < 0 ? 0 : y;
+  const x1 = x + w > 240 ? 240 : x + w;
+  const y1 = y + h > 240 ? 240 : y + h;
+  if (x1 <= x0 || y1 <= y0) return;
+  if (x0 < dirtyX0) dirtyX0 = x0;
+  if (y0 < dirtyY0) dirtyY0 = y0;
+  if (x1 > dirtyX1) dirtyX1 = x1;
+  if (y1 > dirtyY1) dirtyY1 = y1;
+  if (frameEnd) {
+    commitCanvasPaint();
+  } else if (frameWatchdog === null) {
+    frameWatchdog = window.setTimeout(commitCanvasPaint, 45);
+  }
+}
+
+function drawPhysicalDisplayBanner() {
+  ctx.fillStyle = '#070b14';
+  ctx.fillRect(0, 0, 240, 240);
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(8, 8, 224, 224);
+  ctx.fillStyle = '#34d399';
+  ctx.font = 'bold 16px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('7" DSI DISPLAY', 120, 96);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 13px monospace';
+  ctx.fillText('ACTIVE ON HARDWARE', 120, 120);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px monospace';
+  ctx.fillText('Web Display Stream Paused', 120, 148);
+  ctx.fillText('Knobs, MIDI & OTA Live', 120, 166);
 }
 
 const wsDot = document.getElementById('ws-dot')!;
@@ -99,6 +132,8 @@ function applyFbRect(buf: DataView) {
   const w = buf.getUint16(5, true);
   const h = buf.getUint16(7, true);
   const enc = buf.getUint8(9);
+  const flags = buf.getUint8(10);
+  const frameEnd = (flags & 0x01) !== 0;
   const fullWidth = (x === 0 && w === 240);
   let off = 11;
 
@@ -186,7 +221,7 @@ function applyFbRect(buf: DataView) {
       }
     }
   }
-  scheduleCanvasPaint(x, y, w, h);
+  scheduleCanvasPaint(x, y, w, h, frameEnd);
 }
 
 function sendBin(arr: Uint8Array) {
@@ -209,6 +244,19 @@ function sendKey(noteOn: boolean, note: number, vel = 0.85) {
 const ctrlSendTimers = new Map<number, number>();
 const ctrlPendingVals = new Map<number, number>();
 const ctrlLastSentAt = new Map<number, number>();
+const activeDragCtrls = new Set<number>();
+const localGraceUntil = new Map<number, number>();
+const encPendingDeltas = new Map<number, number>();
+const encTimers = new Map<number, number>();
+
+function sendCtrlWire(ctrlId: number, value: number) {
+  const buf = new ArrayBuffer(7);
+  const dv = new DataView(buf);
+  dv.setUint8(0, 0x04);
+  dv.setUint16(1, ctrlId, true);
+  dv.setFloat32(3, value, true);
+  sendBin(new Uint8Array(buf));
+}
 
 function flushCtrl(ctrlId: number) {
   ctrlSendTimers.delete(ctrlId);
@@ -216,25 +264,51 @@ function flushCtrl(ctrlId: number) {
   if (v === undefined) return;
   ctrlPendingVals.delete(ctrlId);
   ctrlLastSentAt.set(ctrlId, performance.now());
-  const buf = new ArrayBuffer(7);
-  const dv = new DataView(buf);
-  dv.setUint8(0, 0x04);
-  dv.setUint16(1, ctrlId, true);
-  dv.setFloat32(3, v, true);
-  sendBin(new Uint8Array(buf));
+  sendCtrlWire(ctrlId, v);
 }
 
+/* Continuous controls (knobs/sliders): 25 ms coalesced throttle + trailing flush + 150 ms echo grace */
 function sendCtrl(ctrlId: number, value: number) {
+  localGraceUntil.set(ctrlId, performance.now() + 150);
   ctrlPendingVals.set(ctrlId, value);
   const now = performance.now();
   const last = ctrlLastSentAt.get(ctrlId) ?? 0;
-  if (now - last >= 33) {
+  if (now - last >= 25) {
     const t = ctrlSendTimers.get(ctrlId);
     if (t !== undefined) clearTimeout(t);
     flushCtrl(ctrlId);
   } else if (!ctrlSendTimers.has(ctrlId)) {
-    ctrlSendTimers.set(ctrlId, window.setTimeout(() => flushCtrl(ctrlId), 33 - (now - last)));
+    ctrlSendTimers.set(ctrlId, window.setTimeout(() => flushCtrl(ctrlId), 25 - (now - last)));
   }
+}
+
+/* Discrete edges (buttons/switches/pads): immediate unthrottled send — zero dropped fast taps! */
+function sendCtrlImmediate(ctrlId: number, value: number) {
+  localGraceUntil.set(ctrlId, performance.now() + 150);
+  const t = ctrlSendTimers.get(ctrlId);
+  if (t !== undefined) { clearTimeout(t); ctrlSendTimers.delete(ctrlId); }
+  ctrlPendingVals.delete(ctrlId);
+  ctrlLastSentAt.set(ctrlId, performance.now());
+  sendCtrlWire(ctrlId, value);
+}
+
+/* Relative encoders: accumulate deltas within 20 ms window so fast spins never drop clicks! */
+function sendEncoderDelta(ctrlId: number, delta: number) {
+  encPendingDeltas.set(ctrlId, (encPendingDeltas.get(ctrlId) ?? 0) + delta);
+  if (!encTimers.has(ctrlId)) {
+    encTimers.set(ctrlId, window.setTimeout(() => {
+      encTimers.delete(ctrlId);
+      const sum = encPendingDeltas.get(ctrlId) ?? 0;
+      encPendingDeltas.delete(ctrlId);
+      if (sum !== 0) sendCtrlWire(ctrlId, sum);
+    }, 20));
+  }
+}
+
+function applyRemoteCtrl(ctrlId: number, value: number) {
+  if (activeDragCtrls.has(ctrlId)) return;
+  if (performance.now() < (localGraceUntil.get(ctrlId) ?? 0)) return;
+  ctrlUpdaters.get(ctrlId)?.(value);
 }
 
 function sendTouch(pointerId: number, pressed: boolean, x: number, y: number, pressure = 1.0) {
@@ -368,6 +442,7 @@ function buildKnob(c: CtrlDef, box: HTMLElement) {
   svg.onpointerdown = (e) => {
     e.preventDefault();
     svg.setPointerCapture(e.pointerId);
+    activeDragCtrls.add(c.id);
     dragStartY = e.clientY;
     dragStartVal = val;
   };
@@ -375,11 +450,19 @@ function buildKnob(c: CtrlDef, box: HTMLElement) {
     if (!svg.hasPointerCapture(e.pointerId)) return;
     const dy = dragStartY - e.clientY;
     const next = Math.max(0, Math.min(1, dragStartVal + dy / 140));
-    if (Math.abs(next - val) >= 0.005) {
+    if (Math.abs(next - val) >= 0.004) {
       applyVisual(next);
       sendCtrl(c.id, val);
     }
   };
+  const endKnobDrag = () => {
+    if (activeDragCtrls.delete(c.id)) {
+      localGraceUntil.set(c.id, performance.now() + 150);
+      flushCtrl(c.id);
+    }
+  };
+  svg.onpointerup = endKnobDrag;
+  svg.onpointercancel = endKnobDrag;
   svg.onwheel = (e) => {
     e.preventDefault();
     const step = e.deltaY < 0 ? 0.03 : -0.03;
@@ -388,7 +471,7 @@ function buildKnob(c: CtrlDef, box: HTMLElement) {
   };
   svg.ondblclick = () => {
     applyVisual(defVal);
-    sendCtrl(c.id, val);
+    sendCtrlImmediate(c.id, val);
   };
 
   box.classList.add('ctrl-knob');
@@ -410,6 +493,16 @@ function buildSlider(c: CtrlDef, box: HTMLElement) {
   inp.max = '1';
   inp.step = '0.01';
   inp.value = String(initVal);
+  inp.onpointerdown = () => activeDragCtrls.add(c.id);
+  const endSlider = () => {
+    if (activeDragCtrls.delete(c.id)) {
+      localGraceUntil.set(c.id, performance.now() + 150);
+      flushCtrl(c.id);
+    }
+  };
+  inp.onpointerup = endSlider;
+  inp.onpointercancel = endSlider;
+  inp.onchange = endSlider;
   inp.oninput = () => {
     const v = parseFloat(inp.value);
     valSpan.textContent = `${Math.round(v * 100)}%`;
@@ -447,7 +540,7 @@ function buildSwitch(c: CtrlDef, box: HTMLElement) {
 
   sw.onclick = () => {
     applyVisual(on ? 0 : 1);
-    sendCtrl(c.id, on ? 1.0 : 0.0);
+    sendCtrlImmediate(c.id, on ? 1.0 : 0.0);
   };
 
   box.classList.add('ctrl-center');
@@ -468,13 +561,13 @@ function buildButton(c: CtrlDef, box: HTMLElement) {
     e.preventDefault();
     btn.classList.add('active');
     if (c.note !== undefined && c.note >= 0) sendKey(true, c.note, 0.9);
-    else sendCtrl(c.id, 1.0);
+    else sendCtrlImmediate(c.id, 1.0);
   };
   btn.onpointerup = btn.onpointerleave = () => {
     if (btn.classList.contains('active')) {
       btn.classList.remove('active');
       if (c.note !== undefined && c.note >= 0) sendKey(false, c.note, 0);
-      else sendCtrl(c.id, 0.0);
+      else sendCtrlImmediate(c.id, 0.0);
     }
   };
 
@@ -498,13 +591,13 @@ function buildPad(c: CtrlDef, box: HTMLElement) {
     const vel = 0.35 + normY * 0.65;
     pad.classList.add('active');
     if (c.note !== undefined && c.note >= 0) sendKey(true, c.note, vel);
-    else sendCtrl(c.id, vel);
+    else sendCtrlImmediate(c.id, vel);
   };
   pad.onpointerup = pad.onpointerleave = () => {
     if (pad.classList.contains('active')) {
       pad.classList.remove('active');
       if (c.note !== undefined && c.note >= 0) sendKey(false, c.note, 0);
-      else sendCtrl(c.id, 0.0);
+      else sendCtrlImmediate(c.id, 0.0);
     }
   };
 
@@ -527,7 +620,7 @@ function buildEncoder(c: CtrlDef, box: HTMLElement) {
   const step = (delta: number) => {
     angle = (angle + delta * 24) % 360;
     dial.style.transform = `rotate(${angle}deg)`;
-    sendCtrl(c.id, delta);
+    sendEncoderDelta(c.id, delta);
   };
 
   let accY = 0;
@@ -575,8 +668,19 @@ function buildLed(c: CtrlDef, box: HTMLElement) {
   ctrlUpdaters.set(c.id, apply);
 }
 
+let lastSchemaSig = '';
+
 function renderControls(defs: CtrlDef[], title?: string) {
   if (title) panelTitle.textContent = title;
+  /* Preserve DOM in-place on reconnect when control layout is unchanged (zero flicker / drag loss!) */
+  const sig = `${title || ''}|${defs.map((c) => `${c.id}:${c.w || c.t}:${c.l}`).join(',')}`;
+  if (sig === lastSchemaSig && ctrlUpdaters.size > 0) {
+    for (const c of defs) {
+      if (typeof c.v === 'number') applyRemoteCtrl(c.id, c.v);
+    }
+    return;
+  }
+  lastSchemaSig = sig;
   controlsEl.innerHTML = '';
   ctrlUpdaters.clear();
 
@@ -700,10 +804,15 @@ function connectWs() {
           midiBadge.textContent = msg.midi_ok ? `MIDI: ${msg.midi_dev}` : 'MIDI: none';
           pkL.style.width = `${Math.min(100, msg.pk_l * 100)}%`;
           pkR.style.width = `${Math.min(100, msg.pk_r * 100)}%`;
+          const isPhys = msg.disp_phys === 1;
+          if (isPhys !== physDisplayActive) {
+            physDisplayActive = isPhys;
+            if (isPhys) drawPhysicalDisplayBanner();
+          }
         } else if (msg.type === 'schema' && Array.isArray(msg.controls)) {
           renderControls(msg.controls, msg.name || 'Control Surface');
         } else if (msg.type === 'ctrl') {
-          ctrlUpdaters.get(msg.id)?.(msg.v);
+          applyRemoteCtrl(msg.id, msg.v);
         } else if (msg.type === 'leds' && Array.isArray(msg.m)) {
           for (const pair of msg.m) {
             if (Array.isArray(pair) && pair.length >= 2) {
@@ -714,8 +823,20 @@ function connectWs() {
       } catch { /* ignore */ }
     } else if (ev.data instanceof ArrayBuffer) {
       const dv = new DataView(ev.data);
-      if (dv.getUint8(0) === 0x02) {
+      const mtype = dv.getUint8(0);
+      if (mtype === 0x02) {
+        if (physDisplayActive) physDisplayActive = false;
         applyFbRect(dv);
+      } else if (mtype === 0x0f && dv.byteLength >= 5) {
+        /* Binary CTRL_BATCH: [0x0F][count:u16][res:u16] + count * ([id:u16][val:f32]) */
+        const count = dv.getUint16(1, true);
+        let off = 5;
+        for (let i = 0; i < count && off + 6 <= dv.byteLength; i++) {
+          const cid = dv.getUint16(off, true);
+          const val = dv.getFloat32(off + 2, true);
+          off += 6;
+          applyRemoteCtrl(cid, val);
+        }
       }
     }
   };
@@ -772,6 +893,19 @@ webMidiBtn.onclick = async () => {
   try {
     const access = await nav.requestMIDIAccess();
     let count = 0;
+    const ccTimers = new Map<number, number>();
+    const ccPending = new Map<number, { ch: number; val: number }>();
+    const flushWebMidiCc = (cc: number) => {
+      ccTimers.delete(cc);
+      const item = ccPending.get(cc);
+      if (!item) return;
+      ccPending.delete(cc);
+      const buf = new ArrayBuffer(9);
+      const dv = new DataView(buf);
+      dv.setUint8(0, 0x05); dv.setUint8(1, 3); dv.setUint8(2, item.ch);
+      dv.setUint16(3, cc, true); dv.setFloat32(5, item.val, true);
+      sendBin(new Uint8Array(buf));
+    };
     const bindInput = (inp: any) => {
       count++;
       inp.onmidimessage = (m: { data: Uint8Array }) => {
@@ -781,11 +915,10 @@ webMidiBtn.onclick = async () => {
         if (cmd === 0x90 && d2 > 0) sendKey(true, d1, d2 / 127);
         else if (cmd === 0x80 || (cmd === 0x90 && d2 === 0)) sendKey(false, d1, 0);
         else if (cmd === 0xb0) {
-          const buf = new ArrayBuffer(9);
-          const dv = new DataView(buf);
-          dv.setUint8(0, 0x05); dv.setUint8(1, 3); dv.setUint8(2, ch);
-          dv.setUint16(3, d1, true); dv.setFloat32(5, d2 / 127, true);
-          sendBin(new Uint8Array(buf));
+          ccPending.set(d1, { ch, val: d2 / 127 });
+          if (!ccTimers.has(d1)) {
+            ccTimers.set(d1, window.setTimeout(() => flushWebMidiCc(d1), 25));
+          }
         }
       };
     };

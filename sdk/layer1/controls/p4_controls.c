@@ -1,6 +1,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4_sdio_link.h"
+#include "es8311_codec.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
 
@@ -24,8 +26,13 @@ typedef struct {
     bool    hw_pad_active;
 } ctrl_slot_t;
 
+#define P4_CTRL_ID_LUT_SIZE 512
+
 static ctrl_slot_t s_slots[P4_MAX_CONTROLS];
 static size_t s_count = 0;
+static int16_t s_id_lut[P4_CTRL_ID_LUT_SIZE];   /* O(1) id -> slot index (-1 = unmapped) */
+static int16_t s_cc_lut[128];                   /* O(1) CC -> slot index (-1 = none, -2 = multi) */
+static int16_t s_cc_msb_raw[32];                /* Optional 14-bit CC MSB cache (-1 = unused) */
 static char s_synth_name[48] = "P4-1 Synth";
 static char s_layout_mode[24] = "layer1_dynamic";
 static p4_ctrl_change_cb_t s_cb = NULL;
@@ -34,8 +41,73 @@ static bool s_hw_scanner_started = false;
 static volatile bool s_leds_dirty = false;
 static adc_oneshot_unit_handle_t s_adc1 = NULL;
 
-static int find_slot(uint16_t id)
+/* Dual MCP23017 I2C expander cache for P4-One hardware console (0x20..0x27, up to 4 chips) */
+#define P4_MCP_MAX_CHIPS 4
+typedef struct {
+    uint8_t addr;
+    i2c_master_dev_handle_t dev;
+    uint16_t gpio_state;
+    bool ok;
+} mcp23017_chip_t;
+
+static mcp23017_chip_t s_mcp_chips[P4_MCP_MAX_CHIPS];
+static int s_mcp_count = 0;
+
+static int mcp23017_ensure_chip(uint8_t addr)
 {
+    if (addr < 0x20 || addr > 0x27) addr = 0x20;
+    for (int i = 0; i < s_mcp_count; i++) {
+        if (s_mcp_chips[i].addr == addr) return i;
+    }
+    if (s_mcp_count >= P4_MCP_MAX_CHIPS) return -1;
+    i2c_master_bus_handle_t bus = p4_board_get_i2c_bus();
+    if (!bus) return -1;
+    i2c_device_config_t dcfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = addr,
+        .scl_speed_hz = 400000,
+    };
+    i2c_master_dev_handle_t dev = NULL;
+    if (i2c_master_bus_add_device(bus, &dcfg, &dev) != ESP_OK) return -1;
+    /* Configure all 16 pins as inputs with 100k internal pull-ups enabled (IODIRA/B=0xFF, GPPUA/B=0xFF) */
+    uint8_t iodir[3] = { 0x00, 0xFF, 0xFF };
+    uint8_t gppu[3]  = { 0x0C, 0xFF, 0xFF };
+    bool ok = (i2c_master_transmit(dev, iodir, sizeof(iodir), 20) == ESP_OK) &&
+              (i2c_master_transmit(dev, gppu,  sizeof(gppu),  20) == ESP_OK);
+    int idx = s_mcp_count++;
+    s_mcp_chips[idx] = (mcp23017_chip_t){ .addr = addr, .dev = dev, .gpio_state = 0xFFFF, .ok = ok };
+    ESP_LOGI(TAG, "MCP23017 @ 0x%02X %s", addr, ok ? "initialized (16-bit input+pullup)" : "not responding");
+    return idx;
+}
+
+static void mcp23017_poll_all(void)
+{
+    uint8_t reg = 0x12; /* GPIOA (followed sequentially by GPIOB at 0x13) */
+    for (int i = 0; i < s_mcp_count; i++) {
+        if (!s_mcp_chips[i].dev || !s_mcp_chips[i].ok) continue;
+        uint8_t ab[2] = { 0xFF, 0xFF };
+        if (i2c_master_transmit_receive(s_mcp_chips[i].dev, &reg, 1, ab, 2, 10) == ESP_OK) {
+            s_mcp_chips[i].gpio_state = (uint16_t)ab[0] | ((uint16_t)ab[1] << 8);
+        }
+    }
+}
+
+static inline uint8_t mcp23017_get_bit(uint8_t addr, int8_t pin)
+{
+    if (pin < 0 || pin > 15) return 1;
+    for (int i = 0; i < s_mcp_count; i++) {
+        if (s_mcp_chips[i].addr == addr) {
+            return (uint8_t)((s_mcp_chips[i].gpio_state >> pin) & 1U);
+        }
+    }
+    return 1;
+}
+
+static inline int find_slot(uint16_t id)
+{
+    if (id < P4_CTRL_ID_LUT_SIZE) {
+        return (int)s_id_lut[id];
+    }
     for (size_t i = 0; i < s_count; i++) {
         if (s_slots[i].desc.id == id) return (int)i;
     }
@@ -85,6 +157,9 @@ esp_err_t p4_controls_init(const char *synth_name, const char *layout_mode)
 {
     memset(s_slots, 0, sizeof(s_slots));
     s_count = 0;
+    for (int i = 0; i < P4_CTRL_ID_LUT_SIZE; i++) s_id_lut[i] = -1;
+    for (int i = 0; i < 128; i++) s_cc_lut[i] = -1;
+    for (int i = 0; i < 32; i++)  s_cc_msb_raw[i] = -1;
     if (synth_name) snprintf(s_synth_name, sizeof(s_synth_name), "%.47s", synth_name);
     if (layout_mode) snprintf(s_layout_mode, sizeof(s_layout_mode), "%.23s", layout_mode);
     ESP_LOGI(TAG, "Control Surface initialized (synth='%s', mode='%s')", s_synth_name, s_layout_mode);
@@ -115,6 +190,8 @@ static void init_hw_pin(const p4_hw_binding_t *hw)
             .intr_type = GPIO_INTR_DISABLE,
         };
         gpio_config(&io);
+    } else if (hw->type == P4_HW_MCP23017_BTN || hw->type == P4_HW_MCP23017_ENC) {
+        mcp23017_ensure_chip(hw->mux_addr ? hw->mux_addr : 0x20);
     } else if ((hw->type == P4_HW_ADC || hw->type == P4_HW_FSR_PAD) && hw->adc_channel >= 0) {
         if (!s_adc1) {
             adc_oneshot_unit_init_cfg_t init_cfg = {
@@ -152,10 +229,17 @@ esp_err_t p4_ctrl_register(const p4_ctrl_desc_t *desc)
     if (!desc || s_count >= P4_MAX_CONTROLS) {
         return ESP_ERR_NO_MEM;
     }
-    ctrl_slot_t *slot = &s_slots[s_count++];
+    int16_t idx = (int16_t)s_count++;
+    ctrl_slot_t *slot = &s_slots[idx];
     memset(slot, 0, sizeof(*slot));
     slot->desc = *desc;
     slot->value = desc->def;
+    if (desc->id < P4_CTRL_ID_LUT_SIZE) {
+        s_id_lut[desc->id] = idx;
+    }
+    if (desc->midi_cc >= 0 && desc->midi_cc < 128) {
+        s_cc_lut[desc->midi_cc] = (s_cc_lut[desc->midi_cc] == -1) ? idx : -2;
+    }
     init_hw_pin(&desc->hw);
     return ESP_OK;
 }
@@ -175,6 +259,11 @@ void p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src)
     if (slot->desc.type != P4_CTRL_ENCODER) {
         if (value < 0.0f) value = 0.0f;
         if (value > 1.0f) value = 1.0f;
+        /* Suppress redundant duplicate updates (eliminates MIDI/ADC jitter flooding DSP & SDIO) */
+        if ((slot->desc.type == P4_CTRL_POT || slot->desc.type == P4_CTRL_FADER) &&
+            fabsf(value - slot->value) < 1e-4f && value > 0.0f && value < 1.0f) {
+            return;
+        }
     }
     slot->value = value;
 
@@ -192,8 +281,8 @@ void p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src)
         s_cb(id, value, src, s_cb_ctx);
     }
 
-    /* Bidirectional sync: mirror physical hardware & USB-MIDI changes to Web UI */
-    if ((src == P4_CTRL_SRC_HARDWARE || src == P4_CTRL_SRC_USB_MIDI) && p4_sdio_link_is_online()) {
+    /* Single source of truth for bidirectional sync: mirror HW, USB-MIDI & internal preset changes to Web UI */
+    if (src != P4_CTRL_SRC_WEBUI && p4_sdio_link_is_online()) {
         p4_sdio_link_send_ctrl(id, value);
     }
 }
@@ -219,9 +308,29 @@ void p4_ctrl_set_led(uint16_t id, uint8_t level)
 
 void p4_controls_handle_midi_cc(uint8_t cc, float norm_val)
 {
-    for (size_t i = 0; i < s_count; i++) {
-        if (s_slots[i].desc.midi_cc == (int16_t)cc) {
-            p4_ctrl_set_value(s_slots[i].desc.id, norm_val, P4_CTRL_SRC_USB_MIDI);
+    if (cc >= 128) return;
+
+    /* Support 14-bit MIDI CC pairs (MSB 0..31 + LSB 32..63) when LSB is unbound */
+    if (cc < 32) {
+        s_cc_msb_raw[cc] = (int16_t)(norm_val * 127.0f + 0.5f);
+    } else if (cc < 64 && s_cc_lut[cc] == -1 && s_cc_msb_raw[cc - 32] >= 0) {
+        uint8_t msb_cc = (uint8_t)(cc - 32);
+        int16_t lsb = (int16_t)(norm_val * 127.0f + 0.5f);
+        int16_t val14 = (int16_t)((s_cc_msb_raw[msb_cc] << 7) | (lsb & 0x7F));
+        norm_val = (float)val14 * (1.0f / 16383.0f);
+        cc = msb_cc;
+    }
+
+    int16_t idx = s_cc_lut[cc];
+    if (idx >= 0) {
+        p4_ctrl_set_value(s_slots[idx].desc.id, norm_val, P4_CTRL_SRC_USB_MIDI);
+        return;
+    }
+    if (idx == -2) {
+        for (size_t i = 0; i < s_count; i++) {
+            if (s_slots[i].desc.midi_cc == (int16_t)cc) {
+                p4_ctrl_set_value(s_slots[i].desc.id, norm_val, P4_CTRL_SRC_USB_MIDI);
+            }
         }
     }
 }
@@ -233,12 +342,41 @@ static void hw_scanner_task(void *arg)
     static const int8_t quad_lut[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
 
     while (1) {
+        if (s_mcp_count > 0) {
+            mcp23017_poll_all();
+        }
         for (size_t i = 0; i < s_count; i++) {
             ctrl_slot_t *s = &s_slots[i];
             const p4_hw_binding_t *hw = &s->desc.hw;
             if (hw->type == P4_HW_NONE) continue;
 
-            if (hw->type == P4_HW_GPIO_BTN && hw->gpio_a >= 0) {
+            if (hw->type == P4_HW_MCP23017_BTN && hw->gpio_a >= 0) {
+                uint8_t addr = hw->mux_addr ? hw->mux_addr : 0x20;
+                uint8_t pressed = (mcp23017_get_bit(addr, hw->gpio_a) == 0) ? 1 : 0;
+                if (pressed != s->hw_last_state) {
+                    if (++s->hw_debounce >= 2) {
+                        s->hw_last_state = pressed;
+                        s->hw_debounce = 0;
+                        if (s->desc.toggle) {
+                            if (pressed) p4_ctrl_set_value(s->desc.id, s->value > 0.5f ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
+                        } else {
+                            p4_ctrl_set_value(s->desc.id, (float)pressed, P4_CTRL_SRC_HARDWARE);
+                        }
+                    }
+                } else {
+                    s->hw_debounce = 0;
+                }
+            } else if (hw->type == P4_HW_MCP23017_ENC && hw->gpio_a >= 0 && hw->gpio_b >= 0) {
+                uint8_t addr = hw->mux_addr ? hw->mux_addr : 0x20;
+                uint8_t ab = (uint8_t)((mcp23017_get_bit(addr, hw->gpio_a) << 1) |
+                                        mcp23017_get_bit(addr, hw->gpio_b));
+                uint8_t trans = ((s->hw_last_state & 0x03) << 2) | ab;
+                int8_t delta = quad_lut[trans];
+                s->hw_last_state = ab;
+                if (delta != 0) {
+                    p4_ctrl_set_value(s->desc.id, (float)delta, P4_CTRL_SRC_HARDWARE);
+                }
+            } else if (hw->type == P4_HW_GPIO_BTN && hw->gpio_a >= 0) {
                 uint8_t pressed = (gpio_get_level((gpio_num_t)hw->gpio_a) == 0) ? 1 : 0;
                 if (pressed != s->hw_last_state) {
                     if (++s->hw_debounce >= 3) {

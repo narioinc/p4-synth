@@ -4,6 +4,7 @@ idf_component_register(
         "audio/es8311_codec.c"
         "audio/p4_audio.c"
         "dsp/p4_dsp_poly.c"
+        "dsp/p4_fastmath.c"
         "dsp/p4_fx.c"
         "dsp/p4_modmatrix.c"
         "dsp/p4_wavetable.c"
@@ -49,12 +50,15 @@ idf_component_register(
         esp_driver_spi
         esp_adc
         esp_lcd
+        esp_driver_ppa
         esp_driver_sdmmc
         sdmmc
         fatfs
         app_update
         esp_timer
         esp_hal_usb
+        esp_hw_support
+        esp_mm
         espressif__esp-dsp
         espressif__usb
         espressif__esp_serial_slave_link

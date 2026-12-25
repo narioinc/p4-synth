@@ -1,7 +1,9 @@
 #include "p4synth/p4_touch.h"
+#include "p4synth/p4_display.h"
 
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -18,6 +20,11 @@ typedef struct {
     int16_t  y;
     int16_t  start_x;
     int16_t  start_y;
+    float    fx;         /* 1-Euro filtered X */
+    float    fy;         /* 1-Euro filtered Y */
+    float    dx_hat;     /* 1-Euro filtered dX/dt */
+    float    dy_hat;     /* 1-Euro filtered dY/dt */
+    uint32_t last_ms;
     uint32_t down_ms;
     bool     long_fired;
     bool     moved_past_slop;
@@ -130,6 +137,11 @@ static void process_point_locked(p4_touch_source_type_t src,
         sl->active = true;
         sl->x = sl->start_x = x;
         sl->y = sl->start_y = y;
+        sl->fx = (float)x;
+        sl->fy = (float)y;
+        sl->dx_hat = 0.0f;
+        sl->dy_hat = 0.0f;
+        sl->last_ms = t_ms;
         sl->down_ms = t_ms;
         sl->long_fired = false;
         sl->moved_past_slop = false;
@@ -148,22 +160,53 @@ static void process_point_locked(p4_touch_source_type_t src,
             };
         }
     } else if (pressed && sl->active) {
-        int16_t dx = x - sl->x;
-        int16_t dy = y - sl->y;
-        int16_t sx_diff = x - sl->start_x;
-        int16_t sy_diff = y - sl->start_y;
+        /* 1-Euro adaptive low-pass filter: rock-solid when finger holds still, zero lag on fast sweeps */
+        float dt = (float)(t_ms - sl->last_ms) * 0.001f;
+        if (dt < 0.004f) dt = 0.008f;
+        if (dt > 0.100f) dt = 0.100f;
+        sl->last_ms = t_ms;
+
+        const float d_cutoff = 1.0f;
+        const float min_cutoff = 1.8f;
+        const float beta = 0.045f;
+        const float two_pi = 6.2831853f;
+        float alpha_d = 1.0f / (1.0f + (1.0f / (two_pi * d_cutoff * dt)));
+
+        float edx = ((float)x - sl->fx) / dt;
+        float edy = ((float)y - sl->fy) / dt;
+        sl->dx_hat += alpha_d * (edx - sl->dx_hat);
+        sl->dy_hat += alpha_d * (edy - sl->dy_hat);
+
+        float cx = min_cutoff + beta * fabsf(sl->dx_hat);
+        float cy = min_cutoff + beta * fabsf(sl->dy_hat);
+        float ax = 1.0f / (1.0f + (1.0f / (two_pi * cx * dt)));
+        float ay = 1.0f / (1.0f + (1.0f / (two_pi * cy * dt)));
+        sl->fx += ax * ((float)x - sl->fx);
+        sl->fy += ay * ((float)y - sl->fy);
+
+        int16_t filt_x = (int16_t)(sl->fx + 0.5f);
+        int16_t filt_y = (int16_t)(sl->fy + 0.5f);
+        if (filt_x < 0) filt_x = 0;
+        if (filt_x >= (int16_t)s_cfg.screen_w) filt_x = (int16_t)s_cfg.screen_w - 1;
+        if (filt_y < 0) filt_y = 0;
+        if (filt_y >= (int16_t)s_cfg.screen_h) filt_y = (int16_t)s_cfg.screen_h - 1;
+
+        int16_t dx = filt_x - sl->x;
+        int16_t dy = filt_y - sl->y;
+        int16_t sx_diff = filt_x - sl->start_x;
+        int16_t sy_diff = filt_y - sl->start_y;
         if (abs(sx_diff) > s_cfg.tap_slop_px || abs(sy_diff) > s_cfg.tap_slop_px) {
             sl->moved_past_slop = true;
         }
         if (abs(dx) >= s_cfg.move_threshold_px || abs(dy) >= s_cfg.move_threshold_px) {
-            sl->x = x;
-            sl->y = y;
+            sl->x = filt_x;
+            sl->y = filt_y;
             if (*out_count < max_evs) {
                 out_evs[(*out_count)++] = (p4_touch_event_t){
                     .type = P4_TOUCH_MOVE,
                     .source = src,
                     .pointer_id = id,
-                    .x = x, .y = y,
+                    .x = filt_x, .y = filt_y,
                     .dx = dx, .dy = dy,
                     .start_x = sl->start_x, .start_y = sl->start_y,
                     .pressure = pressure > 0.0f ? pressure : 1.0f,
@@ -230,6 +273,15 @@ esp_err_t p4_touch_init(const p4_touch_config_t *cfg)
         s_cfg = *cfg;
     } else {
         p4_touch_config_t def = P4_TOUCH_CONFIG_DEFAULT();
+        if (p4_display_width() > 0 && p4_display_height() > 0) {
+            def.screen_w = p4_display_width();
+            def.screen_h = p4_display_height();
+            /* Scale slop slightly for HD 1280x720 screens */
+            if (def.screen_w >= 800) {
+                def.move_threshold_px = 4;
+                def.tap_slop_px = 28;
+            }
+        }
         s_cfg = def;
     }
     p4_touch_calibration_t cal = P4_TOUCH_CALIB_DEFAULT(s_cfg.screen_w, s_cfg.screen_h);
@@ -353,18 +405,25 @@ static void touch_poller_task(void *arg)
     p4_touch_raw_point_t pts[P4_TOUCH_MAX_POINTS];
     while (1) {
         uint32_t t = now_ms();
+        bool any_active = false;
+        for (size_t i = 0; i < P4_TOUCH_MAX_POINTS; i++) {
+            if (s_slots[i].active) { any_active = true; break; }
+        }
         for (size_t i = 0; i < s_num_sources; i++) {
             touch_source_entry_t *e = &s_sources[i];
-            if ((t - e->last_poll_ms) >= e->desc.poll_ms) {
+            /* Adaptive polling: 8 ms (125 Hz) while finger is down, 32 ms (~31 Hz) while idle */
+            uint32_t eff_poll = any_active ? e->desc.poll_ms : (e->desc.poll_ms < 32 ? 32 : e->desc.poll_ms);
+            if ((t - e->last_poll_ms) >= eff_poll) {
                 e->last_poll_ms = t;
                 size_t n = e->desc.poll_fn(pts, P4_TOUCH_MAX_POINTS, e->desc.user_ctx);
                 if (n > P4_TOUCH_MAX_POINTS) n = P4_TOUCH_MAX_POINTS;
+                if (n > 0) any_active = true;
                 inject_raw_with_calib(e->desc.type,
                                       e->desc.use_calib ? &e->desc.calib : NULL,
                                       pts, n);
             }
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
+        vTaskDelay(pdMS_TO_TICKS(any_active ? 8 : 24));
     }
 }
 

@@ -37,7 +37,12 @@ typedef enum {
     P4_LINK_MSG_SLOT_SWITCH = 0x0C, /* C6 -> P4: uint8_t target slot_idx (0..2) */
     P4_LINK_MSG_P4_OTA      = 0x0D, /* C6 -> P4: p4_link_ota_hdr_t + firmware chunk */
     P4_LINK_MSG_P4_OTA_ACK  = 0x0E, /* P4 -> C6: p4_link_ota_ack_t per-chunk flow control */
+    P4_LINK_MSG_CTRL_BATCH  = 0x0F, /* P4 -> C6: p4_link_ctrl_batch_hdr_t + N * p4_link_ctrl_item_t */
+    P4_LINK_MSG_CLIENT_STATE= 0x10, /* C6 -> P4: uint8_t ws_client_count (0 = pause virtual FB) */
+    P4_LINK_MSG_NET_MIDI    = 0x11, /* C6 -> P4: p4_link_net_midi_hdr_t + raw OSC / RTP-MIDI / BLE-MIDI */
 } p4_link_msg_type_t;
+
+#define P4_FB_FLAG_FRAME_END  0x01  /* Set in p4_link_fb_rect_hdr_t.reserved on final stripe of frame */
 
 typedef struct __attribute__((packed)) {
     uint8_t  magic0;
@@ -58,7 +63,7 @@ typedef struct __attribute__((packed)) {
     uint16_t fb_width;
     uint16_t fb_height;
     uint8_t  midi_connected;
-    uint8_t  reserved;
+    uint8_t  disp_physical;  /* 1 = physical display active (WS virtual display stopped), 0 = virtual */
     uint32_t midi_rx_packets;
     char     midi_device[48];
 } p4_link_telemetry_t;
@@ -77,6 +82,16 @@ typedef struct __attribute__((packed)) {
     uint16_t reserved;
     float    value;
 } p4_link_ctrl_set_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t ctrl_id;
+    float    value;
+} p4_link_ctrl_item_t;
+
+typedef struct __attribute__((packed)) {
+    uint16_t count;
+    uint16_t reserved;
+} p4_link_ctrl_batch_hdr_t;
 
 typedef struct __attribute__((packed)) {
     uint8_t  type;     /* 1 = NOTE_ON, 2 = NOTE_OFF, 3 = CC, 4 = PITCH_BEND */
@@ -112,6 +127,17 @@ typedef struct __attribute__((packed)) {
     uint16_t seq;
     uint32_t total_size;
 } p4_link_ota_hdr_t;
+
+typedef enum {
+    P4_NET_MIDI_PROTO_OSC = 1,
+    P4_NET_MIDI_PROTO_RTP = 2,
+    P4_NET_MIDI_PROTO_BLE = 3,
+} p4_net_midi_proto_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t proto;    /* p4_net_midi_proto_t */
+    uint8_t reserved;
+} p4_link_net_midi_hdr_t;
 
 typedef struct __attribute__((packed)) {
     uint16_t seq;

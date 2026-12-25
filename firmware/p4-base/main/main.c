@@ -20,35 +20,16 @@ static const char *TAG = "p4_nova_main";
 
 static void on_ctrl_changed(uint16_t id, float value, p4_ctrl_source_t src, void *ctx)
 {
+    (void)src;
     (void)ctx;
     nova_engine_handle_ctrl(id, value);
-    if (src != P4_CTRL_SRC_WEBUI) {
-        p4_sdio_link_send_ctrl(id, value);
-    }
+    /* Bidirectional WebUI sync is handled centrally once by p4_controls.c (no double-send!) */
 }
 
 static void on_touch_event(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
-    if (ev->type == P4_TOUCH_TAP) {
-        ESP_LOGI(TAG, "Touch TAP (%d,%d) src=%d", ev->x, ev->y, (int)ev->source);
-        if (ev->y < 26) {
-            /* Header bar: left cycles page, center toggles PLAY */
-            if (ev->x < 105) {
-                static int pg = 0;
-                pg = (pg + 1) % NOVA_NUM_PAGES;
-                p4_ctrl_set_value((uint16_t)(NOVA_CTRL_PG_MIX + pg), 1.0f, P4_CTRL_SRC_HARDWARE);
-            } else if (ev->x < 155) {
-                p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE);
-            }
-        }
-    } else if (ev->type == P4_TOUCH_MOVE && ev->y >= 26) {
-        /* Kaoss-style XY filter pad on screen drag: X = Cutoff, Y = Resonance */
-        float norm_x = (float)ev->x / 239.0f;
-        float norm_y = 1.0f - (float)(ev->y - 26) / 213.0f;
-        p4_ctrl_set_value(NOVA_CTRL_CUTOFF, norm_x, P4_CTRL_SRC_HARDWARE);
-        p4_ctrl_set_value(NOVA_CTRL_RESO, norm_y, P4_CTRL_SRC_HARDWARE);
-    }
+    nova_ui_handle_touch(ev);
 }
 
 static void on_midi_event(const p4_event_t *evt, const uint8_t raw[4], void *ctx)
@@ -98,8 +79,8 @@ void app_main(void)
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
 
-    /* 1. Initialize 240x240 Virtual Display framebuffer (in 32 MB PSRAM) + Layer 1 Touch */
-    ESP_ERROR_CHECK(p4_display_init(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    /* 1. Initialize Native HD Display (1280x720 on Waveshare 7-DSI-TOUCH-A, or 240x240 WebUI fallback) + 1:1 Touch */
+    ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_gfx_clear(p4_rgb565(8, 12, 22));
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch_event, NULL));
@@ -129,6 +110,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&audio_cfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    nova_engine_load_settings();
 
     /* 6. Bring up Class-Compliant USB-MIDI 1.0 Host (Akai MPK Mini Mk4 on Rev 1.2 hub) */
     p4_usb_midi_config_t midi_cfg = P4_USB_MIDI_CONFIG_DEFAULT();
@@ -147,13 +129,14 @@ void app_main(void)
     uint32_t tick = 0;
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(60)); /* ~16 FPS smooth oscilloscope & sequencer UI; p4_sdio_link harvests @ 30 Hz */
+        vTaskDelay(pdMS_TO_TICKS(33)); /* Smooth 30 FPS oscilloscope & sequencer UI -> double-buffered present! */
         nova_engine_get_snapshot(&snap);
         p4_audio_get_stats(&ast);
         p4_usb_midi_get_status(&mst);
         p4_sd_get_status(&sdt);
 
         nova_ui_render(&snap, &ast, &mst, &sdt);
+        p4_display_present();
 
         if ((++tick % 100U) == 0) {
             ESP_LOGI(TAG, "P4-NOVA cpu=%.2f%% (pk=%.2f%%) xruns=%lu | SD=%s (%d wav, %d drm) | MIDI=%s",

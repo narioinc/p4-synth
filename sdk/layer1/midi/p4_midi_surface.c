@@ -52,21 +52,38 @@ static const p4_midi_profile_t k_profile_generic = {
     .set_oled_text = NULL,
 };
 
+static const p4_midi_profile_t *s_cached_prof = NULL;
+static uint16_t s_cached_vid = 0xFFFF;
+static uint16_t s_cached_pid = 0xFFFF;
+static bool     s_cached_conn = false;
+
 static const p4_midi_profile_t *resolve_active_profile(void)
 {
     p4_usb_midi_status_t st;
     p4_usb_midi_get_status(&st);
+
+    if (s_cached_prof && st.connected == s_cached_conn &&
+        st.vid == s_cached_vid && st.pid == s_cached_pid) {
+        return s_cached_prof;
+    }
+
     const p4_midi_profile_t *fallback = NULL;
+    const p4_midi_profile_t *found = NULL;
 
     for (size_t i = 0; i < s_num_profiles; i++) {
         if (st.connected && s_profiles[i].vid == st.vid && s_profiles[i].pid == st.pid) {
-            return &s_profiles[i];
+            found = &s_profiles[i];
+            break;
         }
         if (s_profiles[i].vid == 0 && s_profiles[i].pid == 0 && !fallback) {
             fallback = &s_profiles[i];
         }
     }
-    return fallback;
+    s_cached_conn = st.connected;
+    s_cached_vid  = st.vid;
+    s_cached_pid  = st.pid;
+    s_cached_prof = found ? found : fallback;
+    return s_cached_prof;
 }
 
 esp_err_t p4_surface_init(p4_surface_cb_t cb, void *user_ctx)

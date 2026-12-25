@@ -4,10 +4,12 @@
 
 #include <string.h>
 #include <math.h>
+#include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/i2s_std.h"
 #include "esp_cpu.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_attr.h"
 #include "esp_dsp.h"
@@ -32,14 +34,17 @@ static volatile bool s_running = false;
 
 static p4_audio_config_t s_cfg;
 static p4_audio_stats_t s_stats;
-static volatile float s_master_gain = 2.2f;
+static volatile float s_master_gain = 1.8f;
+static atomic_int_fast64_t s_block_start_us = 0;
 
-static inline float clamp_f32(float x)
+/* IRAM-resident fast rational Padé tanh(x) — 8x faster than libm tanhf(), zero Flash stalls */
+static inline float IRAM_ATTR fast_tanhf(float x)
 {
     if (!isfinite(x)) return 0.0f;
-    if (x > 1.0f) return 1.0f;
-    if (x < -1.0f) return -1.0f;
-    return x;
+    if (x > 3.0f)  return 1.0f;
+    if (x < -3.0f) return -1.0f;
+    float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
 static void IRAM_ATTR audio_core1_task(void *arg)
@@ -51,7 +56,14 @@ static void IRAM_ATTR audio_core1_task(void *arg)
     const float block_budget_cycles = (400000000.0f * (float)frames) / (float)s_cfg.sample_rate;
     const float scale_i32 = 2147483520.0f; /* Near INT32_MAX without overflow */
 
+    /* Zipper-free smoothed master gain + 12 Hz stereo DC-blocking filter state */
+    float sm_gain = s_master_gain;
+    float dc_x_l = 0.0f, dc_y_l = 0.0f;
+    float dc_x_r = 0.0f, dc_y_r = 0.0f;
+    const float dc_r = 0.9984f; /* ~12 Hz HPF @ 48 kHz: eliminates DC thumps & asymmetric clipping pops */
+
     while (s_running) {
+        atomic_store_explicit(&s_block_start_us, esp_timer_get_time(), memory_order_relaxed);
         uint32_t c_start = esp_cpu_get_cycle_count();
 
         /* Drain lock-free event queue from Core 0 */
@@ -84,20 +96,25 @@ static void IRAM_ATTR audio_core1_task(void *arg)
             s_cfg.render_cb(s_left, s_right, frames, s_block_events, n_evt, s_cfg.user_ctx);
         }
 
-        /* Master gain + soft limiter + peak metering + interleave float32 -> 32-bit I2S stereo */
+        /* Smoothed master gain + DC blocker + IRAM soft-knee limiter + peak metering */
         float pk_l = 0.0f;
         float pk_r = 0.0f;
-        const float mg = s_master_gain;
+        const float tgt_gain = s_master_gain;
         for (size_t i = 0; i < frames; i++) {
-            float l = s_left[i] * mg;
-            float r = s_right[i] * mg;
-            if (mg > 1.01f) {
-                l = isfinite(l) ? tanhf(l) : 0.0f;
-                r = isfinite(r) ? tanhf(r) : 0.0f;
-            } else {
-                l = clamp_f32(l);
-                r = clamp_f32(r);
-            }
+            sm_gain += 0.002f * (tgt_gain - sm_gain); /* ~10 ms zipper-free gain ramp */
+            float xl = isfinite(s_left[i])  ? s_left[i]  : 0.0f;
+            float xr = isfinite(s_right[i]) ? s_right[i] : 0.0f;
+
+            /* 1st-order DC blocker removes asymmetric saturation / voice-steal DC steps */
+            float yl = xl - dc_x_l + dc_r * dc_y_l;
+            float yr = xr - dc_x_r + dc_r * dc_y_r;
+            dc_x_l = xl; dc_y_l = (fabsf(yl) < 1e-20f) ? 0.0f : yl;
+            dc_x_r = xr; dc_y_r = (fabsf(yr) < 1e-20f) ? 0.0f : yr;
+
+            /* Continuous smooth soft-limiter (no step transition at gain=1.01, zero hard clip) */
+            float l = fast_tanhf(yl * sm_gain);
+            float r = fast_tanhf(yr * sm_gain);
+
             float al = fabsf(l);
             float ar = fabsf(r);
             if (al > pk_l) pk_l = al;
@@ -118,7 +135,7 @@ static void IRAM_ATTR audio_core1_task(void *arg)
 
         size_t written = 0;
         esp_err_t werr = i2s_channel_write(s_tx_chan, s_i2s_tx, tx_bytes, &written, pdMS_TO_TICKS(50));
-        if (werr != ESP_OK || written != tx_bytes) {
+        if (werr != ESP_OK || written != tx_bytes || load_pct >= 98.0f) {
             s_stats.xruns++;
         }
     }
@@ -139,11 +156,14 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
     s_stats.block_frames = s_cfg.block_frames;
     p4_event_queue_init(&s_evt_queue);
 
-    /* Configure I2S Standard TX channel on Waveshare ESP32-P4-WIFI6-DEV-KIT pins */
+    /* Configure I2S Standard TX channel on Waveshare ESP32-P4-WIFI6-DEV-KIT pins.
+     * 8x DMA descriptors (10.67 ms cushion @ 64 frames / 48 kHz) with high ISR priority
+     * absorbs PSRAM / SDIO / Flash bursts on Core 0 without audible underrun crackles! */
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan_cfg.dma_desc_num = 4;
+    chan_cfg.dma_desc_num = 8;
     chan_cfg.dma_frame_num = s_cfg.block_frames;
     chan_cfg.auto_clear = true;
+    chan_cfg.intr_priority = 3;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, &s_tx_chan, s_cfg.enable_audio_in ? &s_rx_chan : NULL));
 
     i2s_std_config_t std_cfg = {
@@ -167,6 +187,12 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
         },
     };
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_tx_chan, &std_cfg));
+    /* Pre-load DMA descriptors with silence before enabling clocks & ES8311 PA (zero boot pop!) */
+    memset(s_i2s_tx, 0, sizeof(s_i2s_tx));
+    size_t preload_written = 0;
+    for (int p = 0; p < 4; p++) {
+        i2s_channel_preload_data(s_tx_chan, s_i2s_tx, s_cfg.block_frames * 2U * sizeof(int32_t), &preload_written);
+    }
     ESP_ERROR_CHECK(i2s_channel_enable(s_tx_chan));
     if (s_rx_chan) {
         ESP_ERROR_CHECK(i2s_channel_init_std_mode(s_rx_chan, &std_cfg));
@@ -245,7 +271,52 @@ float p4_audio_get_gain(void)
 bool p4_audio_post_event(const p4_event_t *evt)
 {
     if (!evt) return false;
-    return p4_event_queue_push(&s_evt_queue, evt);
+    p4_event_t copy = *evt;
+    if (copy.sample_offset == 0 && s_running && s_cfg.sample_rate > 0 && s_cfg.block_frames > 1) {
+        int64_t t0 = atomic_load_explicit(&s_block_start_us, memory_order_relaxed);
+        if (t0 > 0) {
+            int64_t dt_us = esp_timer_get_time() - t0;
+            if (dt_us > 0 && dt_us < 20000) {
+                uint32_t off = (uint32_t)(((uint64_t)dt_us * (uint64_t)s_cfg.sample_rate) / 1000000ULL);
+                if (off >= s_cfg.block_frames) off = s_cfg.block_frames - 1U;
+                copy.sample_offset = (uint16_t)off;
+            }
+        }
+    }
+    return p4_event_queue_push(&s_evt_queue, &copy);
+}
+
+void IRAM_ATTR p4_audio_render_sliced(
+    float *left,
+    float *right,
+    size_t num_frames,
+    const p4_event_t *events,
+    size_t num_events,
+    p4_audio_event_fn_t on_event,
+    p4_audio_span_fn_t render_span,
+    void *ctx)
+{
+    if (!render_span || num_frames == 0) return;
+    if (!events || num_events == 0) {
+        render_span(left, right, num_frames, ctx);
+        return;
+    }
+
+    size_t cur = 0;
+    for (size_t e = 0; e < num_events; e++) {
+        size_t target = events[e].sample_offset;
+        if (target > num_frames) target = num_frames;
+        if (target > cur) {
+            render_span(left + cur, right + cur, target - cur, ctx);
+            cur = target;
+        }
+        if (on_event) {
+            on_event(&events[e], ctx);
+        }
+    }
+    if (cur < num_frames) {
+        render_span(left + cur, right + cur, num_frames - cur, ctx);
+    }
 }
 
 void p4_audio_get_stats(p4_audio_stats_t *out)

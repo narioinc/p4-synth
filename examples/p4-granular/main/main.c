@@ -375,7 +375,8 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_sdio_link_start());
 
     while (1) {
-        vTaskDelay(pdMS_TO_TICKS(60));
+        vTaskDelay(pdMS_TO_TICKS(35));
         draw_ui();
+        p4_display_present();
     }
 }

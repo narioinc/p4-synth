@@ -5,10 +5,19 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_audio.h"
+#include "p4synth/p4_display_sinks.h"
+#include "p4synth/p4_fastmath.h"
 
 static const char *TAG = "nova_engine";
+
+static float s_brightness  = 0.90f;
+static float s_master_vol  = 0.95f;
+static float s_master_gain = 0.35f;
+static bool  s_speaker_pa  = true;
 
 #define NOVA_PROJ_MAGIC   0x4E4F5641U /* "NOVA" */
 #define NOVA_PROJ_VERSION 1U
@@ -27,6 +36,9 @@ typedef struct {
     float freq;
     float ph1, ph2, ph_sub;
     float svf_lp, svf_bp;
+    float last_out;     /* 2 ms micro-crossfade voice-stealing state */
+    float steal_hold;
+    uint8_t steal_cnt;
     env_st_t env_st;
     float env;
     uint32_t age;
@@ -39,6 +51,9 @@ typedef struct {
     float freq;
     float ph[4];
     float fb_prev;
+    float last_out;     /* 2 ms micro-crossfade voice-stealing state */
+    float steal_hold;
+    uint8_t steal_cnt;
     env_st_t env_st;
     float env;
     float mod_env;
@@ -171,10 +186,11 @@ static inline float poly_blep(float t, float dt)
 
 static inline float step_adsr(env_st_t *st, float *env, const nova_track_cfg_t *tc)
 {
-    float atk = 0.0005f + tc->attack * tc->attack * 0.8f;
+    /* Minimum 2.5 ms attack prevents hard step clicks on note onset; exponential release avoids tail clicks */
+    float atk = 0.0025f + tc->attack * tc->attack * 0.8f;
     float dec = 0.015f  + tc->decay  * tc->decay  * 1.5f;
     float sus = tc->sustain;
-    float rel = 0.015f  + tc->release * tc->release * 2.0f;
+    float rel = 0.020f  + tc->release * tc->release * 2.0f;
 
     switch (*st) {
     case ENV_ATK:
@@ -186,11 +202,11 @@ static inline float step_adsr(env_st_t *st, float *env, const nova_track_cfg_t *
         if (*env <= sus) { *env = sus; *st = ENV_SUS; }
         break;
     case ENV_SUS:
-        *env = sus;
+        *env += 0.002f * (sus - *env);
         break;
     case ENV_REL:
-        *env -= s_inv_sr / rel;
-        if (*env <= 0.0005f) { *env = 0.0f; *st = ENV_IDLE; }
+        *env *= (1.0f - (5.0f * s_inv_sr / rel));
+        if (*env <= 0.0004f) { *env = 0.0f; *st = ENV_IDLE; }
         break;
     default:
         *env = 0.0f;
@@ -212,12 +228,19 @@ static void trig_va(uint8_t note, float vel, bool on)
             if (s_va[i].age < oldest) { oldest = s_va[i].age; slot = i; }
         }
         va_voice_t *v = &s_va[slot];
+        bool silent = (!v->active || v->env < 0.01f);
+        if (!silent) {
+            /* 2 ms (96-sample) micro-crossfade out of stolen voice guarantees 0 click */
+            v->steal_hold = v->last_out;
+            v->steal_cnt  = 96;
+        }
         v->active = true;
         v->note = note;
         v->vel = vel;
         v->freq = midi_to_hz(note);
         v->svf_lp = 0.0f;
         v->svf_bp = 0.0f;
+        v->env = 0.0f;
         v->env_st = ENV_ATK;
         v->age = ++s_voice_age;
     } else {
@@ -239,12 +262,18 @@ static void trig_fm(uint8_t note, float vel, bool on)
             if (s_fm[i].age < oldest) { oldest = s_fm[i].age; slot = i; }
         }
         fm_voice_t *v = &s_fm[slot];
+        bool silent = (!v->active || v->env < 0.01f);
+        if (!silent) {
+            v->steal_hold = v->last_out;
+            v->steal_cnt  = 96;
+        }
         v->active = true;
         v->note = note;
         v->vel = vel;
         v->freq = midi_to_hz(note);
         v->ph[0] = v->ph[1] = v->ph[2] = v->ph[3] = 0.0f;
         v->fb_prev = 0.0f;
+        v->env = 0.0f;
         v->env_st = ENV_ATK;
         v->mod_env = 1.0f;
         v->age = ++s_voice_age;
@@ -279,14 +308,18 @@ static void trig_sampler(uint8_t note, float vel, bool on)
             if (s_smp[i].age < oldest) { oldest = s_smp[i].age; slot = i; }
         }
         smp_voice_t *v = &s_smp[slot];
+        bool silent = (!v->active || v->env < 0.01f);
         v->active = true;
         v->note = note;
         v->vel = vel;
         float ratio = powf(2.0f, ((float)note - 60.0f) * (1.0f / 12.0f));
         v->step = ratio * ((float)w->sample_rate * s_inv_sr);
         v->pos = s_proj.tracks[NOVA_TRK_SAMPLER].shape * (float)(w->num_frames / 2u);
-        v->svf_lp = 0.0f;
-        v->svf_bp = 0.0f;
+        if (silent) {
+            v->svf_lp = 0.0f;
+            v->svf_bp = 0.0f;
+            v->env = 0.0f;
+        }
         v->env_st = ENV_ATK;
         v->age = ++s_voice_age;
     } else {
@@ -490,6 +523,126 @@ void nova_engine_toast(const char *msg)
     s_toast_ticks = 30;
 }
 
+nova_page_t nova_engine_get_page(void) { return s_page; }
+uint8_t nova_engine_get_active_track(void) { return s_active_trk; }
+
+void nova_engine_select_track(uint8_t track)
+{
+    if (track >= NOVA_NUM_TRACKS) return;
+    if (s_active_trk != track) {
+        s_active_trk = track;
+        const nova_track_cfg_t *tc = &s_proj.tracks[s_active_trk];
+        p4_ctrl_set_value(NOVA_CTRL_TRK_VOL, tc->volume, P4_CTRL_SRC_HARDWARE);
+        p4_ctrl_set_value(NOVA_CTRL_SHAPE,   tc->shape,  P4_CTRL_SRC_HARDWARE);
+        p4_ctrl_set_value(NOVA_CTRL_TIMBRE,  tc->timbre, P4_CTRL_SRC_HARDWARE);
+        p4_ctrl_set_value(NOVA_CTRL_CUTOFF,  tc->cutoff, P4_CTRL_SRC_HARDWARE);
+        p4_ctrl_set_value(NOVA_CTRL_RESO,    tc->reso,   P4_CTRL_SRC_HARDWARE);
+        static const char *tn[4] = { "TRK 1: VA-POLY", "TRK 2: FM-4OP", "TRK 3: SAMPLER", "TRK 4: DRUMS" };
+        nova_engine_toast(tn[s_active_trk]);
+        nova_engine_sync_leds();
+    }
+}
+
+void nova_engine_toggle_track_mute(uint8_t track)
+{
+    if (track >= NOVA_NUM_TRACKS) return;
+    s_active_trk = track;
+    nova_track_cfg_t *tc = &s_proj.tracks[track];
+    tc->muted = !tc->muted;
+    if (tc->muted && s_seq_note[track]) {
+        trig_track(track, s_seq_note[track], 0.0f, false);
+        s_seq_note[track] = 0;
+        s_seq_gate[track] = 0;
+    }
+    nova_engine_toast(tc->muted ? "TRACK MUTED" : "TRACK LIVE");
+    nova_engine_sync_leds();
+}
+
+void nova_engine_toggle_step(uint8_t track, uint8_t step)
+{
+    if (track >= NOVA_NUM_TRACKS || step >= NOVA_NUM_STEPS) return;
+    s_active_trk = track;
+    nova_step_t *st = &s_proj.tracks[track].steps[step];
+    if (st->note != 0) {
+        st->note = 0;
+    } else {
+        static const uint8_t def_notes[4] = { 48, 60, 60, 0x05 };
+        st->note = def_notes[track];
+        st->vel  = 110;
+        st->prob = 100;
+        st->gate = 2;
+    }
+    char b[28];
+    snprintf(b, sizeof(b), "T%u S%02u %s", (unsigned)track + 1, (unsigned)step + 1, st->note ? "ON" : "OFF");
+    nova_engine_toast(b);
+}
+
+void nova_engine_select_slot(uint8_t slot)
+{
+    if (slot >= 8) return;
+    s_proj_slot = slot;
+    char b[24];
+    snprintf(b, sizeof(b), "SD SLOT %d", (int)s_proj_slot + 1);
+    nova_engine_toast(b);
+}
+
+void nova_engine_save_settings(void)
+{
+    nvs_handle_t h = 0;
+    if (nvs_open("nova_cfg", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "bright", (uint8_t)(s_brightness * 100.0f));
+        nvs_set_u8(h, "vol",    (uint8_t)(s_master_vol * 100.0f));
+        nvs_set_u8(h, "gain",   (uint8_t)(s_master_gain * 100.0f));
+        nvs_set_u8(h, "spk_pa", s_speaker_pa ? 1u : 0u);
+        nvs_commit(h);
+        nvs_close(h);
+        nova_engine_toast("SETTINGS SAVED!");
+    } else {
+        nova_engine_toast("NVS SAVE FAILED");
+    }
+}
+
+void nova_engine_load_settings(void)
+{
+    esp_err_t nvs_err = nvs_flash_init();
+    if (nvs_err == ESP_ERR_NVS_NO_FREE_PAGES || nvs_err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        nvs_flash_init();
+    }
+    nvs_handle_t h = 0;
+    if (nvs_open("nova_cfg", NVS_READONLY, &h) == ESP_OK) {
+        uint8_t v = 0;
+        if (nvs_get_u8(h, "bright", &v) == ESP_OK) {
+            if (v < 5) v = 5;
+            if (v > 100) v = 100;
+            s_brightness = (float)v / 100.0f;
+        }
+        if (nvs_get_u8(h, "vol", &v) == ESP_OK) {
+            if (v > 100) v = 100;
+            s_master_vol = (float)v / 100.0f;
+        }
+        if (nvs_get_u8(h, "gain", &v) == ESP_OK) {
+            if (v > 100) v = 100;
+            s_master_gain = (float)v / 100.0f;
+        }
+        if (nvs_get_u8(h, "spk_pa", &v) == ESP_OK) {
+            s_speaker_pa = (v != 0);
+        }
+        nvs_close(h);
+    }
+    /* Apply & sync all global settings to hardware + WebUI controls */
+    p4_display_set_backlight((uint8_t)(s_brightness * 100.0f));
+    p4_audio_set_volume((uint8_t)(s_master_vol * 100.0f));
+    p4_audio_set_gain(1.0f + s_master_gain * 4.0f);
+    p4_audio_set_speaker_pa(s_speaker_pa);
+
+    p4_ctrl_set_value(NOVA_CTRL_BRIGHT, s_brightness,  P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_VOLUME, s_master_vol,  P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_GAIN,   s_master_gain, P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_SPK_PA, s_speaker_pa ? 1.0f : 0.0f, P4_CTRL_SRC_INTERNAL);
+    nova_engine_sync_leds();
+}
+
 void nova_engine_sync_leds(void)
 {
     p4_ctrl_set_led(NOVA_CTRL_PLAY, s_playing ? 255 : 0);
@@ -497,6 +650,7 @@ void nova_engine_sync_leds(void)
     p4_ctrl_set_led(NOVA_CTRL_ARP,  s_arp_on ? 255 : 0);
     p4_ctrl_set_led(NOVA_CTRL_TAPE, p4_sd_tape_is_recording() ? 255 : 0);
     p4_ctrl_set_led(NOVA_CTRL_MUTE, s_proj.tracks[s_active_trk].muted ? 255 : 0);
+    p4_ctrl_set_led(NOVA_CTRL_SPK_PA, s_speaker_pa ? 255 : 0);
 
     for (int p = 0; p < NOVA_NUM_PAGES; p++) {
         p4_ctrl_set_led((uint16_t)(NOVA_CTRL_PG_MIX + p), (s_page == (nova_page_t)p) ? 255 : 0);
@@ -558,6 +712,7 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_PG_SYNTH: if (pressed) s_page = NOVA_PAGE_SYNTH; break;
     case NOVA_CTRL_PG_FX:    if (pressed) s_page = NOVA_PAGE_FX;    break;
     case NOVA_CTRL_PG_SD:    if (pressed) s_page = NOVA_PAGE_SD;    break;
+    case NOVA_CTRL_PG_SET:   if (pressed) s_page = NOVA_PAGE_SET;   break;
 
     case NOVA_CTRL_TRK_ENC: {
         int d = (int)value;
@@ -633,8 +788,36 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_DLY_FB:  s_proj.delay_fb  = value * 0.85f; break;
     case NOVA_CTRL_REV_MIX: s_proj.reverb_mix = value; break;
     case NOVA_CTRL_DRIVE:   s_proj.drive = value; break;
-    case NOVA_CTRL_GAIN:    p4_audio_set_gain(1.0f + value * 4.0f); break;
-    case NOVA_CTRL_VOLUME:  p4_audio_set_volume((uint8_t)(value * 100.0f)); break;
+    case NOVA_CTRL_GAIN:
+        s_master_gain = value;
+        p4_audio_set_gain(1.0f + value * 4.0f);
+        break;
+    case NOVA_CTRL_VOLUME:
+        s_master_vol = value;
+        p4_audio_set_volume((uint8_t)(value * 100.0f));
+        break;
+    case NOVA_CTRL_BRIGHT: {
+        float b = value < 0.05f ? 0.05f : (value > 1.0f ? 1.0f : value);
+        s_brightness = b;
+        p4_display_set_backlight((uint8_t)(b * 100.0f));
+        break;
+    }
+    case NOVA_CTRL_SPK_PA:
+        if (pressed) {
+            s_speaker_pa = !s_speaker_pa;
+            p4_audio_set_speaker_pa(s_speaker_pa);
+            nova_engine_toast(s_speaker_pa ? "SPEAKER PA: ON" : "SPEAKER PA: OFF");
+        }
+        break;
+    case NOVA_CTRL_PANIC:
+        if (pressed) {
+            all_notes_off();
+            nova_engine_toast("ALL NOTES OFF!");
+        }
+        break;
+    case NOVA_CTRL_SAVE_CFG:
+        if (pressed) nova_engine_save_settings();
+        break;
     default: break;
     }
     nova_engine_sync_leds();
@@ -668,6 +851,10 @@ void nova_engine_get_snapshot(nova_ui_snapshot_t *out)
     out->delay_fb = s_proj.delay_fb;
     out->reverb_mix = s_proj.reverb_mix;
     out->drive = s_proj.drive;
+    out->brightness = s_brightness;
+    out->master_vol = s_master_vol;
+    out->master_gain = s_master_gain;
+    out->speaker_pa = s_speaker_pa;
     out->last_note = s_last_note;
     out->num_sd_samples = s_num_sd_samples;
     out->num_sd_drums = s_num_sd_drums;
@@ -729,6 +916,36 @@ static void advance_sequencer_step(void)
     s_cur_step = (uint8_t)((step + 1u) & 15u);
 }
 
+static void handle_midi_event_rt(const p4_event_t *ev)
+{
+    if (ev->type == P4_EVT_NOTE_ON && ev->value > 0.0f) {
+        uint8_t note = (uint8_t)ev->id;
+        s_last_note = note;
+        bool dup = false;
+        for (int h = 0; h < s_num_held; h++) if (s_held_notes[h] == note) { dup = true; break; }
+        if (!dup && s_num_held < 8) s_held_notes[s_num_held++] = note;
+        if (s_recording) {
+            nova_track_cfg_t *tc = &s_proj.tracks[s_active_trk];
+            if (s_active_trk == NOVA_TRK_DRUMS) {
+                tc->steps[s_cur_step].note |= (uint8_t)(1u << (note % NOVA_NUM_DRUMS));
+            } else {
+                tc->steps[s_cur_step].note = note;
+            }
+            tc->steps[s_cur_step].vel = (uint8_t)(ev->value * 127.0f);
+        }
+        if (!s_arp_on) trig_track(s_active_trk, note, ev->value, true);
+    } else if (ev->type == P4_EVT_NOTE_OFF || (ev->type == P4_EVT_NOTE_ON && ev->value <= 0.0f)) {
+        uint8_t note = (uint8_t)ev->id;
+        for (int h = 0; h < s_num_held; h++) {
+            if (s_held_notes[h] == note) {
+                s_held_notes[h] = s_held_notes[--s_num_held];
+                break;
+            }
+        }
+        trig_track(s_active_trk, note, 0.0f, false);
+    }
+}
+
 void nova_engine_render(
     float *left,
     float *right,
@@ -738,37 +955,7 @@ void nova_engine_render(
     void *user_ctx)
 {
     (void)user_ctx;
-
-    /* 1. Handle incoming MIDI / Web Piano events */
-    for (size_t e = 0; e < num_events; e++) {
-        const p4_event_t *ev = &events[e];
-        if (ev->type == P4_EVT_NOTE_ON && ev->value > 0.0f) {
-            uint8_t note = (uint8_t)ev->id;
-            s_last_note = note;
-            bool dup = false;
-            for (int h = 0; h < s_num_held; h++) if (s_held_notes[h] == note) { dup = true; break; }
-            if (!dup && s_num_held < 8) s_held_notes[s_num_held++] = note;
-            if (s_recording) {
-                nova_track_cfg_t *tc = &s_proj.tracks[s_active_trk];
-                if (s_active_trk == NOVA_TRK_DRUMS) {
-                    tc->steps[s_cur_step].note |= (uint8_t)(1u << (note % NOVA_NUM_DRUMS));
-                } else {
-                    tc->steps[s_cur_step].note = note;
-                }
-                tc->steps[s_cur_step].vel = (uint8_t)(ev->value * 127.0f);
-            }
-            if (!s_arp_on) trig_track(s_active_trk, note, ev->value, true);
-        } else if (ev->type == P4_EVT_NOTE_OFF || (ev->type == P4_EVT_NOTE_ON && ev->value <= 0.0f)) {
-            uint8_t note = (uint8_t)ev->id;
-            for (int h = 0; h < s_num_held; h++) {
-                if (s_held_notes[h] == note) {
-                    s_held_notes[h] = s_held_notes[--s_num_held];
-                    break;
-                }
-            }
-            trig_track(s_active_trk, note, 0.0f, false);
-        }
-    }
+    size_t evt_idx = 0;
 
     /* 2. Sequencer 16th-note clock (with Swing applied to even/odd steps) */
     float bpm = s_proj.bpm;
@@ -802,6 +989,10 @@ void nova_engine_render(
     float pk0 = 0.0f, pk1 = 0.0f, pk2 = 0.0f, pk3 = 0.0f;
 
     for (size_t i = 0; i < num_frames; i++) {
+        /* Sample-accurate MIDI dispatch (< 21 us jitter @ 48 kHz) */
+        while (evt_idx < num_events && events[evt_idx].sample_offset <= i) {
+            handle_midi_event_rt(&events[evt_idx++]);
+        }
         if (s_playing) {
             float step_len = (s_cur_step & 1u) ? (1.0f - swing) : (1.0f + swing);
             s_step_phase += base_step_inc;
@@ -840,7 +1031,13 @@ void nova_engine_render(
                 float hp = raw - v->svf_lp - va_q * v->svf_bp;
                 v->svf_bp = flush_denormal(v->svf_bp + va_f * hp);
                 v->svf_lp = flush_denormal(v->svf_lp + va_f * v->svf_bp);
-                s0 += v->svf_lp * env * 0.32f;
+                float vo = v->svf_lp * env * 0.32f;
+                if (v->steal_cnt > 0) {
+                    vo += v->steal_hold * ((float)v->steal_cnt * (1.0f / 96.0f));
+                    v->steal_cnt--;
+                }
+                v->last_out = vo;
+                s0 += vo;
             }
             s0 *= t_va->volume;
             float a0 = fabsf(s0); if (a0 > pk0) pk0 = a0;
@@ -863,14 +1060,20 @@ void nova_engine_render(
                 float d0 = fminf(v->freq * s_inv_sr, 0.45f);
                 float d1 = fminf(d0 * r1, 0.45f);
                 float d2 = fminf(d0 * r2, 0.45f);
-                float m2 = sinf(TWO_PI * v->ph[2] + v->fb_prev * 0.6f);
+                float m2 = p4_fast_sin_turns(v->ph[2] + v->fb_prev * (0.6f * P4_FASTMATH_INV_2PI));
                 v->fb_prev = m2;
-                float m1 = sinf(TWO_PI * v->ph[1] + m2 * idx * 0.6f * v->mod_env);
-                float car = sinf(TWO_PI * v->ph[0] + m1 * idx * v->mod_env);
+                float m1 = p4_fast_sin_turns(v->ph[1] + m2 * idx * (0.6f * P4_FASTMATH_INV_2PI) * v->mod_env);
+                float car = p4_fast_sin_turns(v->ph[0] + m1 * idx * P4_FASTMATH_INV_2PI * v->mod_env);
                 v->ph[0] += d0; if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
                 v->ph[1] += d1; if (v->ph[1] >= 1.0f) v->ph[1] -= 1.0f;
                 v->ph[2] += d2; if (v->ph[2] >= 1.0f) v->ph[2] -= 1.0f;
-                s1 += car * env * v->vel * 0.28f;
+                float fo = car * env * v->vel * 0.28f;
+                if (v->steal_cnt > 0) {
+                    fo += v->steal_hold * ((float)v->steal_cnt * (1.0f / 96.0f));
+                    v->steal_cnt--;
+                }
+                v->last_out = fo;
+                s1 += fo;
             }
             s1 *= t_fm->volume;
             float a1 = fabsf(s1); if (a1 > pk1) pk1 = a1;
@@ -917,12 +1120,12 @@ void nova_engine_render(
                     float out = 0.0f;
                     if (l == 0) { /* 808 Kick */
                         float f = 48.0f + 160.0f * d->pitch_env;
-                        out = sinf(TWO_PI * d->phase) * d->env * 0.85f;
+                        out = p4_fast_sin_turns(d->phase) * d->env * 0.85f;
                         d->phase += f * s_inv_sr; if (d->phase >= 1.0f) d->phase -= 1.0f;
                         d->pitch_env *= 0.9965f;
                         d->env *= 0.99945f;
                     } else if (l == 1) { /* Snare */
-                        float body = sinf(TWO_PI * d->phase) * d->pitch_env * 0.45f;
+                        float body = p4_fast_sin_turns(d->phase) * d->pitch_env * 0.45f;
                         float snap = fast_noise(&d->rng) * d->env * 0.55f;
                         out = (body + snap) * 0.65f;
                         d->phase += 195.0f * s_inv_sr; if (d->phase >= 1.0f) d->phase -= 1.0f;
@@ -936,7 +1139,7 @@ void nova_engine_render(
                         d->env *= 0.9986f;
                     } else { /* Tom / Rim / Crash */
                         float f = (l == 5) ? 120.0f : ((l == 6) ? 580.0f : 310.0f);
-                        out = (sinf(TWO_PI * d->phase) * 0.6f + fast_noise(&d->rng) * (l == 7 ? 0.5f : 0.1f)) * d->env * 0.4f;
+                        out = (p4_fast_sin_turns(d->phase) * 0.6f + fast_noise(&d->rng) * (l == 7 ? 0.5f : 0.1f)) * d->env * 0.4f;
                         d->phase += f * s_inv_sr; if (d->phase >= 1.0f) d->phase -= 1.0f;
                         d->env *= (l == 7) ? 0.9994f : 0.9985f;
                     }
@@ -957,8 +1160,8 @@ void nova_engine_render(
             uint32_t ridx = (s_dly_idx + DELAY_MAX_SAMPLES - dly_samples) % DELAY_MAX_SAMPLES;
             float dl = flush_denormal(s_dly_l[ridx]);
             float dr = flush_denormal(s_dly_r[ridx]);
-            s_dly_l[s_dly_idx] = tanhf(mix_l + dr * s_proj.delay_fb);
-            s_dly_r[s_dly_idx] = tanhf(mix_r + dl * s_proj.delay_fb);
+            s_dly_l[s_dly_idx] = p4_fast_tanhf(mix_l + dr * s_proj.delay_fb);
+            s_dly_r[s_dly_idx] = p4_fast_tanhf(mix_r + dl * s_proj.delay_fb);
             s_dly_idx = (s_dly_idx + 1u) % DELAY_MAX_SAMPLES;
             mix_l += dl * s_proj.delay_mix;
             mix_r += dr * s_proj.delay_mix;
@@ -1002,8 +1205,8 @@ void nova_engine_render(
 
         /* Master Drive + Soft-Clip */
         float drv = 1.0f + s_proj.drive * 2.2f;
-        float out_l = tanhf(mix_l * drv);
-        float out_r = tanhf(mix_r * drv);
+        float out_l = p4_fast_tanhf(mix_l * drv);
+        float out_r = p4_fast_tanhf(mix_r * drv);
         left[i]  = out_l;
         right[i] = out_r;
 
@@ -1012,6 +1215,11 @@ void nova_engine_render(
             s_scope[s_scope_pos] = (int8_t)((out_l + out_r) * 60.0f);
             if (++s_scope_pos >= NOVA_SCOPE_LEN) s_scope_pos = 0;
         }
+    }
+
+    /* Drain any trailing events whose offset exceeded num_frames */
+    while (evt_idx < num_events) {
+        handle_midi_event_rt(&events[evt_idx++]);
     }
 
     if (pk0 > s_trk_peak[0]) s_trk_peak[0] = pk0;

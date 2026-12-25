@@ -15,26 +15,66 @@ static const char *TAG = "p4_usb_midi";
 #define USB_CLASS_AUDIO          0x01
 #define USB_SUBCLASS_MIDISTREAM  0x03
 
+typedef struct {
+    bool active;
+    uint8_t dev_addr;
+    usb_device_handle_t dev_hdl;
+    usb_transfer_t *in_xfer;
+    usb_transfer_t *out_xfer;
+    uint8_t tx_ring[64][4];
+    volatile uint8_t tx_head;
+    volatile uint8_t tx_tail;
+    volatile bool out_busy;
+    uint8_t midi_iface;
+    uint8_t in_ep;
+    uint16_t in_mps;
+    uint8_t out_ep;
+    uint16_t out_mps;
+    uint16_t vid;
+    uint16_t pid;
+    char product_name[64];
+    volatile bool dev_gone;
+    volatile bool need_ep_recover;
+} usb_midi_dev_t;
+
 static p4_usb_midi_config_t s_cfg;
 static p4_usb_midi_status_t s_status;
 static usb_host_client_handle_t s_client_hdl = NULL;
-static usb_device_handle_t s_dev_hdl = NULL;
-static usb_transfer_t *s_in_xfer = NULL;
-static usb_transfer_t *s_out_xfer = NULL;
-static uint8_t s_tx_ring[64][4];
-static volatile uint8_t s_tx_head = 0;
-static volatile uint8_t s_tx_tail = 0;
-static volatile bool s_out_busy = false;
-static uint8_t s_midi_iface = 0;
-static uint8_t s_in_ep = 0;
-static uint16_t s_in_mps = 64;
-static uint8_t s_out_ep = 0;
-static uint16_t s_out_mps = 64;
-static volatile uint8_t s_pending_addrs[8];
+static usb_midi_dev_t s_devs[P4_USB_MIDI_MAX_DEVS];
+static volatile uint8_t s_pending_addrs[16];
 static volatile uint8_t s_pending_head = 0;
 static volatile uint8_t s_pending_tail = 0;
-static volatile bool s_dev_gone = false;
-static volatile bool s_need_ep_recover = false;
+
+static void refresh_aggregate_status(void)
+{
+    uint8_t cnt = 0;
+    bool any_out = false;
+    int primary = -1;
+    for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+        if (s_devs[i].active && s_devs[i].dev_hdl && !s_devs[i].dev_gone) {
+            cnt++;
+            if (s_devs[i].out_xfer) any_out = true;
+            if (primary < 0) primary = i;
+        }
+    }
+    s_status.connected_count = cnt;
+    s_status.connected = (cnt > 0);
+    s_status.has_out_ep = any_out;
+    if (primary >= 0) {
+        s_status.vid = s_devs[primary].vid;
+        s_status.pid = s_devs[primary].pid;
+        if (cnt == 1) {
+            snprintf(s_status.product_name, sizeof(s_status.product_name), "%s", s_devs[primary].product_name);
+        } else {
+            snprintf(s_status.product_name, sizeof(s_status.product_name), "%.50s +%u",
+                     s_devs[primary].product_name, (unsigned)((cnt - 1) & 0x0Fu));
+        }
+    } else {
+        s_status.vid = 0;
+        s_status.pid = 0;
+        s_status.product_name[0] = '\0';
+    }
+}
 
 static void copy_usb_str_desc(char *dst, size_t dst_len, const usb_str_desc_t *desc)
 {
@@ -126,6 +166,9 @@ static void decode_usb_midi_packet(const uint8_t pkt[4])
 
 static void midi_in_transfer_cb(usb_transfer_t *xfer)
 {
+    usb_midi_dev_t *d = (usb_midi_dev_t *)xfer->context;
+    if (!d) return;
+
     if (xfer->status == USB_TRANSFER_STATUS_COMPLETED) {
         for (size_t off = 0; off + 4 <= xfer->actual_num_bytes; off += 4) {
             const uint8_t *pkt = &xfer->data_buffer[off];
@@ -136,39 +179,39 @@ static void midi_in_transfer_cb(usb_transfer_t *xfer)
     }
 
     /* Resubmit immediately while device is attached; recover automatically on STALL/ERROR */
-    if (!s_dev_gone && s_dev_hdl != NULL) {
+    if (d->active && !d->dev_gone && d->dev_hdl != NULL) {
         if (xfer->status == USB_TRANSFER_STATUS_COMPLETED ||
             xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
             if (usb_host_transfer_submit(xfer) != ESP_OK) {
-                s_need_ep_recover = true;
+                d->need_ep_recover = true;
             }
         } else {
-            ESP_LOGW(TAG, "USB-MIDI IN xfer status=%d — scheduling endpoint recovery", (int)xfer->status);
-            s_need_ep_recover = true;
+            ESP_LOGW(TAG, "USB-MIDI [%s] IN xfer status=%d — scheduling endpoint recovery",
+                     d->product_name, (int)xfer->status);
+            d->need_ep_recover = true;
         }
     }
 }
 
-static void kick_midi_out_tx(void)
+static void kick_midi_out_tx_dev(usb_midi_dev_t *d)
 {
-    if (s_out_busy || !s_dev_hdl || !s_out_xfer || s_dev_gone) return;
-    if (s_tx_tail == s_tx_head) return;
+    if (!d || !d->active || d->out_busy || !d->dev_hdl || !d->out_xfer || d->dev_gone) return;
+    if (d->tx_tail == d->tx_head) return;
 
-    /* Batch up to out_mps bytes (multiple 4-byte USB-MIDI packets) into one Bulk OUT transfer */
-    size_t max_pkts = s_out_mps / 4u;
+    size_t max_pkts = d->out_mps / 4u;
     if (max_pkts == 0) max_pkts = 1;
     size_t count = 0;
-    while (count < max_pkts && s_tx_tail != s_tx_head) {
-        memcpy(&s_out_xfer->data_buffer[count * 4u], s_tx_ring[s_tx_tail], 4);
-        s_tx_tail = (uint8_t)((s_tx_tail + 1u) & 63u);
+    while (count < max_pkts && d->tx_tail != d->tx_head) {
+        memcpy(&d->out_xfer->data_buffer[count * 4u], d->tx_ring[d->tx_tail], 4);
+        d->tx_tail = (uint8_t)((d->tx_tail + 1u) & 63u);
         count++;
     }
     if (count == 0) return;
 
-    s_out_xfer->num_bytes = (int)(count * 4u);
-    s_out_busy = true;
-    if (usb_host_transfer_submit(s_out_xfer) != ESP_OK) {
-        s_out_busy = false;
+    d->out_xfer->num_bytes = (int)(count * 4u);
+    d->out_busy = true;
+    if (usb_host_transfer_submit(d->out_xfer) != ESP_OK) {
+        d->out_busy = false;
     } else {
         s_status.tx_packets += (uint32_t)count;
     }
@@ -176,9 +219,10 @@ static void kick_midi_out_tx(void)
 
 static void midi_out_transfer_cb(usb_transfer_t *xfer)
 {
-    (void)xfer;
-    s_out_busy = false;
-    kick_midi_out_tx();
+    usb_midi_dev_t *d = (usb_midi_dev_t *)xfer->context;
+    if (!d) return;
+    d->out_busy = false;
+    kick_midi_out_tx_dev(d);
 }
 
 static bool find_midi_streaming_endpoints(const usb_config_desc_t *cfg_desc,
@@ -221,38 +265,39 @@ static bool find_midi_streaming_endpoints(const usb_config_desc_t *cfg_desc,
     return found_in;
 }
 
-static void close_active_device(void)
+static void close_device_slot(usb_midi_dev_t *d)
 {
-    if (s_in_xfer) {
-        usb_host_transfer_free(s_in_xfer);
-        s_in_xfer = NULL;
+    if (!d) return;
+    ESP_LOGI(TAG, "USB-MIDI controller disconnected: '%s'", d->product_name);
+    if (d->in_xfer) {
+        usb_host_transfer_free(d->in_xfer);
+        d->in_xfer = NULL;
     }
-    if (s_out_xfer) {
-        usb_host_transfer_free(s_out_xfer);
-        s_out_xfer = NULL;
+    if (d->out_xfer) {
+        usb_host_transfer_free(d->out_xfer);
+        d->out_xfer = NULL;
     }
-    if (s_dev_hdl) {
-        usb_host_interface_release(s_client_hdl, s_dev_hdl, s_midi_iface);
-        usb_host_device_close(s_client_hdl, s_dev_hdl);
-        s_dev_hdl = NULL;
+    if (d->dev_hdl) {
+        usb_host_interface_release(s_client_hdl, d->dev_hdl, d->midi_iface);
+        usb_host_device_close(s_client_hdl, d->dev_hdl);
+        d->dev_hdl = NULL;
     }
-    s_status.connected = false;
-    s_status.has_out_ep = false;
-    s_out_ep = 0;
-    s_out_busy = false;
-    s_tx_head = 0;
-    s_tx_tail = 0;
-    s_status.vid = 0;
-    s_status.pid = 0;
-    s_status.product_name[0] = '\0';
-    s_dev_gone = false;
-    ESP_LOGI(TAG, "USB-MIDI controller disconnected");
+    memset(d, 0, sizeof(*d));
+    refresh_aggregate_status();
 }
 
 static void open_midi_device(uint8_t dev_addr)
 {
-    if (s_dev_hdl != NULL) {
-        return; /* Already bound to a MIDI controller */
+    /* Avoid opening an already-bound address and find a free hub slot */
+    int free_idx = -1;
+    for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+        if (s_devs[i].active && s_devs[i].dev_addr == dev_addr) return;
+        if (!s_devs[i].active && free_idx < 0) free_idx = i;
+    }
+    if (free_idx < 0) {
+        ESP_LOGW(TAG, "All %d USB-MIDI hub slots occupied; ignoring addr=%u",
+                 P4_USB_MIDI_MAX_DEVS, dev_addr);
+        return;
     }
 
     usb_device_handle_t dev = NULL;
@@ -287,14 +332,25 @@ static void open_midi_device(uint8_t dev_addr)
     memset(&info, 0, sizeof(info));
     usb_host_device_info(dev, &info);
 
-    s_dev_hdl = dev;
-    s_midi_iface = iface;
-    s_in_ep = ep;
-    s_in_mps = mps;
-    s_out_ep = out_ep;
-    s_out_mps = out_mps;
-    s_dev_gone = false;
-    s_need_ep_recover = false;
+    usb_midi_dev_t *d = &s_devs[free_idx];
+    memset(d, 0, sizeof(*d));
+    d->active = true;
+    d->dev_addr = dev_addr;
+    d->dev_hdl = dev;
+    d->midi_iface = iface;
+    d->in_ep = ep;
+    d->in_mps = mps;
+    d->out_ep = out_ep;
+    d->out_mps = out_mps;
+    d->vid = dev_desc->idVendor;
+    d->pid = dev_desc->idProduct;
+
+    if (info.str_desc_product) {
+        copy_usb_str_desc(d->product_name, sizeof(d->product_name), info.str_desc_product);
+    } else {
+        snprintf(d->product_name, sizeof(d->product_name),
+                 "USB-MIDI %04X:%04X", dev_desc->idVendor, dev_desc->idProduct);
+    }
 
     /* Reset endpoint halt/toggle state cleanly (critical after warm P4 firmware re-flash!) */
     usb_host_endpoint_halt(dev, ep);
@@ -304,36 +360,26 @@ static void open_midi_device(uint8_t dev_addr)
         usb_host_endpoint_halt(dev, out_ep);
         usb_host_endpoint_flush(dev, out_ep);
         usb_host_endpoint_clear(dev, out_ep);
-        if (usb_host_transfer_alloc(out_mps, 0, &s_out_xfer) == ESP_OK) {
-            s_out_xfer->device_handle = s_dev_hdl;
-            s_out_xfer->bEndpointAddress = s_out_ep;
-            s_out_xfer->callback = midi_out_transfer_cb;
-            s_out_xfer->context = NULL;
+        if (usb_host_transfer_alloc(out_mps, 0, &d->out_xfer) == ESP_OK) {
+            d->out_xfer->device_handle = d->dev_hdl;
+            d->out_xfer->bEndpointAddress = d->out_ep;
+            d->out_xfer->callback = midi_out_transfer_cb;
+            d->out_xfer->context = d;
         }
     }
 
-    s_status.connected = true;
-    s_status.has_out_ep = (s_out_xfer != NULL);
-    s_status.vid = dev_desc->idVendor;
-    s_status.pid = dev_desc->idProduct;
-    if (info.str_desc_product) {
-        copy_usb_str_desc(s_status.product_name, sizeof(s_status.product_name), info.str_desc_product);
-    } else {
-        snprintf(s_status.product_name, sizeof(s_status.product_name),
-                 "USB-MIDI %04X:%04X", dev_desc->idVendor, dev_desc->idProduct);
-    }
+    refresh_aggregate_status();
+    ESP_LOGI(TAG, "Connected USB-MIDI [%d/%d]: '%s' (VID=0x%04X PID=0x%04X, if=%u, ep=0x%02X, mps=%u)",
+             free_idx + 1, P4_USB_MIDI_MAX_DEVS, d->product_name, d->vid, d->pid, iface, ep, mps);
 
-    ESP_LOGI(TAG, "Connected USB-MIDI controller: '%s' (VID=0x%04X PID=0x%04X, if=%u, ep=0x%02X, mps=%u)",
-             s_status.product_name, s_status.vid, s_status.pid, iface, ep, mps);
-
-    if (usb_host_transfer_alloc(mps, 0, &s_in_xfer) == ESP_OK) {
-        s_in_xfer->device_handle = s_dev_hdl;
-        s_in_xfer->bEndpointAddress = s_in_ep;
-        s_in_xfer->callback = midi_in_transfer_cb;
-        s_in_xfer->context = NULL;
-        s_in_xfer->num_bytes = mps;
-        if (usb_host_transfer_submit(s_in_xfer) != ESP_OK) {
-            s_need_ep_recover = true;
+    if (usb_host_transfer_alloc(mps, 0, &d->in_xfer) == ESP_OK) {
+        d->in_xfer->device_handle = d->dev_hdl;
+        d->in_xfer->bEndpointAddress = d->in_ep;
+        d->in_xfer->callback = midi_in_transfer_cb;
+        d->in_xfer->context = d;
+        d->in_xfer->num_bytes = mps;
+        if (usb_host_transfer_submit(d->in_xfer) != ESP_OK) {
+            d->need_ep_recover = true;
         }
     }
 }
@@ -342,14 +388,16 @@ static void client_event_cb(const usb_host_client_event_msg_t *event_msg, void *
 {
     (void)arg;
     if (event_msg->event == USB_HOST_CLIENT_EVENT_NEW_DEV) {
-        uint8_t next = (uint8_t)((s_pending_head + 1u) & 7u);
+        uint8_t next = (uint8_t)((s_pending_head + 1u) & 15u);
         if (next != s_pending_tail) {
             s_pending_addrs[s_pending_head] = event_msg->new_dev.address;
             s_pending_head = next;
         }
     } else if (event_msg->event == USB_HOST_CLIENT_EVENT_DEV_GONE) {
-        if (event_msg->dev_gone.dev_hdl == s_dev_hdl) {
-            s_dev_gone = true;
+        for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+            if (s_devs[i].active && event_msg->dev_gone.dev_hdl == s_devs[i].dev_hdl) {
+                s_devs[i].dev_gone = true;
+            }
         }
     }
 }
@@ -378,12 +426,12 @@ static void usb_midi_client_task(void *arg)
         },
     };
     ESP_ERROR_CHECK(usb_host_client_register(&client_cfg, &s_client_hdl));
-    ESP_LOGI(TAG, "USB-MIDI 1.0 Host ready (waiting for class-compliant controller...)");
+    ESP_LOGI(TAG, "USB-MIDI 1.0 Multi-Device Host ready (up to %d hub controllers)", P4_USB_MIDI_MAX_DEVS);
 
     /* Probe any USB devices that already enumerated before client registration */
-    uint8_t existing[8] = {0};
+    uint8_t existing[16] = {0};
     int num_existing = 0;
-    if (usb_host_device_addr_list_fill(8, existing, &num_existing) == ESP_OK) {
+    if (usb_host_device_addr_list_fill(16, existing, &num_existing) == ESP_OK) {
         for (int i = 0; i < num_existing; i++) {
             open_midi_device(existing[i]);
         }
@@ -394,23 +442,28 @@ static void usb_midi_client_task(void *arg)
 
         while (s_pending_tail != s_pending_head) {
             uint8_t addr = s_pending_addrs[s_pending_tail];
-            s_pending_tail = (uint8_t)((s_pending_tail + 1u) & 7u);
+            s_pending_tail = (uint8_t)((s_pending_tail + 1u) & 15u);
             open_midi_device(addr);
         }
-        if (s_need_ep_recover && s_dev_hdl && s_in_xfer && !s_dev_gone) {
-            s_need_ep_recover = false;
-            vTaskDelay(pdMS_TO_TICKS(20));
-            usb_host_endpoint_halt(s_dev_hdl, s_in_ep);
-            usb_host_endpoint_flush(s_dev_hdl, s_in_ep);
-            usb_host_endpoint_clear(s_dev_hdl, s_in_ep);
-            if (usb_host_transfer_submit(s_in_xfer) == ESP_OK) {
-                ESP_LOGI(TAG, "USB-MIDI IN endpoint recovered and resubmitted");
+
+        for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+            usb_midi_dev_t *d = &s_devs[i];
+            if (!d->active) continue;
+            if (d->dev_gone) {
+                close_device_slot(d);
+                continue;
             }
-        }
-        if (s_dev_gone) {
-            close_active_device();
-        } else {
-            kick_midi_out_tx();
+            if (d->need_ep_recover && d->dev_hdl && d->in_xfer) {
+                d->need_ep_recover = false;
+                vTaskDelay(pdMS_TO_TICKS(20));
+                usb_host_endpoint_halt(d->dev_hdl, d->in_ep);
+                usb_host_endpoint_flush(d->dev_hdl, d->in_ep);
+                usb_host_endpoint_clear(d->dev_hdl, d->in_ep);
+                if (usb_host_transfer_submit(d->in_xfer) == ESP_OK) {
+                    ESP_LOGI(TAG, "USB-MIDI [%s] IN endpoint recovered", d->product_name);
+                }
+            }
+            kick_midi_out_tx_dev(d);
         }
     }
 }
@@ -419,9 +472,7 @@ esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config)
 {
     s_cfg = config ? *config : (p4_usb_midi_config_t)P4_USB_MIDI_CONFIG_DEFAULT();
     memset(&s_status, 0, sizeof(s_status));
-    s_tx_head = 0;
-    s_tx_tail = 0;
-    s_out_busy = false;
+    memset(s_devs, 0, sizeof(s_devs));
 
     usb_host_config_t host_cfg = {
         .skip_phy_setup = false,
@@ -453,16 +504,18 @@ void p4_usb_midi_get_status(p4_usb_midi_status_t *out)
 
 esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4])
 {
-    if (!pkt || !s_dev_hdl || !s_out_xfer || s_dev_gone) {
-        return ESP_ERR_INVALID_STATE;
+    if (!pkt) return ESP_ERR_INVALID_ARG;
+    bool sent_any = false;
+    for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+        usb_midi_dev_t *d = &s_devs[i];
+        if (!d->active || !d->dev_hdl || !d->out_xfer || d->dev_gone) continue;
+        uint8_t next = (uint8_t)((d->tx_head + 1u) & 63u);
+        if (next == d->tx_tail) continue;
+        memcpy(d->tx_ring[d->tx_head], pkt, 4);
+        d->tx_head = next;
+        sent_any = true;
     }
-    uint8_t next = (uint8_t)((s_tx_head + 1u) & 63u);
-    if (next == s_tx_tail) {
-        return ESP_ERR_NO_MEM; /* Non-blocking drop if TX queue is full */
-    }
-    memcpy(s_tx_ring[s_tx_head], pkt, 4);
-    s_tx_head = next;
-    return ESP_OK;
+    return sent_any ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
 esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel)
@@ -497,19 +550,19 @@ esp_err_t p4_usb_midi_send_sysex(const uint8_t *data, size_t len)
         size_t rem = len - off;
         uint8_t pkt[4] = {0};
         if (rem > 3) {
-            pkt[0] = 0x04; /* SysEx starts or continues (3 bytes) */
+            pkt[0] = 0x04;
             pkt[1] = data[off]; pkt[2] = data[off + 1]; pkt[3] = data[off + 2];
             off += 3;
         } else if (rem == 3) {
-            pkt[0] = 0x07; /* SysEx ends with 3 bytes */
+            pkt[0] = 0x07;
             pkt[1] = data[off]; pkt[2] = data[off + 1]; pkt[3] = data[off + 2];
             off += 3;
         } else if (rem == 2) {
-            pkt[0] = 0x06; /* SysEx ends with 2 bytes */
+            pkt[0] = 0x06;
             pkt[1] = data[off]; pkt[2] = data[off + 1];
             off += 2;
         } else {
-            pkt[0] = 0x05; /* SysEx ends with 1 byte */
+            pkt[0] = 0x05;
             pkt[1] = data[off];
             off += 1;
         }

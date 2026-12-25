@@ -15,7 +15,8 @@ extern "C" {
  * @brief One keygroup / velocity zone in a multi-sampled instrument (PSRAM-backed).
  */
 typedef struct {
-    float   *pcm;          /*!< Mono float32 sample buffer in PSRAM */
+    float   *pcm;          /*!< Optional mono float32 sample buffer in PSRAM */
+    int16_t *pcm16;        /*!< Compact mono int16_t sample buffer in PSRAM (50% RAM/bus cost!) */
     uint32_t num_frames;   /*!< Total sample frames */
     uint32_t sample_rate;  /*!< Native sample rate of this sample (e.g. 48000) */
     uint8_t  root_note;    /*!< Unity-pitch MIDI note (0..127) */

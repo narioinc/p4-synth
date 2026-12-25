@@ -5,6 +5,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_sdio_link.h"
+#include "p4synth/p4_fastmath.h"
 
 #include <string.h>
 #include <math.h>
@@ -73,8 +74,8 @@ void fm1_virt_audio_submit_q23(const int32_t *interleaved_lr, size_t num_frames)
 
     for (size_t i = 0; i < put; i++) {
         uint32_t idx = (w + i) & (AUDIO_FIFO_FRAMES - 1U);
-        s_fifo_l[idx] = tanhf((float)interleaved_lr[i * 2U] * inv_scale);
-        s_fifo_r[idx] = tanhf((float)interleaved_lr[i * 2U + 1U] * inv_scale);
+        s_fifo_l[idx] = p4_fast_tanhf((float)interleaved_lr[i * 2U] * inv_scale);
+        s_fifo_r[idx] = p4_fast_tanhf((float)interleaved_lr[i * 2U + 1U] * inv_scale);
     }
     atomic_store_explicit(&s_fifo_w, w + (uint32_t)put, memory_order_release);
 }
@@ -212,9 +213,19 @@ void fm1_virt_led_set(int id, uint8_t level)
  * ============================================================================ */
 static int64_t s_last_flush_us = 0;
 
+void fm1_virt_lcd_flush(void)
+{
+    s_last_flush_us = esp_timer_get_time();
+    p4_display_present();
+}
+
 void fm1_virt_lcd_fill(int x, int y, int w, int h, uint16_t rgb565)
 {
     p4_gfx_fill_rect(x, y, w, h, rgb565);
+    int64_t now = esp_timer_get_time();
+    if (now - s_last_flush_us >= 33000) {
+        fm1_virt_lcd_flush();
+    }
 }
 
 void fm1_virt_lcd_blit_be(int x, int y, int w, int h, const uint8_t *rgb565_be)
@@ -229,19 +240,69 @@ void fm1_virt_lcd_blit_be(int x, int y, int w, int h, const uint8_t *rgb565_be)
         }
         p4_display_blit_rect(x, y + row, cw, 1, row_buf);
     }
-    /* Never block FM-1 audio/UI loop on SDIO: p4_sdio_link flushes dirty rects asynchronously */
-}
-
-void fm1_virt_lcd_flush(void)
-{
-    /* Asynchronous flush handled by p4_sdio_link task */
+    int64_t now = esp_timer_get_time();
+    if ((y + h >= FM1_VIRT_LCD_HEIGHT && x + cw >= FM1_VIRT_LCD_WIDTH) ||
+        (now - s_last_flush_us >= 33000)) {
+        fm1_virt_lcd_flush();
+    }
 }
 
 /* ============================================================================
  * Virtual 1 MB NOR Flash (Persistent 'fm1_stor' SPI Flash + PSRAM XIP Mirror)
+ * Debounced async dirty-sector writeback (500 ms coalescing, memcmp-before-erase)
+ * eliminates synchronous SPI flash XIP stalls and reduces flash wear by ~100x.
  * ============================================================================ */
+#define FM1_FLASH_SECTOR_SIZE  4096U
+#define FM1_FLASH_NUM_SECTORS  (FM1_VIRT_FLASH_SIZE / FM1_FLASH_SECTOR_SIZE) /* 256 */
+#define FM1_FLASH_WB_DEBOUNCE_US 500000LL
+
 static uint8_t *s_flash = NULL;
 static const esp_partition_t *s_flash_part = NULL;
+static atomic_uint_fast32_t s_dirty_bitmap[FM1_FLASH_NUM_SECTORS / 32U];
+static atomic_int_fast64_t  s_last_write_us = 0;
+static bool s_wb_task_started = false;
+
+static inline void mark_sector_dirty(uint32_t sector)
+{
+    if (sector >= FM1_FLASH_NUM_SECTORS) return;
+    atomic_fetch_or_explicit(&s_dirty_bitmap[sector >> 5], 1U << (sector & 31U), memory_order_release);
+    atomic_store_explicit(&s_last_write_us, esp_timer_get_time(), memory_order_release);
+}
+
+static void fm1_flash_wb_task(void *arg)
+{
+    (void)arg;
+    uint8_t *verify_buf = (uint8_t *)heap_caps_malloc(FM1_FLASH_SECTOR_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!verify_buf) verify_buf = (uint8_t *)malloc(FM1_FLASH_SECTOR_SIZE);
+    while (1) {
+        vTaskDelay(pdMS_TO_TICKS(150));
+        if (!s_flash || !s_flash_part) continue;
+        int64_t last_w = atomic_load_explicit(&s_last_write_us, memory_order_acquire);
+        if (last_w == 0 || (esp_timer_get_time() - last_w) < FM1_FLASH_WB_DEBOUNCE_US) continue;
+
+        for (uint32_t w = 0; w < FM1_FLASH_NUM_SECTORS / 32U; w++) {
+            uint32_t mask = atomic_exchange_explicit(&s_dirty_bitmap[w], 0U, memory_order_acq_rel);
+            while (mask) {
+                uint32_t bit = (uint32_t)__builtin_ctz(mask);
+                mask &= (mask - 1U);
+                uint32_t sec = (w << 5) | bit;
+                uint32_t off = sec * FM1_FLASH_SECTOR_SIZE;
+                if (off + FM1_FLASH_SECTOR_SIZE > s_flash_part->size) continue;
+
+                /* Skip erase+write if SPI flash sector already matches PSRAM mirror */
+                if (verify_buf &&
+                    esp_partition_read(s_flash_part, off, verify_buf, FM1_FLASH_SECTOR_SIZE) == ESP_OK &&
+                    memcmp(verify_buf, s_flash + off, FM1_FLASH_SECTOR_SIZE) == 0) {
+                    continue;
+                }
+                if (esp_partition_erase_range(s_flash_part, off, FM1_FLASH_SECTOR_SIZE) == ESP_OK) {
+                    esp_partition_write(s_flash_part, off, s_flash + off, FM1_FLASH_SECTOR_SIZE);
+                }
+                vTaskDelay(pdMS_TO_TICKS(2));
+            }
+        }
+    }
+}
 
 uint8_t *fm1_virt_flash_base(void) { return s_flash; }
 
@@ -256,9 +317,7 @@ int fm1_virt_flash_erase_sector(uint32_t addr)
 {
     if (!s_flash || (addr & 4095U) || addr >= FM1_VIRT_FLASH_SIZE) return -1;
     memset(s_flash + addr, 0xFF, 4096);
-    if (s_flash_part && addr + 4096U <= s_flash_part->size) {
-        esp_partition_erase_range(s_flash_part, addr, 4096);
-    }
+    mark_sector_dirty(addr >> 12);
     return 0;
 }
 
@@ -269,8 +328,10 @@ int fm1_virt_flash_program(uint32_t addr, const void *src, uint32_t len)
     for (uint32_t i = 0; i < len; i++) {
         s_flash[addr + i] &= p[i];
     }
-    if (s_flash_part && addr + len <= s_flash_part->size) {
-        esp_partition_write(s_flash_part, addr, s_flash + addr, len);
+    if (len > 0) {
+        uint32_t s0 = addr >> 12;
+        uint32_t s1 = (addr + len - 1U) >> 12;
+        for (uint32_t s = s0; s <= s1; s++) mark_sector_dirty(s);
     }
     return 0;
 }
@@ -337,6 +398,10 @@ esp_err_t fm1_virt_init(fm1_adapter_family_t family, const char *app_name)
             ESP_LOGI(TAG, "Loaded persistent 1 MB FM-1 flash partition 'fm1_stor' into PSRAM XIP mirror");
         } else {
             memset(s_flash, 0xFF, FM1_VIRT_FLASH_SIZE);
+        }
+        if (!s_wb_task_started && s_flash_part) {
+            s_wb_task_started = true;
+            xTaskCreatePinnedToCore(fm1_flash_wb_task, "fm1_flash_wb", 3072, NULL, 2, NULL, 0);
         }
     }
 

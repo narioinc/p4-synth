@@ -26,6 +26,7 @@ typedef struct {
     float   *ir_parts;      /*!< PSRAM: num_parts * (2 * P4_CONV_FFT_SIZE) complex interleaved */
     float   *fdl;           /*!< PSRAM: num_parts * (2 * P4_CONV_FFT_SIZE) frequency delay line */
     float    in_prev[P4_CONV_BLOCK_SIZE];
+    float    in_prev_r[P4_CONV_BLOCK_SIZE]; /*!< Right channel overlap-save state (real-packed stereo!) */
     float    fft_work[P4_CONV_FFT_SIZE * 2];
     float    acc_spec[P4_CONV_FFT_SIZE * 2];
     bool     ready;

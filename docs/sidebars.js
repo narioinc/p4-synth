@@ -10,6 +10,8 @@ const sidebars = {
         'hardware-setup',
         'architecture',
         'transport-and-webui',
+        'display-and-knob-sync-optimizations',
+        'system-and-dsp-optimizations',
       ],
     },
     'building',

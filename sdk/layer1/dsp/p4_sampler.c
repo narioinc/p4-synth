@@ -6,6 +6,7 @@
 #include <string.h>
 #include <math.h>
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -24,8 +25,9 @@ void p4_sampler_free(p4_sampler_t *s)
 {
     if (!s) return;
     for (int i = 0; i < s->num_zones; i++) {
-        if (s->zones[i].owns_mem && s->zones[i].pcm) {
-            free(s->zones[i].pcm);
+        if (s->zones[i].owns_mem) {
+            if (s->zones[i].pcm)   free(s->zones[i].pcm);
+            if (s->zones[i].pcm16) free(s->zones[i].pcm16);
         }
     }
     float sr = s->sr;
@@ -34,7 +36,7 @@ void p4_sampler_free(p4_sampler_t *s)
 
 int p4_sampler_add_zone(p4_sampler_t *s, const p4_sample_zone_t *zone)
 {
-    if (!s || !zone || !zone->pcm || zone->num_frames < 4 || s->num_zones >= P4_SAMPLER_MAX_ZONES) {
+    if (!s || !zone || (!zone->pcm && !zone->pcm16) || zone->num_frames < 4 || s->num_zones >= P4_SAMPLER_MAX_ZONES) {
         return -1;
     }
     int idx = s->num_zones++;
@@ -58,7 +60,7 @@ bool p4_sampler_load_builtin_epiano(p4_sampler_t *s)
     const uint32_t len = (uint32_t)(s->sr * 1.6f);
 
     for (int z = 0; z < 4; z++) {
-        float *buf = (float *)heap_caps_calloc(len, sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        int16_t *buf = (int16_t *)heap_caps_calloc(len, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         if (!buf) return false;
         float f0 = 440.0f * powf(2.0f, ((float)roots[z] - 69.0f) / 12.0f);
         for (uint32_t i = 0; i < len; i++) {
@@ -68,10 +70,13 @@ bool p4_sampler_load_builtin_epiano(p4_sampler_t *s)
             float bell = sinf(2.0f * (float)M_PI * f0 * 7.0f * t) * 0.28f * env_bell;
             float body = sinf(2.0f * (float)M_PI * f0 * t + 0.35f * sinf(2.0f * (float)M_PI * f0 * 2.0f * t) * env_bell) * env_body;
             float atk  = (i < 96) ? ((float)i / 96.0f) : 1.0f;
-            buf[i] = (body + bell) * atk * 0.78f;
+            float smp = (body + bell) * atk * 0.78f;
+            if (smp > 1.0f) smp = 1.0f; else if (smp < -1.0f) smp = -1.0f;
+            buf[i] = (int16_t)(smp * 32767.0f);
         }
         p4_sample_zone_t zn = {
-            .pcm = buf,
+            .pcm = NULL,
+            .pcm16 = buf,
             .num_frames = len,
             .sample_rate = (uint32_t)s->sr,
             .root_note = roots[z],
@@ -88,10 +93,11 @@ bool p4_sampler_load_builtin_epiano(p4_sampler_t *s)
     return true;
 }
 
-static bool load_single_wav_psram(const char *path, float **out_pcm, uint32_t *out_frames, uint32_t *out_sr)
+static bool load_single_wav_psram(const char *path, int16_t **out_pcm16, uint32_t *out_frames, uint32_t *out_sr)
 {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
+    setvbuf(f, NULL, _IOFBF, 16384);
 
     uint8_t hdr[44];
     if (fread(hdr, 1, 12, f) != 12 || memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) {
@@ -130,29 +136,33 @@ static bool load_single_wav_psram(const char *path, float **out_pcm, uint32_t *o
         return false;
     }
 
+    /* Native int16_t in PSRAM halves RAM/bus traffic, doubling max zone duration to 24 s! */
     uint32_t frames = data_size / (uint32_t)(channels * 2u);
-    if (frames > 48000u * 12u) frames = 48000u * 12u; /* Cap per-zone to 12s */
-    float *pcm = (float *)heap_caps_malloc((size_t)frames * sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!pcm) { fclose(f); return false; }
+    if (frames > 48000u * 24u) frames = 48000u * 24u;
+    int16_t *pcm16 = (int16_t *)heap_caps_malloc((size_t)frames * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!pcm16) { fclose(f); return false; }
 
     fseek(f, data_pos, SEEK_SET);
-    int16_t tmp[512];
     uint32_t done = 0;
-    const float inv = 1.0f / 32768.0f;
-    while (done < frames) {
-        uint32_t want = frames - done;
-        uint32_t chunk_f = 512u / channels;
-        if (want > chunk_f) want = chunk_f;
-        size_t rd = fread(tmp, sizeof(int16_t) * channels, want, f);
-        if (rd == 0) break;
-        for (size_t i = 0; i < rd; i++) {
-            if (channels == 1) pcm[done + i] = (float)tmp[i] * inv;
-            else               pcm[done + i] = 0.5f * ((float)tmp[i * 2] + (float)tmp[i * 2 + 1]) * inv;
+    if (channels == 1) {
+        done = (uint32_t)fread(pcm16, sizeof(int16_t), frames, f);
+    } else {
+        int16_t *tmp = (int16_t *)malloc(4096 * 2 * sizeof(int16_t));
+        if (!tmp) { free(pcm16); fclose(f); return false; }
+        while (done < frames) {
+            uint32_t want = frames - done;
+            if (want > 4096u) want = 4096u;
+            size_t rd = fread(tmp, sizeof(int16_t) * 2u, want, f);
+            if (rd == 0) break;
+            for (size_t i = 0; i < rd; i++) {
+                pcm16[done + i] = (int16_t)(((int32_t)tmp[i * 2] + (int32_t)tmp[i * 2 + 1]) >> 1);
+            }
+            done += (uint32_t)rd;
         }
-        done += (uint32_t)rd;
+        free(tmp);
     }
     fclose(f);
-    *out_pcm = pcm;
+    *out_pcm16 = pcm16;
     *out_frames = done;
     *out_sr = sr;
     return done >= 4;
@@ -186,7 +196,7 @@ int p4_sampler_load_sfz(p4_sampler_t *s, const char *sfz_path)
             if (in_region && sample_rel[0]) {
                 char full[260];
                 snprintf(full, sizeof(full), "%s/%s", dir, sample_rel);
-                if (load_single_wav_psram(full, &cur.pcm, &cur.num_frames, &cur.sample_rate)) {
+                if (load_single_wav_psram(full, &cur.pcm16, &cur.num_frames, &cur.sample_rate)) {
                     cur.owns_mem = true;
                     if (p4_sampler_add_zone(s, &cur) >= 0) loaded++;
                 }
@@ -211,7 +221,7 @@ int p4_sampler_load_sfz(p4_sampler_t *s, const char *sfz_path)
     if (in_region && sample_rel[0]) {
         char full[260];
         snprintf(full, sizeof(full), "%s/%s", dir, sample_rel);
-        if (load_single_wav_psram(full, &cur.pcm, &cur.num_frames, &cur.sample_rate)) {
+        if (load_single_wav_psram(full, &cur.pcm16, &cur.num_frames, &cur.sample_rate)) {
             cur.owns_mem = true;
             if (p4_sampler_add_zone(s, &cur) >= 0) loaded++;
         }
@@ -291,17 +301,19 @@ static inline float hermite4(float xm1, float x0, float x1, float x2, float t)
     return ((c3 * t + c2) * t + c1) * t + c0;
 }
 
-void p4_sampler_process_block(p4_sampler_t *s, float *out_l, float *out_r, size_t n)
+void IRAM_ATTR p4_sampler_process_block(p4_sampler_t *s, float *out_l, float *out_r, size_t n)
 {
     if (!s || !out_l || !out_r) return;
 
+    const float inv16 = 1.0f / 32768.0f;
     for (int v = 0; v < P4_SAMPLER_MAX_VOICES; v++) {
         p4_sampler_voice_t *vc = &s->voices[v];
         if (!vc->active || vc->zone_idx >= s->num_zones) continue;
         const p4_sample_zone_t *zn = &s->zones[vc->zone_idx];
         const float *pcm = zn->pcm;
+        const int16_t *pcm16 = zn->pcm16;
         const uint32_t len = zn->num_frames;
-        if (!pcm || len < 4) { vc->active = false; continue; }
+        if ((!pcm && !pcm16) || len < 4) { vc->active = false; continue; }
 
         const float g_base = vc->vel * zn->gain * 0.45f;
         for (size_t i = 0; i < n; i++) {
@@ -311,8 +323,14 @@ void p4_sampler_process_block(p4_sampler_t *s, float *out_l, float *out_r, size_
                 break;
             }
             float frac = (float)(vc->pos - (double)i0);
-            float xm1 = (i0 > 0) ? pcm[i0 - 1] : pcm[0];
-            float smp = hermite4(xm1, pcm[i0], pcm[i0 + 1], pcm[i0 + 2], frac);
+            float smp;
+            if (pcm16) {
+                float xm1 = (float)((i0 > 0) ? pcm16[i0 - 1] : pcm16[0]);
+                smp = hermite4(xm1, (float)pcm16[i0], (float)pcm16[i0 + 1], (float)pcm16[i0 + 2], frac) * inv16;
+            } else {
+                float xm1 = (i0 > 0) ? pcm[i0 - 1] : pcm[0];
+                smp = hermite4(xm1, pcm[i0], pcm[i0 + 1], pcm[i0 + 2], frac);
+            }
 
             if (vc->gate) {
                 vc->env += vc->atk_inc;

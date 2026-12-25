@@ -45,6 +45,8 @@ typedef enum {
     P4_HW_ADC_MUX,          /*!< Analog MUX channel (e.g. CD74HC4067) */
     P4_HW_ENCODER_GPIO,     /*!< Quadrature rotary encoder on GPIO A/B + optional push GPIO */
     P4_HW_FSR_PAD,          /*!< Pressure-sensitive FSR / Piezo pad on ADC channel */
+    P4_HW_MCP23017_BTN,     /*!< Active-low button on I2C MCP23017 expander pin (0..15) */
+    P4_HW_MCP23017_ENC,     /*!< Quadrature encoder on I2C MCP23017 expander pins A/B (0..15) */
     P4_HW_CUSTOM,           /*!< Custom developer hardware driver callback */
 } p4_hw_type_t;
 
@@ -55,7 +57,7 @@ typedef struct {
     int8_t gpio_push;       /*!< Optional encoder push button GPIO (-1 if unused) */
     int8_t led_gpio;        /*!< Optional physical LED GPIO (-1 if unused) */
     int8_t adc_channel;     /*!< ADC channel for pots/faders/FSR pads (-1 if unused) */
-    uint8_t mux_addr;       /*!< Analog MUX address (0..15) */
+    uint8_t mux_addr;       /*!< Analog MUX address (0..15) or MCP23017 7-bit I2C addr (0x20..0x27) */
     uint16_t threshold;     /*!< Trigger threshold for FSR/piezo pressure pads */
     float (*custom_read)(uint16_t ctrl_id, void *ctx); /*!< Custom HW driver hook */
     void *custom_ctx;

@@ -4,8 +4,8 @@ idf_component_register(
     INCLUDE_DIRS
         "."
         "../../../sdk/common"
-    EMBED_TXTFILES
-        "webui_bundle.html"
+    EMBED_FILES
+        "webui_bundle.html.gz"
     REQUIRES
         esp_wifi
         esp_event

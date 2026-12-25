@@ -7,6 +7,7 @@ already-active IDF_PATH environment (e.g. GitHub Actions CI).
 
 import argparse
 import glob
+import gzip
 import os
 import pathlib
 import re
@@ -71,7 +72,10 @@ def bundle_webui_single_html() -> None:
 
     out = ROOT / "firmware" / "c6-radio" / "main" / "webui_bundle.html"
     out.write_text(html, encoding="utf-8")
-    print(f"Bundled Web UI -> {out} ({len(html)} bytes)")
+    out_gz = ROOT / "firmware" / "c6-radio" / "main" / "webui_bundle.html.gz"
+    gz_bytes = gzip.compress(html.encode("utf-8"), compresslevel=9)
+    out_gz.write_bytes(gz_bytes)
+    print(f"Bundled Web UI -> {out} ({len(html)} bytes) + {out_gz.name} ({len(gz_bytes)} bytes, {100*len(gz_bytes)/max(1,len(html)):.1f}%)")
 
 
 def build_webui() -> None:
@@ -93,7 +97,7 @@ def build_p4() -> None:
 
 
 def build_c6() -> None:
-    if not (ROOT / "firmware" / "c6-radio" / "main" / "webui_bundle.html").exists():
+    if not (ROOT / "firmware" / "c6-radio" / "main" / "webui_bundle.html.gz").exists():
         build_webui()
     proj = ROOT / "firmware" / "c6-radio"
     run_idf(proj, "esp32c6", "build")
