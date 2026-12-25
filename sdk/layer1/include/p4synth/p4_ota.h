@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_ota.h
+ * @brief Mandatory Multi-Slot Wireless OTA Firmware Manager (ota_0 .. ota_2).
+ *
+ * Enumerates installed synth firmware slots in 16 MB SPI Flash, switches active
+ * boot slots, and receives streamed wireless OTA images over the C6 SDIO link.
+ */
+
 #define P4_OTA_MAX_SLOTS 3
 
 typedef struct {

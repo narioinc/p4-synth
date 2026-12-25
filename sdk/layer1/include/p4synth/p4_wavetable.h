@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_wavetable.h
+ * @brief Morphing Wavetable Oscillator with 8-Octave Bandlimited Mipmaps & Phase Warp.
+ *
+ * Stores Serum/Vital-compatible 2048-sample frames in PSRAM with an optional
+ * 8-octave Nyquist-bandlimited mipmap pyramid and bend/hard-sync/wavefold warps.
+ */
+
 #define P4_WT_FRAME_LEN  2048 /* Standard Serum / Vital wavetable frame size */
 #define P4_WT_MIP_LEVELS 8    /* 8-octave Nyquist band-limited mipmap pyramid */
 
@@ -46,8 +54,11 @@ bool p4_wt_bank_init_builtin(p4_wavetable_bank_t *bank);
  */
 bool p4_wt_bank_load_sd(p4_wavetable_bank_t *bank, const char *wav_path);
 
+/** @brief Free PSRAM frame and mipmap buffers owned by bank. */
 void  p4_wt_bank_free(p4_wavetable_bank_t *bank);
+/** @brief Bind oscillator to bank and initialize phase state for sample_rate Hz. */
 void  p4_wt_osc_init(p4_wt_osc_t *osc, const p4_wavetable_bank_t *bank, float sample_rate);
+/** @brief Advance oscillator by one sample at freq_hz using mipmap selection and warp. */
 float p4_wt_osc_process(p4_wt_osc_t *osc, float freq_hz);
 
 #ifdef __cplusplus

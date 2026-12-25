@@ -9,6 +9,14 @@ extern "C" {
 #endif
 
 /**
+ * @file p4_net_midi.h
+ * @brief Wireless Network Music Protocols: OSC 1.0, BLE-MIDI 1.0 & AppleMIDI / RTP-MIDI.
+ *
+ * Parses UDP/BLE datagrams bridged from the onboard ESP32-C6 radio into
+ * p4_controls updates and Core 1 lock-free MIDI audio events.
+ */
+
+/**
  * @brief Callback invoked when a wireless OSC message arrives (e.g. "/p4/bpm" or custom paths).
  */
 typedef void (*p4_osc_cb_t)(const char *address, float value, void *user_ctx);

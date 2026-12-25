@@ -10,6 +10,14 @@ extern "C" {
 #endif
 
 /**
+ * @file p4_ringbuf.h
+ * @brief Lock-free Single-Producer Single-Consumer (SPSC) Core 0 -> Core 1 event ring buffer.
+ *
+ * Uses C11 acquire/release atomics so Core 0 (MIDI, touch, controls, WebUI) can
+ * enqueue normalized events without ever blocking or taking mutexes on Core 1.
+ */
+
+/**
  * @brief Normalized MIDI / Control event passed lock-free from Core 0 -> Core 1.
  */
 typedef enum {
@@ -44,12 +52,14 @@ typedef struct {
     atomic_uint_fast32_t tail; /* Written only by consumer (Core 1) */
 } p4_event_queue_t;
 
+/** @brief Reset ring buffer head and tail indices to empty. */
 static inline void p4_event_queue_init(p4_event_queue_t *q)
 {
     atomic_init(&q->head, 0);
     atomic_init(&q->tail, 0);
 }
 
+/** @brief Enqueue one event from Core 0 producer; returns false if queue is full. */
 static inline bool p4_event_queue_push(p4_event_queue_t *q, const p4_event_t *evt)
 {
     uint32_t head = atomic_load_explicit(&q->head, memory_order_relaxed);
@@ -62,6 +72,7 @@ static inline bool p4_event_queue_push(p4_event_queue_t *q, const p4_event_t *ev
     return true;
 }
 
+/** @brief Dequeue one event on Core 1 audio consumer; returns false if queue is empty. */
 static inline bool p4_event_queue_pop(p4_event_queue_t *q, p4_event_t *out)
 {
     uint32_t tail = atomic_load_explicit(&q->tail, memory_order_relaxed);

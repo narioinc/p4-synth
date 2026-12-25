@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_drums.h
+ * @brief Zero-Sample 8-Voice Analog 808/909 Drum Synthesizer.
+ *
+ * Synthesizes Kick, Snare, Clap, Closed/Open 6-oscillator metallic Hi-Hats
+ * (with automatic choke), Tom, Rimshot, and Cowbell purely in Core 1 DSP.
+ */
+
 typedef enum {
     P4_DRUM_KICK = 0,     /*!< GM Note 36: Analog 808/909 pitch-swept sub kick */
     P4_DRUM_SNARE,        /*!< GM Note 38: Dual-mode body + bandpassed snare snap */

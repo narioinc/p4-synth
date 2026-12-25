@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_graph.h
+ * @brief Audio-Rate Modular DSP Patchbay & Node Graph (up to 12 nodes, 24 cables).
+ *
+ * Connects arbitrary Core 1 DSP node callbacks via additive audio sums,
+ * audio-rate ring modulation, or audio-rate FM/modulation buses with zero alloc.
+ */
+
 #define P4_GRAPH_MAX_NODES 12
 #define P4_GRAPH_MAX_CONNS 24
 

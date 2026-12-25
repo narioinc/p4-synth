@@ -9,6 +9,15 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_touch.h
+ * @brief Multi-Touch Input Pipeline, 1-Euro Smoothing, Calibration & Gesture Dispatcher.
+ *
+ * Unifies I2C capacitive panels (Goodix GT9271/GT911), SPI resistive panels, and
+ * WebUI pointer events into normalized 1:1 display coordinates with adaptive 125 Hz
+ * polling, tap/long-press gestures, and hit-test helpers.
+ */
+
 #define P4_TOUCH_MAX_POINTS     5
 #define P4_TOUCH_MAX_SOURCES    4
 #define P4_TOUCH_MAX_LISTENERS  8

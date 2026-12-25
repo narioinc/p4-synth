@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_sequencer.h
+ * @brief 8-Track Polyrhythmic Step Sequencer with Probability, Ratchets, Swing & P-Locks.
+ *
+ * Runs on Core 0 with per-track step lengths [1..64], Euclidean rhythm filling,
+ * probability gating, sub-step ratchets [1..4], and up to 2 parameter locks/step.
+ */
+
 #define P4_SEQ_MAX_TRACKS 8
 #define P4_SEQ_MAX_STEPS  64
 #define P4_SEQ_MAX_PLOCKS 2

@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_sdcard.h
+ * @brief microSD Card Mount (4-Bit SDMMC), PSRAM WAV Scanner, Binary Blobs & Direct Tape Recorder.
+ *
+ * Non-fatally mounts FAT32 microSD on SDMMC Slot 0 and provides PSRAM sample
+ * loading, binary project slot persistence, and lock-free stereo WAV capture.
+ */
+
 #define P4_SD_MOUNT_POINT "/sdcard"
 #define P4_SD_MAX_SAMPLES 16
 #define P4_SD_MAX_NAME    32

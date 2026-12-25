@@ -10,6 +10,14 @@ extern "C" {
 #endif
 
 /**
+ * @file p4_recorder.h
+ * @brief Standalone Lock-Free 16-Bit Stereo WAV Direct-to-SD Audio Recorder.
+ *
+ * Uses a 256 KB PSRAM ring buffer so Core 1 pushes stereo audio with zero disk
+ * stalls while Core 0 drains PCM chunks and finalizes the RIFF/WAVE header.
+ */
+
+/**
  * @brief Initialize the Direct-to-SD Stereo 16-bit WAV Recorder (allocates 256 KB PSRAM ring buffer).
  */
 esp_err_t p4_recorder_init(uint32_t sample_rate);

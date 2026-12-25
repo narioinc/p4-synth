@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_tuning.h
+ * @brief Microtonal Tuning Tables, Scala (.scl) Loader & Analog VCO Thermal Drift.
+ *
+ * Maps MIDI notes + pitch bend to Hz across 12-TET, Just Intonation, Pythagorean,
+ * 22-Shruti, 24-TET Maqam, Bohlen-Pierce, or arbitrary microSD `.scl` files.
+ */
+
 #define P4_TUNING_MAX_DEGREES 32
 
 typedef enum {

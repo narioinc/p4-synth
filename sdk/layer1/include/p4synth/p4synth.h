@@ -10,6 +10,15 @@ extern "C" {
 #endif
 
 /**
+ * @file p4synth.h
+ * @brief Top-level P4-1 Synth Layer 1 SDK bootstrap, board pinout, and display mode policy.
+ *
+ * Call p4synth_init() once at the start of app_main() before bringing up audio,
+ * display, touch, or MIDI subsystems. Initializes the IRAM fast-math LUT,
+ * shared board buses, and global display output policy.
+ */
+
+/**
  * @brief Mutually exclusive display output mode (Physical OR Virtual — never both).
  */
 typedef enum {

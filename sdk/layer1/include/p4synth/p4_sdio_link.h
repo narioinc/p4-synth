@@ -9,6 +9,14 @@ extern "C" {
 #endif
 
 /**
+ * @file p4_sdio_link.h
+ * @brief 40 MHz 4-Bit SDIO Host Bridge between ESP32-P4 and Onboard ESP32-C6 Radio.
+ *
+ * Multiplexes WebUI control/key telemetry, Virtual Display dirty-band frames,
+ * wireless OSC/RTP-MIDI packets, Wi-Fi provisioning, and 64 KB PSRAM-buffered OTA.
+ */
+
+/**
  * @brief Start the 4-bit SDIO Host link to the onboard ESP32-C6 (Core 0).
  *        Automatically registers the Virtual Display sink and bridges Web UI
  *        controls & keys into Core 1's lock-free audio event queue.

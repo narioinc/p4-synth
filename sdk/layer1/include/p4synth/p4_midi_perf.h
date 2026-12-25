@@ -9,6 +9,15 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_midi_perf.h
+ * @brief MIDI Performance Engine: Scale Quantizer, Chord Generator, Arp/Latch & 24-PPQN Clock.
+ *
+ * Transforms live keyboard notes into quantized scales, multi-note chords, and
+ * latched multi-octave arpeggios, while driving 24-PPQN MIDI Clock Out and 4-lane
+ * 16th-note parameter automation.
+ */
+
 typedef enum {
     P4_SCALE_CHROMATIC = 0,
     P4_SCALE_MAJOR,
@@ -90,11 +99,17 @@ typedef struct {
     uint32_t              rng;
 } p4_midi_perf_t;
 
+/** @brief Initialize MIDI performance engine at bpm; if note_cb is NULL, forwards directly to p4_audio. */
 void    p4_perf_init(p4_midi_perf_t *p, float bpm, p4_perf_note_out_cb_t note_cb, void *ctx);
+/** @brief Snap midi_note to the nearest degree in the active scale and root_note. */
 uint8_t p4_perf_quantize_note(const p4_midi_perf_t *p, uint8_t midi_note);
+/** @brief Select active scale preset and tonic root_note (0=C .. 11=B). */
 void    p4_perf_set_scale(p4_midi_perf_t *p, p4_scale_type_t scale, uint8_t root_note);
+/** @brief Select single-finger chord voicing mode (P4_CHORD_OFF disables). */
 void    p4_perf_set_chord(p4_midi_perf_t *p, p4_chord_type_t chord);
+/** @brief Configure arpeggiator direction mode, hold/latch flag, and octave span [1..3]. */
 void    p4_perf_set_arp(p4_midi_perf_t *p, p4_arp_mode_t mode, bool latch, uint8_t octaves);
+/** @brief Set master BPM [40..240] and toggle 24-PPQN USB-MIDI Clock broadcast. */
 void    p4_perf_set_bpm(p4_midi_perf_t *p, float bpm, bool send_usb_clock);
 
 /**

@@ -10,6 +10,15 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_midi_surface.h
+ * @brief Universal USB-MIDI Controller Surface, VID:PID Profiles & Persistent MIDI Learn.
+ *
+ * Auto-matches connected MIDI keyboards (Akai MPK Mini Mk4, Arturia MiniLab 3,
+ * Novation Launchkey Mk3/Mk4, KORG nanoKONTROL2) into unified knob/pad/transport
+ * events with microSD MIDI Learn maps and RGB pad / OLED feedback.
+ */
+
 #define P4_SURFACE_MAX_PROFILES 16
 #define P4_SURFACE_MAX_LEARN    48
 

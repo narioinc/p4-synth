@@ -9,6 +9,15 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_controls.h
+ * @brief Unified Layer 1 Control Registry, Hardware I/O Scanner & Bidirectional WebUI/MIDI Sync.
+ *
+ * Register each knob, fader, encoder, button, or pad once to automatically expose
+ * it across physical hardware (GPIO, ADC, MUX, dual MCP23017), USB-MIDI CC, and
+ * the WebUI with O(1) lookup tables and loop-free bidirectional state sync.
+ */
+
 #define P4_MAX_CONTROLS 96
 
 typedef enum {

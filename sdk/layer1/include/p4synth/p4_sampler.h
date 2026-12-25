@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_sampler.h
+ * @brief Multi-Zone PSRAM Keygroup Sampler & SFZ Instrument Loader.
+ *
+ * Supports up to 32 key/velocity zones (float32 or compact int16_t in PSRAM),
+ * 12 polyphonic voices, sustain loops, and 4-point cubic Hermite interpolation.
+ */
+
 #define P4_SAMPLER_MAX_ZONES   32
 #define P4_SAMPLER_MAX_VOICES  12
 

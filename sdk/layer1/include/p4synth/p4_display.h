@@ -10,6 +10,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_display.h
+ * @brief RGB565 Framebuffer, Dirty-Band Tracker, Mutually Exclusive Physical/Virtual Sinks & 2D GFX.
+ *
+ * Drives either the attached Waveshare 7" MIPI-DSI panel (1280x720) OR the WebUI
+ * Virtual Display (never both simultaneously) with 64-byte cache-aligned framebuffers.
+ */
+
 #define P4_DISPLAY_DEFAULT_W 240
 #define P4_DISPLAY_DEFAULT_H 240
 

@@ -10,6 +10,14 @@ extern "C" {
 #endif
 
 /**
+ * @file p4_display_sinks.h
+ * @brief Physical Display Drivers & Sink Adapters (Waveshare 7" MIPI-DSI, ST7789 SPI, generic esp_lcd).
+ *
+ * Probes and attaches physical display panels onto the Layer 1 p4_display runtime,
+ * automatically disabling WebSocket Virtual Display streaming when physical is active.
+ */
+
+/**
  * @brief Pin & bus configuration for a physical SPI ST7789 240x240 RGB565 LCD.
  */
 typedef struct {

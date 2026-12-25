@@ -10,6 +10,15 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_audio.h
+ * @brief Hard-real-time Core 1 I2S/ES8311 stereo audio engine and lock-free event bridge.
+ *
+ * Drives the Waveshare ESP32-P4 ES8311 codec over 32-bit I2S DMA on dedicated
+ * Core 1, draining lock-free events from Core 0 with sample-accurate slicing
+ * (<21 us jitter at 48 kHz), DC-blocking, smoothed gain, and soft-knee limiting.
+ */
+
 #define P4_AUDIO_MAX_BLOCK_FRAMES 128
 
 /**
@@ -52,10 +61,15 @@ typedef struct {
     void *user_ctx;
 } p4_audio_config_t;
 
+/** @brief Configure ES8311 codec, I2S DMA channels, and Core 1 audio callback. */
 esp_err_t p4_audio_init(const p4_audio_config_t *config);
+/** @brief Start the pinned Core 1 hard-real-time audio render task. */
 esp_err_t p4_audio_start(void);
+/** @brief Stop Core 1 audio rendering and mute I2S DMA output cleanly. */
 esp_err_t p4_audio_stop(void);
+/** @brief Set ES8311 hardware headphone/line output volume [0 .. 100%]. */
 esp_err_t p4_audio_set_volume(uint8_t volume_pct);
+/** @brief Enable or disable the onboard NS4150B speaker power amplifier (GPIO53). */
 esp_err_t p4_audio_set_speaker_pa(bool enable);
 
 /**

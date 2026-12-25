@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_pitch.h
+ * @brief Stereo Dual-Grain Hann-Windowed Pitch Shifter & Shimmer Feedback Engine.
+ *
+ * Real-time ±12 semitone pitch shifting with 180-degree phase-offset dual grains
+ * and optional pitch-shifted feedback for ambient shimmer tails.
+ */
+
 #define P4_PITCH_BUF_LEN 4096 /* Power of 2 (~85 ms grain window @ 48 kHz) */
 
 typedef struct {

@@ -10,6 +10,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_usb_midi.h
+ * @brief Class-Compliant USB-MIDI 1.0 Host Stack (up to 4 Simultaneous Devices via Hub).
+ *
+ * Enumerates USB-MIDI controllers on the ESP32-P4 USB-HS port, forwards decoded
+ * notes/CCs lock-free into Core 1 p4_audio, and provides Bulk OUT TX helpers.
+ */
+
 #define P4_USB_MIDI_MAX_DEVS 4
 
 typedef struct {
@@ -41,17 +49,24 @@ typedef struct {
     .user_ctx = NULL,                  \
 }
 
+/** @brief Start the USB-MIDI 1.0 Host daemon and client tasks on Core 0. */
 esp_err_t p4_usb_midi_start(const p4_usb_midi_config_t *config);
+/** @brief Snapshot connected USB-MIDI device metadata and packet counters. */
 void p4_usb_midi_get_status(p4_usb_midi_status_t *out);
 
 /**
  * @brief Send a raw 4-byte USB-MIDI 1.0 Event Packet to the connected controller's Bulk OUT EP.
  */
 esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4]);
+/** @brief Send MIDI Note On (ch [0..15], note [0..127], vel [0..127]) over USB-MIDI OUT. */
 esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel);
+/** @brief Send MIDI Note Off (ch [0..15], note [0..127], vel [0..127]) over USB-MIDI OUT. */
 esp_err_t p4_usb_midi_send_note_off(uint8_t ch, uint8_t note, uint8_t vel);
+/** @brief Send MIDI Control Change (ch [0..15], cc [0..127], value [0..127]) over USB-MIDI OUT. */
 esp_err_t p4_usb_midi_send_cc(uint8_t ch, uint8_t cc, uint8_t value);
-esp_err_t p4_usb_midi_send_realtime(uint8_t status_byte); /* 0xF8 Clock, 0xFA Start, 0xFC Stop */
+/** @brief Send 1-byte MIDI System Realtime byte (0xF8 Clock, 0xFA Start, 0xFC Stop). */
+esp_err_t p4_usb_midi_send_realtime(uint8_t status_byte);
+/** @brief Fragment and transmit a MIDI SysEx buffer (including 0xF0..0xF7) over USB-MIDI OUT. */
 esp_err_t p4_usb_midi_send_sysex(const uint8_t *data, size_t len);
 
 #ifdef __cplusplus

@@ -9,6 +9,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_storage.h
+ * @brief Banked JSON Control-Surface Preset Manager on microSD (/sdcard/presets/).
+ *
+ * Snapshots and restores all registered p4_controls parameter values as
+ * human-readable JSON files organized by bank name.
+ */
+
 #define P4_PRESET_MAX_NAME 32
 #define P4_PRESET_MAX_LIST 32
 

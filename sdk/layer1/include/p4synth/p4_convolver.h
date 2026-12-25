@@ -8,6 +8,14 @@
 extern "C" {
 #endif
 
+/**
+ * @file p4_convolver.h
+ * @brief Real-Packed Stereo Uniform Partitioned FFT Convolver (ESP-DSP PIE SIMD).
+ *
+ * Convolves stereo audio in 64-frame blocks against built-in or microSD `.wav`
+ * impulse responses (up to 4096 samples / ~85 ms) using PSRAM frequency delay lines.
+ */
+
 #define P4_CONV_BLOCK_SIZE  64
 #define P4_CONV_FFT_SIZE    128    /* 2 * P4_CONV_BLOCK_SIZE for overlap-save */
 #define P4_CONV_MAX_PARTS   64     /* 64 * 64 = 4096 samples (~85 ms cab/spring/room IR) */
