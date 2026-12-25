@@ -51,6 +51,9 @@ const sidebars = {
         'layer1/advanced-synthesis',
         'layer1/sampler-drums-tuning',
         'layer1/convolver-pitch-graph',
+        'layer1/granular-fm-additive-sf2',
+        'layer1/automation-morph-generative-mpe',
+        'layer1/mixer-usb-link-panel-ui-prof',
       ],
     },
     {
