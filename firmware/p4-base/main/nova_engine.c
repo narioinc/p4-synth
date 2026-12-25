@@ -5,6 +5,7 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "p4synth/p4_controls.h"
@@ -18,6 +19,9 @@ static float s_brightness  = 0.90f;
 static float s_master_vol  = 0.95f;
 static float s_master_gain = 0.35f;
 static bool  s_speaker_pa  = true;
+static bool  s_loading_settings = false;
+static bool  s_cfg_dirty = false;
+static int64_t s_cfg_dirty_us = 0;
 
 #define NOVA_PROJ_MAGIC   0x4E4F5641U /* "NOVA" */
 #define NOVA_PROJ_VERSION 1U
@@ -645,20 +649,43 @@ void nova_engine_select_slot(uint8_t slot)
     nova_engine_toast(b);
 }
 
-void nova_engine_save_settings(void)
+static void mark_settings_dirty(void)
 {
+    if (s_loading_settings) return;
+    s_cfg_dirty = true;
+    s_cfg_dirty_us = esp_timer_get_time();
+}
+
+static bool save_settings_nvs(bool show_toast)
+{
+    s_cfg_dirty = false;
     nvs_handle_t h = 0;
     if (nvs_open("nova_cfg", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_u8(h, "bright", (uint8_t)(s_brightness * 100.0f));
-        nvs_set_u8(h, "vol",    (uint8_t)(s_master_vol * 100.0f));
-        nvs_set_u8(h, "gain",   (uint8_t)(s_master_gain * 100.0f));
+        uint8_t bright_pct = (uint8_t)(s_brightness * 100.0f + 0.5f);
+        uint8_t vol_pct    = (uint8_t)(s_master_vol * 100.0f + 0.5f);
+        uint8_t gain_pct   = (uint8_t)(s_master_gain * 100.0f + 0.5f);
+        uint8_t swing_pct  = (uint8_t)((s_proj.swing * 2.0f) * 100.0f + 0.5f);
+        uint16_t bpm_int   = (uint16_t)(s_proj.bpm + 0.5f);
+        nvs_set_u8(h, "bright", bright_pct);
+        nvs_set_u8(h, "vol",    vol_pct);
+        nvs_set_u8(h, "gain",   gain_pct);
+        nvs_set_u8(h, "swing",  swing_pct);
+        nvs_set_u16(h, "bpm",   bpm_int);
         nvs_set_u8(h, "spk_pa", s_speaker_pa ? 1u : 0u);
         nvs_commit(h);
         nvs_close(h);
-        nova_engine_toast("SETTINGS SAVED!");
-    } else {
-        nova_engine_toast("NVS SAVE FAILED");
+        ESP_LOGI(TAG, "Saved global settings to NVS (bright=%u%% vol=%u%% gain=%u%% swing=%u%% bpm=%u spk=%u)",
+                 bright_pct, vol_pct, gain_pct, swing_pct, (unsigned)bpm_int, (unsigned)s_speaker_pa);
+        if (show_toast) nova_engine_toast("SETTINGS SAVED!");
+        return true;
     }
+    if (show_toast) nova_engine_toast("NVS SAVE FAILED");
+    return false;
+}
+
+void nova_engine_save_settings(void)
+{
+    save_settings_nvs(true);
 }
 
 void nova_engine_load_settings(void)
@@ -671,6 +698,7 @@ void nova_engine_load_settings(void)
     nvs_handle_t h = 0;
     if (nvs_open("nova_cfg", NVS_READONLY, &h) == ESP_OK) {
         uint8_t v = 0;
+        uint16_t v16 = 0;
         if (nvs_get_u8(h, "bright", &v) == ESP_OK) {
             if (v < 5) v = 5;
             if (v > 100) v = 100;
@@ -684,21 +712,40 @@ void nova_engine_load_settings(void)
             if (v > 100) v = 100;
             s_master_gain = (float)v / 100.0f;
         }
+        if (nvs_get_u8(h, "swing", &v) == ESP_OK) {
+            if (v > 100) v = 100;
+            s_proj.swing = ((float)v / 100.0f) * 0.5f;
+        }
+        if (nvs_get_u16(h, "bpm", &v16) == ESP_OK) {
+            if (v16 >= 60 && v16 <= 200) s_proj.bpm = (float)v16;
+        }
         if (nvs_get_u8(h, "spk_pa", &v) == ESP_OK) {
             s_speaker_pa = (v != 0);
         }
         nvs_close(h);
+        ESP_LOGI(TAG, "Restored global settings from NVS (bright=%u%% vol=%u%% gain=%u%% swing=%u%% bpm=%.0f spk=%u)",
+                 (unsigned)(s_brightness * 100.0f + 0.5f),
+                 (unsigned)(s_master_vol * 100.0f + 0.5f),
+                 (unsigned)(s_master_gain * 100.0f + 0.5f),
+                 (unsigned)(s_proj.swing * 200.0f + 0.5f),
+                 s_proj.bpm, (unsigned)s_speaker_pa);
     }
-    /* Apply & sync all global settings to hardware + WebUI controls */
-    p4_display_set_backlight((uint8_t)(s_brightness * 100.0f));
-    p4_audio_set_volume((uint8_t)(s_master_vol * 100.0f));
+    /* Apply to hardware FIRST, then sync controls with s_loading_settings=true so
+     * SPK_PA isn't toggled and auto-save isn't re-triggered on boot! */
+    p4_display_set_backlight((uint8_t)(s_brightness * 100.0f + 0.5f));
+    p4_audio_set_volume((uint8_t)(s_master_vol * 100.0f + 0.5f));
     p4_audio_set_gain(1.0f + s_master_gain * 4.0f);
     p4_audio_set_speaker_pa(s_speaker_pa);
 
-    p4_ctrl_set_value(NOVA_CTRL_BRIGHT, s_brightness,  P4_CTRL_SRC_INTERNAL);
-    p4_ctrl_set_value(NOVA_CTRL_VOLUME, s_master_vol,  P4_CTRL_SRC_INTERNAL);
-    p4_ctrl_set_value(NOVA_CTRL_GAIN,   s_master_gain, P4_CTRL_SRC_INTERNAL);
+    s_loading_settings = true;
+    p4_ctrl_set_value(NOVA_CTRL_BRIGHT, s_brightness,              P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_VOLUME, s_master_vol,              P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_GAIN,   s_master_gain,             P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_SWING,  s_proj.swing * 2.0f,       P4_CTRL_SRC_INTERNAL);
+    p4_ctrl_set_value(NOVA_CTRL_BPM,    (s_proj.bpm - 60.0f) / 140.0f, P4_CTRL_SRC_INTERNAL);
     p4_ctrl_set_value(NOVA_CTRL_SPK_PA, s_speaker_pa ? 1.0f : 0.0f, P4_CTRL_SRC_INTERNAL);
+    s_loading_settings = false;
+    s_cfg_dirty = false;
     nova_engine_sync_leds();
 }
 
@@ -838,8 +885,8 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_SUSTAIN: tc->sustain = value; break;
     case NOVA_CTRL_RELEASE: tc->release = value; break;
     case NOVA_CTRL_TRK_VOL: tc->volume  = value; break;
-    case NOVA_CTRL_BPM:     s_proj.bpm  = 60.0f + value * 140.0f; break;
-    case NOVA_CTRL_SWING:   s_proj.swing = value * 0.5f; break;
+    case NOVA_CTRL_BPM:     s_proj.bpm  = 60.0f + value * 140.0f; mark_settings_dirty(); break;
+    case NOVA_CTRL_SWING:   s_proj.swing = value * 0.5f; mark_settings_dirty(); break;
     case NOVA_CTRL_DLY_MIX: s_proj.delay_mix = value; break;
     case NOVA_CTRL_DLY_FB:  s_proj.delay_fb  = value * 0.85f; break;
     case NOVA_CTRL_REV_MIX: s_proj.reverb_mix = value; break;
@@ -847,21 +894,25 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_GAIN:
         s_master_gain = value;
         p4_audio_set_gain(1.0f + value * 4.0f);
+        mark_settings_dirty();
         break;
     case NOVA_CTRL_VOLUME:
         s_master_vol = value;
-        p4_audio_set_volume((uint8_t)(value * 100.0f));
+        p4_audio_set_volume((uint8_t)(value * 100.0f + 0.5f));
+        mark_settings_dirty();
         break;
     case NOVA_CTRL_BRIGHT: {
         float b = value < 0.05f ? 0.05f : (value > 1.0f ? 1.0f : value);
         s_brightness = b;
-        p4_display_set_backlight((uint8_t)(b * 100.0f));
+        p4_display_set_backlight((uint8_t)(b * 100.0f + 0.5f));
+        mark_settings_dirty();
         break;
     }
     case NOVA_CTRL_SPK_PA:
-        if (pressed) {
+        if (pressed && !s_loading_settings) {
             s_speaker_pa = !s_speaker_pa;
             p4_audio_set_speaker_pa(s_speaker_pa);
+            mark_settings_dirty();
             nova_engine_toast(s_speaker_pa ? "SPEAKER PA: ON" : "SPEAKER PA: OFF");
         }
         break;
@@ -894,6 +945,10 @@ void nova_engine_note_event(bool note_on, uint8_t note, float velocity)
 void nova_engine_get_snapshot(nova_ui_snapshot_t *out)
 {
     if (!out) return;
+    /* Debounced NVS auto-save: commits global settings 1.5 s after last slider/toggle edit */
+    if (s_cfg_dirty && (esp_timer_get_time() - s_cfg_dirty_us) >= 1500000LL) {
+        save_settings_nvs(false);
+    }
     out->page = s_page;
     out->active_track = s_active_trk;
     out->cur_step = s_cur_step;
