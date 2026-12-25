@@ -100,6 +100,7 @@ esp_err_t p4_surface_init(p4_surface_cb_t cb, void *user_ctx)
     p4_surface_register_profile(&p4_profile_novation_launchkey_mini_mk4);
     p4_surface_register_profile(&p4_profile_novation_launchkey_mk3);
     p4_surface_register_profile(&p4_profile_korg_nanokontrol2);
+    p4_surface_register_profile(&p4_profile_mvave_smc_pad);
     p4_surface_register_profile(&k_profile_generic);
     ESP_LOGI(TAG, "MIDI Control Surface initialized (%u profiles registered)", (unsigned)s_num_profiles);
     return ESP_OK;

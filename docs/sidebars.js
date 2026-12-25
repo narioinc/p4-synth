@@ -33,6 +33,7 @@ const sidebars = {
         'synths/p4-fm8',
         'synths/p4-studio',
         'synths/p4-groovebox',
+        'synths/p4-chop',
       ],
     },
   ],
@@ -54,6 +55,7 @@ const sidebars = {
         'layer1/granular-fm-additive-sf2',
         'layer1/automation-morph-generative-mpe',
         'layer1/mixer-usb-link-panel-ui-prof',
+        'layer1/sample-slicer-stretch-edit',
       ],
     },
     {

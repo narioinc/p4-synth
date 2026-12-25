@@ -60,6 +60,7 @@ extern const p4_midi_profile_t p4_profile_novation_launchkey_mini_mk3;
 extern const p4_midi_profile_t p4_profile_novation_launchkey_mini_mk4;
 extern const p4_midi_profile_t p4_profile_novation_launchkey_mk3;
 extern const p4_midi_profile_t p4_profile_korg_nanokontrol2;
+extern const p4_midi_profile_t p4_profile_mvave_smc_pad;
 
 /**
  * @brief Initialize the Universal MIDI Control Surface + register all built-in profiles
