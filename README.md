@@ -91,6 +91,17 @@ Flash the default firmware (`firmware/p4-base`, also available as a standalone e
 
 👉 **[Explore P4-NOVA Architecture & User Guide →](https://narioinc.github.io/p4-synth/p4-nova/overview)**
 
+### More Ready-to-Flash Example Synths (`examples/`)
+Every example below is a standalone Layer 1 SDK firmware that can coexist across your board's **3 OTA slots** (`ota_0`, `ota_1`, `ota_2`):
+
+- **[P4-CHOP](https://narioinc.github.io/p4-synth/synths/p4-chop)** ([`examples/p4-chop/`](examples/p4-chop/)) — SP-404/MPC-style sample slicer, independent WSOLA time-stretch & pitch, touch-scrubbable waveform, stutter/tape-stop FX, live bus resampling, 4 factory loops + `/sdcard/samples/*.wav`, and optional **M-VAVE SMC-PAD** support.
+- **[P4-Granular](https://narioinc.github.io/p4-synth/synths/p4-granular)** ([`examples/p4-granular/`](examples/p4-granular/)) — 16-grain Hann-windowed stereo PSRAM cloud synth with auto-loaded microSD WAVs, Touch XY grain scrubber, `HOLD` drone, and stereo feedback reverb.
+- **[P4-FM8](https://narioinc.github.io/p4-synth/synths/p4-fm8)** ([`examples/p4-fm8/`](examples/p4-fm8/)) — 6-voice × 8-operator (48-Op) polyphonic DX/FM synthesizer with 4 selectable topologies, live operator block diagram, and Touch XY Mod-Index & Feedback pad.
+- **[P4-STUDIO](https://narioinc.github.io/p4-synth/synths/p4-studio)** ([`examples/p4-studio/`](examples/p4-studio/)) — All-in-one DSP workstation combining Wavetable, Karplus-Strong, 16-Mode Modal, and 16-Band Vocoder engines with Moog/Chorus/Tape/FDN/Comp FX, 64-band PIE FFT spectrum, PSRAM looper, and Akai MPK Mini Mk4 integration.
+- **[P4-Groovebox](https://narioinc.github.io/p4-synth/synths/p4-groovebox)** ([`examples/p4-groovebox/`](examples/p4-groovebox/)) — 8-voice analog 808/909 drum machine + multi-zone Rhodes/`.sfz` sampler, polyrhythmic Euclidean `E(k,16)` sequencer, microtonal tunings, convolution IR reverb, and direct-to-SD stereo WAV recorder.
+
+👉 **[Browse All Synths & Screenshots →](https://narioinc.github.io/p4-synth/synths/overview)**
+
 ---
 
 ## 🔄 Bonus: Port Any M-VAVE FM-1 Synth in 1 Command (Zero Code Changes)
