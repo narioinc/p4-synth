@@ -12,11 +12,31 @@
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
+#include "p4synth/p4_panel_hw.h"
+#include "esp_timer.h"
 
 #include "nova_engine.h"
 #include "nova_ui.h"
 
 static const char *TAG = "p4_nova_main";
+
+static void on_panel_hw_event(const p4_panel_event_t *evt, void *ctx)
+{
+    (void)ctx;
+    if (!evt) return;
+    if (evt->type == P4_PANEL_EVT_HTTM_PRESS) {
+        switch (evt->index) {
+        case P4_HTTM_PLAY:  p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); break;
+        case P4_HTTM_PAUSE: p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); break;
+        case P4_HTTM_REC:   p4_ctrl_set_value(NOVA_CTRL_REC,  1.0f, P4_CTRL_SRC_HARDWARE); break;
+        case P4_HTTM_MUTE:  p4_ctrl_set_value(NOVA_CTRL_MUTE, 1.0f, P4_CTRL_SRC_HARDWARE); break;
+        default: break;
+        }
+    } else if (evt->type == P4_PANEL_EVT_FADER_MOVE) {
+        p4_ctrl_set_value(evt->index == 0 ? NOVA_CTRL_VOLUME : NOVA_CTRL_CUTOFF,
+                          evt->value, P4_CTRL_SRC_HARDWARE);
+    }
+}
 
 static void on_ctrl_changed(uint16_t id, float value, p4_ctrl_source_t src, void *ctx)
 {
@@ -97,6 +117,8 @@ void app_main(void)
     nova_ui_register_controls();
     p4_controls_set_callback(on_ctrl_changed, NULL);
     ESP_ERROR_CHECK(p4_controls_start_hw_scanner());
+    p4_panel_hw_config_t panel_cfg = P4_PANEL_HW_CONFIG_DEFAULT();
+    p4_panel_hw_init(&panel_cfg, on_panel_hw_event, NULL);
     nova_engine_sync_leds();
 
     /* 5. Bring up ES8311 (3.5mm headphone jack) + Core 1 hard-RT audio engine */
@@ -130,6 +152,7 @@ void app_main(void)
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(33)); /* Smooth 30 FPS oscilloscope & sequencer UI -> double-buffered present! */
+        p4_panel_hw_poll((uint64_t)esp_timer_get_time());
         nova_engine_get_snapshot(&snap);
         p4_audio_get_stats(&ast);
         p4_usb_midi_get_status(&mst);

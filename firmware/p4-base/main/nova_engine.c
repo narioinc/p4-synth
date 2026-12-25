@@ -12,8 +12,42 @@
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4_display_sinks.h"
 #include "p4synth/p4_fastmath.h"
+#include "p4synth/p4_granular.h"
+#include "p4synth/p4_mixer.h"
+#include "p4synth/p4_generative.h"
+#include "p4synth/p4_automation.h"
+#include "p4synth/p4_preset_morph.h"
+#include "p4synth/p4_mpe.h"
+#include "p4synth/p4_sf2.h"
+#include "p4synth/p4_patch_io.h"
+#include "p4synth/p4_profiler.h"
+#include "p4synth/p4_usb_audio.h"
+#include "p4synth/p4_ableton_link.h"
 
 static const char *TAG = "nova_engine";
+
+/* Layer 1 SDK Extended Modules integrated into P4-NOVA */
+static p4_granular_t      s_gran;
+static p4_mixer_t         s_mixer;
+static p4_turing_t        s_turing;
+static p4_automation_t    s_auto;
+static p4_preset_morph_t  s_morph;
+static p4_mpe_t           s_mpe;
+static p4_sf2_player_t    s_sf2;
+static p4_profiler_t      s_prof;
+static p4_ableton_link_t  s_link;
+static int                s_prof_voices = -1;
+static int                s_prof_fx     = -1;
+static int                s_prof_gran   = -1;
+static int                s_auto_cut_lane = -1;
+static int                s_auto_tim_lane = -1;
+static float              s_gran_mix    = 0.0f;
+static float              s_gran_pitch  = 0.5f;  /* 0.5 = 0 semitones (-12..+12) */
+static bool               s_gran_freeze = false;
+static float              s_sc_duck     = 0.25f;
+static float              s_morph_x     = 0.0f;
+static float              s_morph_y     = 0.0f;
+static char               s_prof_hud[64] = "CPU  0.0% | XR 0";
 
 static float s_brightness  = 0.90f;
 static float s_master_vol  = 0.95f;
@@ -430,32 +464,36 @@ static void generate_euclidean_pattern(uint8_t trk)
 {
     nova_track_cfg_t *tc = &s_proj.tracks[trk];
     if (trk == NOVA_TRK_DRUMS) {
-        int k_hits = 4 + (int)(fast_noise(&s_rng) * 3.0f + 3.0f) % 4;
-        int h_hits = 7 + (int)(fast_noise(&s_rng) * 4.0f + 4.0f) % 6;
+        s_rng = s_rng * 1664525u + 1013904223u;
+        uint8_t k_hits = (uint8_t)(4 + ((s_rng >> 20) % 4));
+        uint8_t h_hits = (uint8_t)(7 + ((s_rng >> 12) % 6));
+        uint64_t kick_m = p4_gen_euclidean(k_hits, 16, 0);
+        uint64_t hat_m  = p4_gen_euclidean(h_hits, 16, 1);
+        uint64_t rim_m  = p4_gen_euclidean(3, 16, 2);
         for (int i = 0; i < 16; i++) {
             uint8_t mask = 0;
-            if (((i * k_hits) % 16) < k_hits) mask |= 0x01; /* Kick */
-            if (i == 4 || i == 12)             mask |= 0x12; /* Snare + Clap */
-            if (((i * h_hits) % 16) < h_hits)  mask |= (i % 4 == 2) ? 0x08 : 0x04; /* Hat */
-            if ((s_rng >> (i & 15)) & 1u && (i % 3 == 2)) mask |= 0x40; /* Rim */
+            if (kick_m & (1ULL << i)) mask |= 0x01; /* Kick */
+            if (i == 4 || i == 12)    mask |= 0x12; /* Snare + Clap */
+            if (hat_m  & (1ULL << i)) mask |= (i % 4 == 2) ? 0x08 : 0x04;
+            if (rim_m  & (1ULL << i)) mask |= 0x40; /* Rim */
             tc->steps[i].note = mask;
-            tc->steps[i].vel = 105;
+            tc->steps[i].vel  = 108;
         }
     } else {
-        static const uint8_t scale[7] = { 0, 2, 3, 5, 7, 10, 12 }; /* C minor pentatonic + 9th */
-        uint8_t base = (trk == NOVA_TRK_VA) ? 36 : 60;
-        int hits = 5 + ((int)((s_rng = s_rng * 1664525u + 1013904223u) >> 24) % 7);
+        s_rng = s_rng * 1664525u + 1013904223u;
+        uint8_t hits = (uint8_t)(5 + ((s_rng >> 24) % 7));
+        uint64_t trig_m = p4_gen_euclidean(hits, 16, (uint8_t)((s_rng >> 8) & 3u));
+        s_turing.root_note = (trk == NOVA_TRK_VA) ? 36 : 60;
         for (int i = 0; i < 16; i++) {
-            if (((i * hits) % 16) < hits) {
-                s_rng = s_rng * 1664525u + 1013904223u;
-                tc->steps[i].note = base + scale[(s_rng >> 16) % 7];
-                tc->steps[i].vel = (uint8_t)(85 + ((s_rng >> 8) % 35));
+            if (trig_m & (1ULL << i)) {
+                tc->steps[i].note = p4_turing_step(&s_turing);
+                tc->steps[i].vel  = (uint8_t)(88 + (uint8_t)(p4_turing_cv(&s_turing) * 35.0f));
             } else {
                 tc->steps[i].note = 0;
             }
         }
     }
-    nova_engine_toast("EUCLIDEAN GEN!");
+    nova_engine_toast("EUCLID+TURING GEN!");
 }
 
 /* ============================================================================
@@ -525,13 +563,63 @@ void nova_engine_init(uint32_t sample_rate)
         }
     }
     load_factory_groove();
-    ESP_LOGI(TAG, "P4-NOVA 4-Track Groovebox initialized (64 Iconic Synth Voices + PSRAM FX ready)");
+
+    /* Initialize Extended Layer 1 SDK Modules */
+    p4_granular_init(&s_gran, (float)s_sr, 3.0f);
+    p4_granular_params_t gp = s_gran.params;
+    gp.mix = s_gran_mix;
+    gp.freeze = s_gran_freeze;
+    p4_granular_set_params(&s_gran, &gp);
+
+    p4_mixer_init(&s_mixer, (float)s_sr, NOVA_NUM_TRACKS);
+    p4_mixer_set_sidechain_source(&s_mixer, NOVA_TRK_DRUMS);
+    for (uint8_t t = 0; t < NOVA_NUM_TRACKS; t++) {
+        p4_mix_ch_params_t ch = {
+            .gain = 1.0f,
+            .pan = s_proj.tracks[t].pan,
+            .sidechain_duck = (t == NOVA_TRK_DRUMS) ? 0.0f : s_sc_duck,
+        };
+        p4_mixer_set_channel(&s_mixer, t, &ch);
+    }
+
+    p4_turing_init(&s_turing, 0x5034A1B2U, 8, 48, 0x05AD); /* C natural minor */
+    p4_auto_init(&s_auto);
+    s_auto_cut_lane = p4_auto_add_lane(&s_auto, NOVA_CTRL_CUTOFF, NOVA_NUM_STEPS, 0.58f, true);
+    s_auto_tim_lane = p4_auto_add_lane(&s_auto, NOVA_CTRL_TIMBRE, NOVA_NUM_STEPS, 0.35f, true);
+
+    /* 4-Scene X/Y Patch Morpher (shape, timbre, cutoff, reso) */
+    p4_morph_init(&s_morph, 4);
+    const float sc_a[4] = { 0.65f, 0.25f, 0.42f, 0.20f }; /* TL: Warm Analog */
+    const float sc_b[4] = { 0.85f, 0.72f, 0.88f, 0.68f }; /* TR: Acid Squelch */
+    const float sc_c[4] = { 0.22f, 0.55f, 0.76f, 0.15f }; /* BL: Glass Bell */
+    const float sc_d[4] = { 0.15f, 0.85f, 0.24f, 0.55f }; /* BR: Dark Sub Drone */
+    p4_morph_capture_scene(&s_morph, 0, sc_a);
+    p4_morph_capture_scene(&s_morph, 1, sc_b);
+    p4_morph_capture_scene(&s_morph, 2, sc_c);
+    p4_morph_capture_scene(&s_morph, 3, sc_d);
+
+    p4_mpe_init(&s_mpe, 48.0f);
+    p4_sf2_init(&s_sf2, (float)s_sr);
+    p4_link_init(&s_link, s_proj.bpm, 4.0f);
+    p4_uac_config_t uac_cfg = P4_UAC_CONFIG_DEFAULT();
+    p4_usb_audio_init(&uac_cfg);
+
+    p4_profiler_init(&s_prof, s_sr, 64);
+    s_prof_voices = p4_profiler_register_slot(&s_prof, "VOICES");
+    s_prof_fx     = p4_profiler_register_slot(&s_prof, "FX");
+    s_prof_gran   = p4_profiler_register_slot(&s_prof, "GRAN");
+
+    ESP_LOGI(TAG, "P4-NOVA 4-Track Groovebox initialized (64 Voices + Granular/Mixer/Morph/Auto/Euclid/Link/Prof)");
 }
 
 void nova_engine_load_sd_assets(void)
 {
     s_num_sd_samples = p4_sd_scan_wav_dir(P4_SD_MOUNT_POINT "/samples", s_sd_samples, P4_SD_MAX_SAMPLES, 1024 * 1024);
     s_num_sd_drums   = p4_sd_scan_wav_dir(P4_SD_MOUNT_POINT "/drums",   s_sd_drums,   NOVA_NUM_DRUMS,    256 * 1024);
+    /* Optional SoundFont 2 auto-load into PSRAM if present on SD card */
+    if (p4_sf2_load_file(&s_sf2, P4_SD_MOUNT_POINT "/sf2/default.sf2", 6 * 1024 * 1024) == ESP_OK) {
+        ESP_LOGI(TAG, "Loaded SoundFont /sdcard/sf2/default.sf2 (%u zones)", (unsigned)s_sf2.num_zones);
+    }
     ESP_LOGI(TAG, "SD assets loaded: %d melodic WAVs, %d drum WAVs", s_num_sd_samples, s_num_sd_drums);
 }
 
@@ -757,6 +845,8 @@ void nova_engine_sync_leds(void)
     p4_ctrl_set_led(NOVA_CTRL_TAPE, p4_sd_tape_is_recording() ? 255 : 0);
     p4_ctrl_set_led(NOVA_CTRL_MUTE, s_proj.tracks[s_active_trk].muted ? 255 : 0);
     p4_ctrl_set_led(NOVA_CTRL_SPK_PA, s_speaker_pa ? 255 : 0);
+    p4_ctrl_set_led(NOVA_CTRL_GRAN_FRZ, s_gran_freeze ? 255 : 0);
+    p4_ctrl_set_led(NOVA_CTRL_LINK_SYNC, s_link.enabled ? 255 : 0);
 
     for (int p = 0; p < NOVA_NUM_PAGES; p++) {
         p4_ctrl_set_led((uint16_t)(NOVA_CTRL_PG_MIX + p), (s_page == (nova_page_t)p) ? 255 : 0);
@@ -781,7 +871,11 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         }
         break;
     case NOVA_CTRL_REC:
-        if (pressed) { s_recording = !s_recording; nova_engine_toast(s_recording ? "SEQ REC ON" : "SEQ REC OFF"); }
+        if (pressed) {
+            s_recording = !s_recording;
+            s_auto.record_armed = s_recording;
+            nova_engine_toast(s_recording ? "SEQ+PLOCK REC ON" : "SEQ REC OFF");
+        }
         break;
     case NOVA_CTRL_ARP:
         if (pressed) { s_arp_on = !s_arp_on; nova_engine_toast(s_arp_on ? "ARP ON" : "ARP OFF"); }
@@ -853,6 +947,18 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         if (pressed) {
             char rel[32]; snprintf(rel, sizeof(rel), "projects/slot_%d.p4p", (int)s_proj_slot + 1);
             if (p4_sd_save_blob(rel, &s_proj, sizeof(s_proj)) == ESP_OK) {
+                /* Also export portable JSON .p4proj via Layer 1 p4_patch_io */
+                p4_patch_doc_t pdoc;
+                char jname[24], jpath[64];
+                snprintf(jname, sizeof(jname), "NOVA_SLOT_%d", (int)s_proj_slot + 1);
+                snprintf(jpath, sizeof(jpath), P4_SD_MOUNT_POINT "/projects/slot_%d.p4proj", (int)s_proj_slot + 1);
+                p4_patch_doc_init(&pdoc, jname, "p4-nova");
+                pdoc.bpm = s_proj.bpm; pdoc.swing = s_proj.swing;
+                p4_patch_doc_set(&pdoc, "delay_mix", s_proj.delay_mix);
+                p4_patch_doc_set(&pdoc, "reverb_mix", s_proj.reverb_mix);
+                p4_patch_doc_set(&pdoc, "gran_mix", s_gran_mix);
+                p4_patch_doc_set(&pdoc, "sc_duck", s_sc_duck);
+                p4_patch_save_file(&pdoc, jpath);
                 char b[28]; snprintf(b, sizeof(b), "SAVED SLOT %d!", (int)s_proj_slot + 1);
                 nova_engine_toast(b);
             } else {
@@ -877,8 +983,14 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         break;
 
     case NOVA_CTRL_SHAPE:   tc->shape   = value; break;
-    case NOVA_CTRL_TIMBRE:  tc->timbre  = value; break;
-    case NOVA_CTRL_CUTOFF:  tc->cutoff  = value; break;
+    case NOVA_CTRL_TIMBRE:
+        tc->timbre = value;
+        p4_auto_record_live(&s_auto, NOVA_CTRL_TIMBRE, s_cur_step, value);
+        break;
+    case NOVA_CTRL_CUTOFF:
+        tc->cutoff = value;
+        p4_auto_record_live(&s_auto, NOVA_CTRL_CUTOFF, s_cur_step, value);
+        break;
     case NOVA_CTRL_RESO:    tc->reso    = value; break;
     case NOVA_CTRL_ATTACK:  tc->attack  = value; break;
     case NOVA_CTRL_DECAY:   tc->decay   = value; break;
@@ -925,6 +1037,57 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_SAVE_CFG:
         if (pressed) nova_engine_save_settings();
         break;
+    case NOVA_CTRL_GRAN_MIX: {
+        s_gran_mix = value;
+        p4_granular_params_t gp = s_gran.params;
+        gp.mix = s_gran_mix;
+        p4_granular_set_params(&s_gran, &gp);
+        break;
+    }
+    case NOVA_CTRL_GRAN_FRZ:
+        if (pressed) {
+            s_gran_freeze = !s_gran_freeze;
+            p4_granular_params_t gp = s_gran.params;
+            gp.freeze = s_gran_freeze;
+            if (s_gran_freeze && s_gran_mix < 0.25f) {
+                s_gran_mix = 0.55f;
+                gp.mix = s_gran_mix;
+                p4_ctrl_set_value(NOVA_CTRL_GRAN_MIX, s_gran_mix, P4_CTRL_SRC_INTERNAL);
+            }
+            p4_granular_set_params(&s_gran, &gp);
+            nova_engine_toast(s_gran_freeze ? "GRANULAR FREEZE!" : "GRANULAR LIVE");
+        }
+        break;
+    case NOVA_CTRL_GRAN_PIT: {
+        s_gran_pitch = value;
+        p4_granular_params_t gp = s_gran.params;
+        gp.pitch_semitones = (value - 0.5f) * 24.0f;
+        p4_granular_set_params(&s_gran, &gp);
+        break;
+    }
+    case NOVA_CTRL_SC_DUCK:
+        s_sc_duck = value;
+        for (uint8_t t = 0; t < NOVA_NUM_TRACKS; t++) {
+            p4_mix_ch_params_t ch = s_mixer.ch[t].params;
+            ch.sidechain_duck = (t == NOVA_TRK_DRUMS) ? 0.0f : s_sc_duck;
+            p4_mixer_set_channel(&s_mixer, t, &ch);
+        }
+        break;
+    case NOVA_CTRL_MORPH_X:
+    case NOVA_CTRL_MORPH_Y: {
+        if (id == NOVA_CTRL_MORPH_X) s_morph_x = value;
+        else                         s_morph_y = value;
+        float mp[4];
+        p4_morph_eval_xy(&s_morph, s_morph_x, s_morph_y, mp);
+        tc->shape = mp[0]; tc->timbre = mp[1]; tc->cutoff = mp[2]; tc->reso = mp[3];
+        break;
+    }
+    case NOVA_CTRL_LINK_SYNC:
+        if (pressed) {
+            p4_link_set_enabled(&s_link, !s_link.enabled);
+            nova_engine_toast(s_link.enabled ? "ABLETON LINK: ON" : "ABLETON LINK: OFF");
+        }
+        break;
     default: break;
     }
     nova_engine_sync_leds();
@@ -966,6 +1129,19 @@ void nova_engine_get_snapshot(nova_ui_snapshot_t *out)
     out->master_vol = s_master_vol;
     out->master_gain = s_master_gain;
     out->speaker_pa = s_speaker_pa;
+    out->gran_mix = s_gran_mix;
+    out->gran_pitch = s_gran_pitch;
+    out->gran_freeze = s_gran_freeze;
+    out->sc_duck = s_sc_duck;
+    out->morph_x = s_morph_x;
+    out->morph_y = s_morph_y;
+    out->link_enabled = s_link.enabled;
+    p4_link_set_bpm(&s_link, s_proj.bpm);
+    p4_link_set_playing(&s_link, s_playing);
+    p4_link_tick(&s_link, (uint64_t)esp_timer_get_time());
+    p4_profiler_sample_memory(&s_prof);
+    p4_profiler_format_hud(&s_prof, s_prof_hud, sizeof(s_prof_hud));
+    snprintf(out->prof_hud, sizeof(out->prof_hud), "%s", s_prof_hud);
     out->last_note = s_last_note;
     out->num_sd_samples = s_num_sd_samples;
     out->num_sd_drums = s_num_sd_drums;
@@ -1022,6 +1198,14 @@ static void advance_sequencer_step(void)
         uint8_t n = s_held_notes[s_arp_idx % s_num_held];
         s_arp_idx = (s_arp_idx + 1) % s_num_held;
         trig_track(s_active_trk, n, 0.85f, true);
+    }
+
+    /* Evaluate Elektron-style p-lock automation lanes on active track */
+    if (s_auto_cut_lane >= 0 && s_auto.lanes[s_auto_cut_lane].lock_mask != 0ULL) {
+        s_proj.tracks[s_active_trk].cutoff = p4_auto_eval(&s_auto, s_auto_cut_lane, step, 0.0f);
+    }
+    if (s_auto_tim_lane >= 0 && s_auto.lanes[s_auto_tim_lane].lock_mask != 0ULL) {
+        s_proj.tracks[s_active_trk].timbre = p4_auto_eval(&s_auto, s_auto_tim_lane, step, 0.0f);
     }
 
     s_cur_step = (uint8_t)((step + 1u) & 15u);
@@ -1382,11 +1566,28 @@ void nova_engine_render(
         handle_midi_event_rt(&events[evt_idx++]);
     }
 
+    /* Sidechain ducking envelope from Drums track (Track 3) + PSRAM Granular Cloud FX */
+    if (s_sc_duck > 0.01f && pk3 > 0.05f) {
+        float duck = 1.0f - (pk3 * s_sc_duck * 0.65f);
+        if (duck < 0.25f) duck = 0.25f;
+        for (size_t i = 0; i < num_frames; i++) {
+            left[i]  *= duck;
+            right[i] *= duck;
+        }
+    }
+    if (s_gran_mix > 0.01f || s_gran_freeze) {
+        p4_profiler_begin(&s_prof, s_prof_gran);
+        p4_granular_process(&s_gran, left, right, left, right, (uint32_t)num_frames);
+        p4_profiler_end(&s_prof, s_prof_gran);
+    }
+
     if (pk0 > s_trk_peak[0]) s_trk_peak[0] = pk0;
     if (pk1 > s_trk_peak[1]) s_trk_peak[1] = pk1;
     if (pk2 > s_trk_peak[2]) s_trk_peak[2] = pk2;
     if (pk3 > s_trk_peak[3]) s_trk_peak[3] = pk3;
 
-    /* Lock-free Direct-to-SD Stereo WAV Tape Recorder tap */
+    /* Lock-free Direct-to-SD Stereo WAV Tape Recorder + USB Audio Class digital tap */
     p4_sd_tape_push(left, right, num_frames);
+    p4_usb_audio_push_tx(left, right, (uint32_t)num_frames);
+    p4_profiler_commit_block(&s_prof, (uint32_t)s_prof.slots[s_prof_gran].last_us);
 }

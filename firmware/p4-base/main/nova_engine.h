@@ -83,6 +83,13 @@ enum {
     NOVA_CTRL_SPK_PA    = 349, /* Onboard NS4150B Speaker PA Enable (0/1) */
     NOVA_CTRL_PANIC     = 350, /* All Notes Off / MIDI Panic */
     NOVA_CTRL_SAVE_CFG  = 351, /* Save Global Settings to NVS Flash */
+    NOVA_CTRL_GRAN_MIX  = 352, /* PSRAM Granular Cloud Mix (0..100%) */
+    NOVA_CTRL_GRAN_FRZ  = 353, /* Granular Cloud Freeze Toggle */
+    NOVA_CTRL_GRAN_PIT  = 354, /* Granular Pitch (-12..+12 semitones) */
+    NOVA_CTRL_SC_DUCK   = 355, /* Drums -> Synth Sidechain Ducking (0..100%) */
+    NOVA_CTRL_MORPH_X   = 356, /* 4-Scene X/Y Patch Morph X (0..1) */
+    NOVA_CTRL_MORPH_Y   = 357, /* 4-Scene X/Y Patch Morph Y (0..1) */
+    NOVA_CTRL_LINK_SYNC = 358, /* Wireless Ableton Link Tempo Sync Toggle */
     NOVA_CTRL_VOLUME    = 114, /* Master ES8311 headphone volume (CC 7) */
 };
 
@@ -140,6 +147,14 @@ typedef struct {
     float       master_vol;       /* 0.0 .. 1.0 (0% .. 100%) */
     float       master_gain;      /* 0.0 .. 1.0 (maps to 1.0x .. 5.0x) */
     bool        speaker_pa;
+    float       gran_mix;         /* 0.0 .. 1.0 */
+    float       gran_pitch;       /* 0.0 .. 1.0 (maps to -12 .. +12 st) */
+    bool        gran_freeze;
+    float       sc_duck;          /* 0.0 .. 1.0 */
+    float       morph_x;          /* 0.0 .. 1.0 */
+    float       morph_y;          /* 0.0 .. 1.0 */
+    bool        link_enabled;
+    char        prof_hud[64];     /* Live p4_profiler HUD string */
     float       trk_peak[NOVA_NUM_TRACKS];
     int         last_note;
     int         num_sd_samples;

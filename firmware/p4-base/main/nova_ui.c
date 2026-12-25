@@ -5,6 +5,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_ota.h"
+#include "p4synth/p4_ui_widgets.h"
 
 void nova_ui_register_controls(void)
 {
@@ -51,11 +52,18 @@ void nova_ui_register_controls(void)
         { .id = NOVA_CTRL_DLY_FB,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Dly FB",  .def = 0.49f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_REV_MIX,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Reverb",  .def = 0.25f,.midi_cc = 91, .midi_note = -1 },
         { .id = NOVA_CTRL_DRIVE,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Drive",   .def = 0.18f,.midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_GRAN_MIX, .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Granular",.def = 0.00f,.midi_cc = 92, .midi_note = -1 },
+        { .id = NOVA_CTRL_GRAN_PIT, .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "GrPitch", .def = 0.50f,.midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_GRAN_FRZ, .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "FX & Mix",  .label = "FREEZE",  .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_SC_DUCK,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "SC Duck", .def = 0.25f,.midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_MORPH_X,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Morph X", .def = 0.00f,.midi_cc = 16, .midi_note = -1 },
+        { .id = NOVA_CTRL_MORPH_Y,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Morph Y", .def = 0.00f,.midi_cc = 17, .midi_note = -1 },
         { .id = NOVA_CTRL_GAIN,     .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Settings",  .label = "Gain",    .def = 0.35f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_VOLUME,   .type = P4_CTRL_FADER,   .widget = P4_WIDGET_SLIDER,  .group = "Settings",  .label = "Master",  .def = 0.95f,.midi_cc = 7,  .midi_note = -1 },
         { .id = NOVA_CTRL_BRIGHT,   .type = P4_CTRL_FADER,   .widget = P4_WIDGET_SLIDER,  .group = "Settings",  .label = "Bright",  .def = 0.90f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_SWING,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Settings",  .label = "Swing",   .def = 0.16f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_SPK_PA,   .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Settings",  .label = "SPEAKER", .def = 1.0f, .midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_LINK_SYNC,.type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Settings",  .label = "LINK",    .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_PANIC,    .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Settings",  .label = "PANIC",   .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_SAVE_CFG, .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "Settings",  .label = "SAVE CFG",.def = 0.0f, .midi_cc = -1, .midi_note = -1 },
     };
@@ -344,20 +352,49 @@ static void hd_draw_page_synth(const nova_ui_snapshot_t *snap)
 
 static void hd_draw_page_fx(const nova_ui_snapshot_t *snap)
 {
-    p4_gfx_text(28, 80, "MASTER PSRAM STEREO FX  |  DRAG ANY FADER", C_CYAN, C_BG, 2);
+    p4_gfx_text(28, 76, "MASTER FX, GRANULAR CLOUD & X/Y PATCH MORPH", C_CYAN, C_BG, 2);
 
-    static const char *labels[4] = { "DELAY MIX", "DELAY FEEDBACK", "STEREO REVERB", "MASTER BUS DRIVE" };
-    const float vals[4] = { snap->delay_mix, snap->delay_fb / 0.85f, snap->reverb_mix, snap->drive };
-    const uint16_t cols[4] = { C_CYAN, C_VIOLET, C_GREEN, C_AMBER };
+    const float vals[6] = {
+        snap->delay_mix, snap->delay_fb / 0.85f, snap->reverb_mix,
+        snap->drive, snap->gran_mix, snap->sc_duck
+    };
+    static const char *fx_lbl[6] = {
+        "DELAY MIX", "DELAY FEEDBACK", "REVERB", "MASTER DRIVE", "GRANULAR CLOUD", "SIDECHAIN DUCK"
+    };
+    const uint16_t cols[6] = { C_CYAN, C_VIOLET, C_GREEN, C_AMBER, C_CYAN, C_RED };
 
-    for (int i = 0; i < 4; i++) {
-        int y = 118 + i * 126;
-        p4_gfx_text(28, y, labels[i], C_WHITE, C_BG, 3);
+    /* Left Column (x = 24..770): 6 Master FX & Granular Sliders */
+    for (int i = 0; i < 6; i++) {
+        int y = 104 + i * 86;
+        p4_gfx_text(28, y, fx_lbl[i], C_WHITE, C_BG, 2);
         char pct[8];
         snprintf(pct, sizeof(pct), "%3d%%", (int)(vals[i] * 100.0f));
-        p4_gfx_text(1148, y, pct, cols[i], C_BG, 3);
-        draw_bar(28, y + 34, 1224, 68, vals[i], cols[i], 22);
+        p4_gfx_text(690, y, pct, cols[i], C_BG, 2);
+        draw_bar(28, y + 24, 738, 48, vals[i], cols[i], 18);
     }
+
+    /* Right Column (x = 796..1256): Interactive Layer 1 X/Y Patch Morph Pad + Granular Freeze & Pitch */
+    p4_ui_xypad_t xypad = {
+        .rect       = { 796, 104, 460, 320 },
+        .x_val      = snap->morph_x,
+        .y_val      = snap->morph_y,
+        .label_x    = "MORPH X (ANALOG -> ACID)",
+        .label_y    = "MORPH Y (BELL / SUB)",
+        .accent_col = C_VIOLET,
+    };
+    p4_ui_draw_xypad(&xypad);
+
+    draw_btn(796, 440, 460, 68,
+             snap->gran_freeze ? "GRANULAR FREEZE: ACTIVE" : "GRANULAR CLOUD FREEZE", 2,
+             snap->gran_freeze ? C_CYAN : C_PANEL2,
+             snap->gran_freeze ? C_BG : C_WHITE,
+             snap->gran_freeze ? C_WHITE : C_CYAN);
+
+    p4_gfx_text(796, 526, "GRANULAR PITCH", C_WHITE, C_BG, 2);
+    char pit_s[16];
+    snprintf(pit_s, sizeof(pit_s), "%+3d ST", (int)((snap->gran_pitch - 0.5f) * 24.0f));
+    p4_gfx_text(1152, 526, pit_s, C_AMBER, C_BG, 2);
+    draw_bar(796, 554, 460, 56, snap->gran_pitch, C_AMBER, 18);
 }
 
 static void hd_draw_page_sd(const nova_ui_snapshot_t *snap, const p4_sd_status_t *sdt)
@@ -440,11 +477,17 @@ static void hd_draw_page_set(const nova_ui_snapshot_t *snap, const p4_audio_stat
     }
 
     /* Right Column (x = 812..1256): Hardware Toggles, Actions, OTA Launcher & Telemetry */
-    draw_btn(812, 114, 444, 68,
-             snap->speaker_pa ? "SPEAKER PA: ON" : "SPEAKER PA: OFF (HP)", 2,
+    draw_btn(812, 114, 214, 68,
+             snap->speaker_pa ? "SPK PA: ON" : "SPK PA: OFF", 2,
              snap->speaker_pa ? C_GREEN : C_PANEL2,
              snap->speaker_pa ? C_BG : C_AMBER,
              snap->speaker_pa ? C_WHITE : C_AMBER);
+
+    draw_btn(1042, 114, 214, 68,
+             snap->link_enabled ? "LINK: SYNC" : "LINK: OFF", 2,
+             snap->link_enabled ? C_VIOLET : C_PANEL2,
+             C_WHITE,
+             snap->link_enabled ? C_WHITE : C_BORDER);
 
     draw_btn(812, 196, 214, 68, "SAVE DEFAULTS", 2, C_CYAN, C_BG, C_WHITE);
     draw_btn(1042, 196, 214, 68, "MIDI PANIC", 2, C_RED, C_WHITE, C_WHITE);
@@ -470,16 +513,17 @@ static void hd_draw_page_set(const nova_ui_snapshot_t *snap, const p4_audio_stat
                  run ? C_WHITE : C_BORDER);
     }
 
-    /* Live System Telemetry Card */
+    /* Live System Telemetry Card (powered by Layer 1 p4_profiler) */
     p4_gfx_fill_rect(812, 504, 444, 114, C_PANEL);
     p4_gfx_rect(812, 504, 444, 114, C_BORDER);
-    char tline[48];
-    snprintf(tline, sizeof(tline), "DSP: %4.1f%% (PK %4.1f%%) XR:%lu",
+    char tline[64];
+    snprintf(tline, sizeof(tline), "DSP:%4.1f%% PK:%4.1f%% XR:%lu",
              ast->cpu_load_pct, ast->cpu_peak_pct, (unsigned long)ast->xruns);
-    p4_gfx_text(826, 518, tline, C_GREEN, C_PANEL, 2);
-    snprintf(tline, sizeof(tline), "MIDI: %.24s", mst->connected ? mst->product_name : "Disconnected");
-    p4_gfx_text(826, 550, tline, C_WHITE, C_PANEL, 2);
-    p4_gfx_text(826, 582, "WEB: http://p4-synth.local", C_CYAN, C_PANEL, 2);
+    p4_gfx_text(824, 514, tline, C_GREEN, C_PANEL, 2);
+    p4_gfx_text(824, 544, snap->prof_hud, C_AMBER, C_PANEL, 1);
+    snprintf(tline, sizeof(tline), "MIDI: %.22s", mst->connected ? mst->product_name : "Disconnected");
+    p4_gfx_text(824, 566, tline, C_WHITE, C_PANEL, 2);
+    p4_gfx_text(824, 594, "WEB: http://p4-synth.local", C_CYAN, C_PANEL, 1);
 }
 
 /* ============================================================================
@@ -854,18 +898,37 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 }
             }
         } else if (page == NOVA_PAGE_FX) {
-            static const uint16_t fx_ctrls[4] = {
-                NOVA_CTRL_DLY_MIX, NOVA_CTRL_DLY_FB, NOVA_CTRL_REV_MIX, NOVA_CTRL_DRIVE
-            };
-            for (int i = 0; i < 4; i++) {
-                int y = 114 + i * 126;
-                if (ev->y >= y && ev->y < y + 118) {
-                    s_drag_mode = DRAG_SLIDER;
-                    s_drag_ctrl = fx_ctrls[i];
-                    s_drag_x0 = 28; s_drag_w = 1224;
-                    apply_drag(ev);
-                    return;
+            if (ev->x < 780) {
+                static const uint16_t fx_ctrls[6] = {
+                    NOVA_CTRL_DLY_MIX, NOVA_CTRL_DLY_FB, NOVA_CTRL_REV_MIX,
+                    NOVA_CTRL_DRIVE, NOVA_CTRL_GRAN_MIX, NOVA_CTRL_SC_DUCK
+                };
+                for (int i = 0; i < 6; i++) {
+                    int y = 100 + i * 86;
+                    if (ev->y >= y && ev->y < y + 80) {
+                        s_drag_mode = DRAG_SLIDER;
+                        s_drag_ctrl = fx_ctrls[i];
+                        s_drag_x0 = 28; s_drag_w = 738;
+                        apply_drag(ev);
+                        return;
+                    }
                 }
+            } else if (p4_touch_in_rect(ev, 796, 104, 460, 320)) {
+                p4_ui_xypad_t pad = { .rect = { 796, 104, 460, 320 } };
+                if (p4_ui_touch_xypad(&pad, ev->x, ev->y)) {
+                    p4_ctrl_set_value(NOVA_CTRL_MORPH_X, pad.x_val, P4_CTRL_SRC_HARDWARE);
+                    p4_ctrl_set_value(NOVA_CTRL_MORPH_Y, pad.y_val, P4_CTRL_SRC_HARDWARE);
+                }
+                return;
+            } else if (p4_touch_in_rect(ev, 796, 440, 460, 68)) {
+                p4_ctrl_set_value(NOVA_CTRL_GRAN_FRZ, 1.0f, P4_CTRL_SRC_HARDWARE);
+                return;
+            } else if (p4_touch_in_rect(ev, 796, 520, 460, 96)) {
+                s_drag_mode = DRAG_SLIDER;
+                s_drag_ctrl = NOVA_CTRL_GRAN_PIT;
+                s_drag_x0 = 796; s_drag_w = 460;
+                apply_drag(ev);
+                return;
             }
         } else if (page == NOVA_PAGE_SD) {
             if (p4_touch_in_rect(ev, 652, 84, 604, 216)) {
@@ -895,9 +958,11 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                     }
                 }
             } else {
-                /* Right column: Speaker PA, Save Defaults, MIDI Panic, OTA Slot Launcher */
-                if (p4_touch_in_rect(ev, 812, 114, 444, 68)) {
+                /* Right column: Speaker PA, Link Sync, Save Defaults, MIDI Panic, OTA Slot Launcher */
+                if (p4_touch_in_rect(ev, 812, 114, 214, 68)) {
                     p4_ctrl_set_value(NOVA_CTRL_SPK_PA, 1.0f, P4_CTRL_SRC_HARDWARE);
+                } else if (p4_touch_in_rect(ev, 1042, 114, 214, 68)) {
+                    p4_ctrl_set_value(NOVA_CTRL_LINK_SYNC, 1.0f, P4_CTRL_SRC_HARDWARE);
                 } else if (p4_touch_in_rect(ev, 812, 196, 214, 68)) {
                     p4_ctrl_set_value(NOVA_CTRL_SAVE_CFG, 1.0f, P4_CTRL_SRC_HARDWARE);
                 } else if (p4_touch_in_rect(ev, 1042, 196, 214, 68)) {

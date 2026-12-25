@@ -96,9 +96,10 @@ esp_err_t p4_display_init(uint16_t width, uint16_t height)
         s_fb_mux = xSemaphoreCreateMutex();
     }
     size_t bytes = (size_t)width * (size_t)height * sizeof(uint16_t);
-    s_fb = (uint16_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    size_t aligned_bytes = (bytes + 63U) & ~63U; /* 64-byte L2 cache line alignment for PPA/DSI DMA */
+    s_fb = (uint16_t *)heap_caps_aligned_calloc(64, 1, aligned_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!s_fb) {
-        s_fb = (uint16_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        s_fb = (uint16_t *)heap_caps_aligned_calloc(64, 1, aligned_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     }
     if (!s_fb) {
         return ESP_ERR_NO_MEM;
@@ -106,7 +107,7 @@ esp_err_t p4_display_init(uint16_t width, uint16_t height)
     /* Only allocate second TX snapshot buffer for small virtual displays (<= 320x320);
      * native 1280x720 physical displays use the MIPI-DPI hardware framebuffer as backbuffer. */
     if ((uint32_t)width * (uint32_t)height <= (320u * 320u)) {
-        s_tx_fb = (uint16_t *)heap_caps_calloc(1, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        s_tx_fb = (uint16_t *)heap_caps_aligned_calloc(64, 1, aligned_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     if (!s_tx_fb) {
         s_tx_fb = s_fb;
