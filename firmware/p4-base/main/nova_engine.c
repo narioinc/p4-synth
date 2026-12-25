@@ -947,8 +947,8 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         if (pressed) {
             char rel[32]; snprintf(rel, sizeof(rel), "projects/slot_%d.p4p", (int)s_proj_slot + 1);
             if (p4_sd_save_blob(rel, &s_proj, sizeof(s_proj)) == ESP_OK) {
-                /* Also export portable JSON .p4proj via Layer 1 p4_patch_io */
-                p4_patch_doc_t pdoc;
+                /* Also export portable JSON .p4proj via Layer 1 p4_patch_io (static -> zero stack bloat!) */
+                static p4_patch_doc_t pdoc;
                 char jname[24], jpath[64];
                 snprintf(jname, sizeof(jname), "NOVA_SLOT_%d", (int)s_proj_slot + 1);
                 snprintf(jpath, sizeof(jpath), P4_SD_MOUNT_POINT "/projects/slot_%d.p4proj", (int)s_proj_slot + 1);
@@ -969,7 +969,7 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_SD_LOAD:
         if (pressed) {
             char rel[32]; snprintf(rel, sizeof(rel), "projects/slot_%d.p4p", (int)s_proj_slot + 1);
-            nova_project_t tmp; size_t got = 0;
+            static nova_project_t tmp; size_t got = 0;
             if (p4_sd_load_blob(rel, &tmp, sizeof(tmp), &got) == ESP_OK &&
                 got == sizeof(tmp) && tmp.magic == NOVA_PROJ_MAGIC) {
                 if (!isfinite(tmp.bpm) || tmp.bpm < 40.0f || tmp.bpm > 240.0f) tmp.bpm = 120.0f;

@@ -153,7 +153,7 @@ esp_err_t p4_patch_from_json(const char *json, size_t len, p4_patch_doc_t *out_d
 esp_err_t p4_patch_save_file(const p4_patch_doc_t *doc, const char *path)
 {
     if (!doc || !path) return ESP_ERR_INVALID_ARG;
-    char buf[2048];
+    static char buf[2048];
     size_t n = p4_patch_to_json(doc, buf, sizeof(buf));
     if (n == 0) return ESP_ERR_NO_MEM;
 
@@ -170,7 +170,7 @@ esp_err_t p4_patch_load_file(const char *path, p4_patch_doc_t *out_doc)
     FILE *fp = fopen(path, "rb");
     if (!fp) return ESP_ERR_NOT_FOUND;
 
-    char buf[2048];
+    static char buf[2048];
     size_t rd = fread(buf, 1, sizeof(buf) - 1, fp);
     fclose(fp);
     buf[rd] = '\0';

@@ -432,7 +432,7 @@ esp_err_t p4_touch_start_poller(void)
     if (!s_inited) p4_touch_init(NULL);
     if (s_poller_started) return ESP_OK;
     s_poller_started = true;
-    xTaskCreatePinnedToCore(touch_poller_task, "p4_touch_poll", 3072, NULL, 4, NULL, 0);
+    xTaskCreatePinnedToCore(touch_poller_task, "p4_touch_poll", 8192, NULL, 4, NULL, 0);
     return ESP_OK;
 }
 
