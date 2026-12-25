@@ -44,10 +44,11 @@ title: P4-FM8 (8-Operator Poly FM)
 
 ## Interactive 240×240 Display & Touch XY Pad
 
-- Displays the active algorithm name, all 8 operator tiles (`OP1–OP2` carriers in green, `OP3–OP8` modulators in cyan), and live `IDX / FB / DET` percentages.
-- **Touch Controls (`p4_touch`)**:
-  - **Tap the top header (`y < 30`)**: Cycles through all 4 FM algorithms (`DUAL-STACK → 3MOD+PAR → 8-SERIAL → ADDITIVE`).
-  - **Drag across the operator grid (`y >= 30`)**: XY performance pad — `X` sweeps **Index**, `Y` sweeps **Feedback**.
+![P4-FM8 8-Operator FM Display](/img/synths/p4-fm8-main.png)
+
+- **Header (`P4-FM8` • Active Topology)**: Shows the active FM algorithm (`DUAL-STACK`, `3MOD+PAR`, `8-SERIAL`, `ADDITIVE`) — tap the top header (`y < 30`) to cycle topologies instantly.
+- **8-Operator Block Diagram (`OP1–OP8`)**: Color-codes carriers (`OP1–OP2` in green) and modulators (`OP3–OP8` in cyan); drag anywhere across the operator grid (`y >= 30`) as an XY performance pad (`X` = **Index**, `Y` = **Feedback**).
+- **Live Parameter Footer**: Tracks real-time `IDX` (Modulation Index), `FB` (`OP8` self-feedback), and `DET` (stereo detune spread).
 
 ---
 

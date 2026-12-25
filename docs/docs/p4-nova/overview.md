@@ -23,13 +23,39 @@ title: P4-NOVA Default Synth Overview
 - **`ARP` Clock-Synced Arpeggiator**: Arpeggiates up to 8 held MIDI/Web keys in sync with the 16th-note clock.
 - **Master PSRAM Stereo FX Bus**: BPM-synced Dotted-8th Stereo Ping-Pong Delay (soft-clipped feedback), 4-Comb/2-Allpass Stereo Schroeder Reverb, and Master Bus Drive (`tanhf`).
 
-## 5-Page 240×240 Virtual Display UI
-Switch pages with the illuminated Web UI page buttons (`MIX`, `SEQ`, `SYNTH`, `FX`, `SD CARD`):
-1. **`MIX`**: Real-time stereo oscilloscope waveform + 4 color-coded track mixer bars & live peak meters.
-2. **`SEQ`**: Visual 4-track × 16-step grid with moving playhead cursor.
-3. **`SYNTH`**: Live ADSR envelope curve + SVF filter frequency response graph + parameter bars + active WAV filename.
-4. **`FX`**: Delay Mix, Delay Feedback, Reverb, and Master Drive meters.
-5. **`SD CARD`**: Mounted microSD capacity, loaded WAV/drum counts, Live Tape Recorder elapsed timer, and 8-slot Project Save/Load browser.
+## 6-Page Native 1280×720 HD Touchscreen UI (with WebUI Fallback)
+Switch pages instantly from the bottom tab bar (`1.MIX`, `2.SEQ`, `3.SYN`, `4.FX`, `5.SD`, `6.SET`) on the **Waveshare 7" DSI Touchscreen** or from the illuminated WebUI controls:
+
+### 1. `MIX` — Live Stereo Oscilloscope, XY Kaoss Filter & 4-Track Mixer
+![P4-NOVA MIX Page](/img/synths/p4-nova-mix.png)
+- **Top Panel**: Real-time 2px stereo oscilloscope that doubles as an interactive **XY Kaoss Filter Pad** (`X` = Cutoff, `Y` = Resonance).
+- **Mixer Strips**: 4 color-coded tracks (`VA-POLY`, `FM-4OP`, `SAMPLER`, `DRUMS`) with live peak overlays, touchable volume faders, active voice names, and `LIVE` / `MUTE` toggles.
+
+### 2. `SEQ` — 4-Track × 16-Step Touch Sequencer & Euclidean Generator
+![P4-NOVA SEQ Page](/img/synths/p4-nova-seq.png)
+- Tap any of the **64 giant step pads** to toggle notes directly on screen while the amber/white playhead tracks the live groove.
+- Tap **`GEN EUCLIDEAN PATTERN`** to instantly generate musical polyrhythmic drum patterns or C-minor pentatonic basslines/arps on the active track.
+
+### 3. `SYN` — 64-Voice Preset Browser, Interactive ADSR & SVF Filter
+![P4-NOVA SYNTH Page](/img/synths/p4-nova-synth.png)
+- Browse **16 cryptic synth voices per track** (64 total across VA-Poly, 4-Op FM, Sampler, and Drums) with **`< PREV` / `NEXT >`**.
+- Drag directly inside the **ADSR Envelope** (`Decay × Sustain`) and **SVF Filter** (`Cutoff × Resonance`) curves, or sweep the 4 full-width touch sliders (`SHAPE`, `TIMBRE`, `CUTOFF`, `RESO`).
+
+### 4. `FX` — Master FX Bus, Granular Cloud & 2D X/Y Patch Morph
+![P4-NOVA FX Page](/img/synths/p4-nova-fx.png)
+- Left column: **Delay Mix**, **Delay Feedback**, **Reverb**, **Master Drive**, **Granular Cloud**, and **Sidechain Duck** touch sliders.
+- Right column: Interactive **2D X/Y Patch Morph Pad** (`p4_preset_morph`) blending 4 corner timbres in real time, plus **`GRANULAR CLOUD FREEZE`** and **`GRANULAR PITCH`** (`-12 .. +12 st`).
+
+### 5. `SD` — microSD Studio, Direct-to-SD Tape Recorder & 8 Project Slots
+![P4-NOVA SD Page](/img/synths/p4-nova-sd.png)
+- Displays live FAT32 free capacity and loaded `/samples/` + `/drums/` WAV counts.
+- **Direct-to-SD Tape Recorder**: One tap starts/stops lossless **48 kHz 16-bit Stereo WAV** recording to `/sdcard/recordings/jam_XXX.wav` with zero audio xruns.
+- **8-Slot Song Manager**: Select `SLOT 1`–`SLOT 8` and tap **`SAVE TO SD`** or **`LOAD FROM SD`** to persist complete 4-track projects.
+
+### 6. `SET` — Global Settings (NVS), Multi-Slot OTA Switcher & Profiler Telemetry
+![P4-NOVA SETTINGS Page](/img/synths/p4-nova-set.png)
+- Persistent NVS sliders for **Screen Brightness**, **Master Volume**, **Output Gain Boost**, and **Global Swing**, plus **`SPK PA`**, **`LINK` (Ableton Link)**, **`SAVE DEFAULTS`**, and **`MIDI PANIC`**.
+- **Installed Synths (Tap to Boot)**: Switch wirelessly between all 3 OTA firmware slots (`ota_0`, `ota_1`, `ota_2`) right from the touchscreen, alongside live **`p4_profiler`** DSP CPU, PSRAM, and USB-MIDI telemetry.
 
 ## Innovative microSD Card Workflow
 Insert any FAT32 microSD card into the board's TF slot (SDMMC Slot 0):

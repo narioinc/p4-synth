@@ -16,6 +16,14 @@ title: P4-GROOVEBOX (808 + Sampler + Euclid)
 - **Master FX Chain** — Buchla Wavefolder (`p4_fx.h`) → 6-Stage All-Pass Phaser (`p4_fx.h`) → +1 Octave Shimmer Pitch-Shifter (`p4_pitch.h`) → Partitioned PIE FFT Convolution Reverb (`p4_convolver.h`: Spring Tank, Studio Room, 4×12 Cab).
 - **Direct-to-SD Stereo WAV Recorder** (`p4_recorder.h`) — toggle `REC WAV` to capture your live jam straight to `/sdcard/recordings/take_XXX.wav` with zero audio dropouts.
 
+## Live 240×240 Euclidean Step-Grid Display
+
+![P4-GROOVEBOX 4-Track Euclidean Grid](/img/synths/p4-groovebox-main.png)
+
+- **Header (`P4-GROOVEBOX` • Live BPM)**: Displays current tempo (`60–200 BPM`) synced to the 8-track polyrhythmic sequencer.
+- **4-Track × 16-Step Euclidean Grid (`BD` • `SD` • `HH` • `EP`)**: Active Euclidean hits light up in green while the live amber playhead steps across Kick (`BD`), Snare (`SD`), Hi-Hat (`HH`), and Rhodes/SFZ Electric Piano (`EP`).
+- **Status Footer**: Shows live Euclidean pulse density (`E(k,16)`) + active microtonal tuning (`12-TET`, `Just Intonation`, `22-Shruti`, etc.), switching to red `REC 00.0s` while capturing lossless stereo WAV to microSD.
+
 ## Controller Surface Mapping
 
 Works out of the box with **Akai MPK Mini Mk4**, **Arturia MiniLab 3**, **Novation Launchkey Mk3/Mk4**, and **KORG nanoKONTROL2**:

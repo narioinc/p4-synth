@@ -43,10 +43,12 @@ title: P4-Granular (PSRAM Cloud Synth)
 
 ## Interactive 240×240 Display & Touch XY Scrubber
 
+![P4-Granular 240x240 Grain Cloud Display](/img/synths/p4-granular-main.png)
+
+- **Header (`P4-GRANULAR` • `HOLD:ON`)**: Tap the top header (`y < 30`) to latch/unlatch ambient **HOLD** drone mode.
 - **Waveform & Live Grain Cloud**: Draws the PSRAM buffer waveform, live cyan scanhead (`Pos`), and violet dots for all 16 active grains plotted by `(buffer_pos, stereo_pan)`.
-- **Touch Controls (`p4_touch`)**:
-  - **Drag anywhere in the waveform box (`y = 30..210`)**: Real-time XY scrubber — `X` sweeps **Pos**, `Y` sweeps **Density**.
-  - **Tap the top header (`y < 30`)**: Toggles **HOLD** on/off.
+- **Touch XY Scrubber (`p4_touch`)**: Drag anywhere in the waveform box (`y = 30..210`) — `X` sweeps **Pos**, `Y` sweeps **Density** in real time.
+- **Live Telemetry Footer**: Displays active grain count (`GRAINS`), scan position (`POS`), and spawn density (`DEN`).
 
 ---
 

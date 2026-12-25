@@ -36,10 +36,14 @@ title: P4-STUDIO (All-in-One Advanced DSP + MPK4)
 
 ---
 
-## Web UI Controls & Touch XY Pad
+## Interactive 240×240 Display, FFT Spectrum & Touch Sliders
 
-- **16 Web UI Controls** across `Synth`, `Moog`, `FX Rack`, `Mod`, `Looper`, and `Master` (including **Gain** `1.0×–5.0×` and **Master**).
-- **Touch XY Pad (`p4_touch`)**: Drag across the 64-band FFT spectrum (`y >= 28`) to modulate `TOUCH_X → Morph` and `TOUCH_Y → Moog Cutoff` through the 16-slot Mod Matrix; tap the header (`y < 28`) to cycle engines.
+![P4-STUDIO 64-Band FFT & Touch Sliders](/img/synths/p4-studio-main.png)
+
+- **Header (`P4-STUDIO` • Active Engine)**: Tap the top header (`y < 28`) to cycle between `WAVETABLE`, `KARPLUS`, `MODAL-16`, and `VOCODER`.
+- **Live 64-Band PIE FFT Spectrum (`p4_spectral`)**: Real-time dB-scaled green frequency bars that also act as a **Touch XY Mod Pad** (`TOUCH_X → Morph`, `TOUCH_Y → Moog Cutoff` via the 16-slot Mod Matrix).
+- **4 Interactive Touch Sliders**: Direct finger control over **`MORPH`**, **`CUTOF`**, **`RESO`**, and **`REV`** mirrored live to the 16 WebUI controls and Akai MPK Mini Mk4 knobs.
+- **Performance Footer (`LP` • `SC` • `CH` • `AR`)**: Live readout of PSRAM Looper state (`EMPTY`/`REC`/`PLAY`/`OVERDUB`/`MUTE`), Scale Quantizer, 1-Finger Chord, and Arp+Latch mode.
 
 ## Build & Flash
 
