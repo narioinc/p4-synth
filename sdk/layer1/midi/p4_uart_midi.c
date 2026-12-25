@@ -114,7 +114,7 @@ esp_err_t p4_uart_midi_start(const p4_uart_midi_config_t *cfg)
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     s_started = true;
     if (cfg->rx_gpio >= 0) {
-        xTaskCreatePinnedToCore(uart_midi_rx_task, "p4_uart_midi", 3072, NULL, 8, NULL, 0);
+        xTaskCreatePinnedToCore(uart_midi_rx_task, "p4_uart_midi", 6144, NULL, 8, NULL, 0);
     }
     ESP_LOGI(TAG, "TRS/DIN UART MIDI started on UART%d (31250 baud, TX=%d, RX=%d)",
              cfg->uart_num, cfg->tx_gpio, cfg->rx_gpio);

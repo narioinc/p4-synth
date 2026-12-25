@@ -458,7 +458,7 @@ esp_err_t p4_controls_start_hw_scanner(void)
 {
     if (s_hw_scanner_started) return ESP_OK;
     s_hw_scanner_started = true;
-    xTaskCreatePinnedToCore(hw_scanner_task, "p4_hw_io", 3072, NULL, 7, NULL, 0);
+    xTaskCreatePinnedToCore(hw_scanner_task, "p4_hw_io", 6144, NULL, 7, NULL, 0);
     return ESP_OK;
 }
 
