@@ -9,7 +9,7 @@ Every synthesizer under [`examples/`](https://github.com/narioinc/p4-synth/tree/
 
 | Synth | Folder | Role | Synthesis Engine | Highlights |
 | :--- | :--- | :--- | :--- | :--- |
-| **[P4-NOVA](../p4-nova/overview)** | `examples/p4-nova/` (`firmware/p4-base/`) | **Flagship Default** | 4-Track Groovebox (VA-Poly, 4-Op FM, PSRAM Sampler, 8-Voice Drums) | 64 cryptic synth voices, 16-step Euclidean Sequencer, Granular Cloud & XY Patch Morph, Direct-to-SD Tape Recorder, 6-page 1280×720 Touch UI |
+| **[P4-NOVA](../p4-nova/overview)** | `examples/p4-nova/` (`firmware/p4-base/`) | **Flagship Default** | 8-Track Groovebox (VA-Poly, FM-4Op, Sampler, Drums, Acid-303, Pluck-KS, Chord-Pad, Perc-FM) | 128 synth voices, 2-bank 16-step Euclidean Sequencer, Granular Cloud & XY Patch Morph, Direct-to-SD Tape Recorder, 6-page 1280×720 Touch UI |
 | **[P4-CHOP](./p4-chop)** | `examples/p4-chop/` | Sample Workstation | Transient/Grid-16 Slicer + WSOLA Time-Stretch + Live Bus Resampler | 4 factory loops + `/sdcard/samples/*.wav`, touch waveform scrubbing, labeled 4×4 MPC pads, Stutter/Tape-Stop/Ping-Pong FX, M-VAVE SMC-PAD support |
 | **[P4-Granular](./p4-granular)** | `examples/p4-granular/` | Reference Synth | 16-Grain Hann-Windowed Stereo PSRAM Cloud | Auto-loads microSD `/sdcard/samples` WAV, Touch XY grain scrubber, stereo feedback reverb, `HOLD` drone |
 | **[P4-FM8](./p4-fm8)** | `examples/p4-fm8/` | Reference Synth | 6-Voice × 8-Operator (48-Op) Polyphonic DX/FM | 4 classic FM topologies, 240×240 operator diagram, Touch XY Mod-Index & Feedback pad |
@@ -20,9 +20,9 @@ Every synthesizer under [`examples/`](https://github.com/narioinc/p4-synth/tree/
 
 ## Visual Showcase
 
-### [P4-NOVA](../p4-nova/overview) — Flagship 4-Track Groovebox (1280×720 Native HD Touch)
+### [P4-NOVA](../p4-nova/overview) — Flagship 8-Track Groovebox (1280×720 Native HD Touch)
 ![P4-NOVA Mixer & Oscilloscope](/img/synths/p4-nova-mix.png)
-*Live stereo oscilloscope / XY Kaoss Filter pad, 4 color-coded polyphonic tracks, 6-page touchscreen navigation (`MIX`, `SEQ`, `SYN`, `FX`, `SD`, `SET`), and mandatory multi-slot OTA switcher.*
+*Live stereo oscilloscope / XY Kaoss Filter pad, all 8 color-coded tracks visible simultaneously, 6-page touchscreen navigation (`MIX`, `SEQ`, `SYN`, `FX`, `SD`, `SET`), vector-art splash screen, and mandatory multi-slot OTA switcher.*
 
 ### [P4-CHOP](./p4-chop) — Sample Slicer, WSOLA Time-Stretch & Resampler (1280×720 Native HD Touch)
 ![P4-CHOP Sample Workstation](/img/synths/p4-chop-main.png)

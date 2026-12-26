@@ -7,14 +7,18 @@ title: P4-NOVA Default Synth Overview
 
 **P4-NOVA** (`firmware/p4-base/`) is the **default native Layer 1 firmware** shipped with P4-1 Synth. Built 100% on the Layer 1 SDK (`sdk/layer1`), it showcases what the 400 MHz dual-core ESP32-P4 + 32 MB PSRAM + microSD slot can do — competing directly with SLOOP 3 while adding PSRAM WAV sampling and lossless direct-to-SD stereo tape recording.
 
-## 4-Track Polyphonic Groovebox Engines
+## 8-Track Polyphonic Groovebox Engines (128 Iconic Voices)
 
-| Track | Engine | Polyphony | Sound Architecture |
+| Bank / Track | Engine | Polyphony | Sound Architecture |
 | :--- | :--- | :--- | :--- |
-| **Track 1** | **`VA-POLY`** | 8 voices | Dual PolyBLEP Saw/Square + Sub-Osc + Detune + Unconditionally Stable SVF Filter + ADSR |
-| **Track 2** | **`FM-4OP`** | 6 voices | 4-Operator DX-style FM (4 algorithms: E-Piano, Bell, FM Bass, Brass/Pad), feedback, mod envelope |
-| **Track 3** | **`SAMPLER`** | 6 voices | Chromatic PSRAM WAV sampler (`/sdcard/samples/*.wav`, root C4) + built-in Cmin9 harmonic wavetable fallback |
-| **Track 4** | **`DRUMS`** | 8 voices | Hybrid TR-808/909 analog DSP + `/sdcard/drums/*.wav` custom drum one-shots (Kick, Snare, CH, OH, Clap, Tom, Rim, Crash) |
+| **Bank A • Track 1** | **`VA-POLY`** | 8 voices | Dual PolyBLEP Saw/Square + Sub-Osc + Detune + Unconditionally Stable SVF Filter + ADSR (16 presets) |
+| **Bank A • Track 2** | **`FM-4OP`** | 6 voices | 4-Operator DX-style FM (parallel/stack/metallic algorithms), feedback, mod envelope (16 presets) |
+| **Bank A • Track 3** | **`SAMPLER`** | 6 voices | 15 built-in harmonic wavetables + Chromatic PSRAM WAV sampler (`/sdcard/samples/*.wav`) |
+| **Bank A • Track 4** | **`DRUMS`** | 8 voices | Hybrid TR-808/909 analog DSP + `/sdcard/drums/*.wav` custom drum kits (16 kits) |
+| **Bank B • Track 5** | **`ACID-303`** | Mono + Slide | Resonant TB-303 squelch bass with portamento glide, saw/square morph & diode overdrive (16 presets) |
+| **Bank B • Track 6** | **`PLUCK-KS`** | 4 voices | Karplus-Strong physical-modeled plucked strings, harp, koto, clavinet & guitars (16 presets) |
+| **Bank B • Track 7** | **`CHORD-PD`** | 4 voices | 1-finger polyphonic chord pad (Min7, Maj7, Sus4, Min9 voicings) with warm SVF filter (16 presets) |
+| **Bank B • Track 8** | **`PERC-FM`** | 4 voices | Metallic 2-op FM percussion (conga, bongo, woodblock, cowbell, laser zap, tabla, 16 presets) |
 
 ## Sequencer, Performance & Master FX
 - **4-Track × 16-Step Sequencer** with per-step gate Note-Off tracking, swing (`0–45%`), tempo (`60–200 BPM`), per-track mute, and pre-loaded 120 BPM factory groove.
@@ -26,19 +30,19 @@ title: P4-NOVA Default Synth Overview
 ## 6-Page Native 1280×720 HD Touchscreen UI (with WebUI Fallback)
 Switch pages instantly from the bottom tab bar (`1.MIX`, `2.SEQ`, `3.SYN`, `4.FX`, `5.SD`, `6.SET`) on the **Waveshare 7" DSI Touchscreen** or from the illuminated WebUI controls:
 
-### 1. `MIX` — Live Stereo Oscilloscope, XY Kaoss Filter & 4-Track Mixer
+### 1. `MIX` — Live Stereo Oscilloscope, XY Kaoss Filter & 8-Track Mixer
 ![P4-NOVA MIX Page](/img/synths/p4-nova-mix.png)
 - **Top Panel**: Real-time 2px stereo oscilloscope that doubles as an interactive **XY Kaoss Filter Pad** (`X` = Cutoff, `Y` = Resonance).
-- **Mixer Strips**: 4 color-coded tracks (`VA-POLY`, `FM-4OP`, `SAMPLER`, `DRUMS`) with live peak overlays, touchable volume faders, active voice names, and `LIVE` / `MUTE` toggles.
+- **All 8 Track Mixer Strips (2×4 Grid)**: Simultaneous access to Bank A (`VA-POLY`, `FM-4OP`, `SAMPLER`, `DRUMS`) and Bank B (`ACID-303`, `PLUCK-KS`, `CHORD-PD`, `PERC-FM`) with live peak meters, touch volume faders, and `LIVE` / `MUTE` toggles.
 
-### 2. `SEQ` — 4-Track × 16-Step Touch Sequencer & Euclidean Generator
+### 2. `SEQ` — 8-Track × 16-Step Touch Sequencer (Bank A/B) & Euclidean Generator
 ![P4-NOVA SEQ Page](/img/synths/p4-nova-seq.png)
-- Tap any of the **64 giant step pads** to toggle notes directly on screen while the amber/white playhead tracks the live groove.
+- Tap **`BANK A 1-4` / `BANK B 5-8`** to switch between the two 4-track banks while keeping giant touchable step pads and live amber/white playhead tracking.
 - Tap **`GEN EUCLIDEAN PATTERN`** to instantly generate musical polyrhythmic drum patterns or C-minor pentatonic basslines/arps on the active track.
 
-### 3. `SYN` — 64-Voice Preset Browser, Interactive ADSR & SVF Filter
+### 3. `SYN` — 128-Voice Preset Browser (Bank A/B), Interactive ADSR & SVF Filter
 ![P4-NOVA SYNTH Page](/img/synths/p4-nova-synth.png)
-- Browse **16 cryptic synth voices per track** (64 total across VA-Poly, 4-Op FM, Sampler, and Drums) with **`< PREV` / `NEXT >`**.
+- Browse **16 cryptic synth voices per track** (128 total across all 8 tracks) with **`BANK A/B`** and **`< PREV` / `NEXT >`**.
 - Drag directly inside the **ADSR Envelope** (`Decay × Sustain`) and **SVF Filter** (`Cutoff × Resonance`) curves, or sweep the 4 full-width touch sliders (`SHAPE`, `TIMBRE`, `CUTOFF`, `RESO`).
 
 ### 4. `FX` — Master FX Bus, Granular Cloud & 2D X/Y Patch Morph
@@ -52,9 +56,9 @@ Switch pages instantly from the bottom tab bar (`1.MIX`, `2.SEQ`, `3.SYN`, `4.FX
 - **Direct-to-SD Tape Recorder**: One tap starts/stops lossless **48 kHz 16-bit Stereo WAV** recording to `/sdcard/recordings/jam_XXX.wav` with zero audio xruns.
 - **8-Slot Song Manager**: Select `SLOT 1`–`SLOT 8` and tap **`SAVE TO SD`** or **`LOAD FROM SD`** to persist complete 4-track projects.
 
-### 6. `SET` — Global Settings (NVS), Multi-Slot OTA Switcher & Profiler Telemetry
+### 6. `SET` — Global Settings (NVS), Software Reboot, OTA Switcher & Telemetry
 ![P4-NOVA SETTINGS Page](/img/synths/p4-nova-set.png)
-- Persistent NVS sliders for **Screen Brightness**, **Master Volume**, **Output Gain Boost**, and **Global Swing**, plus **`SPK PA`**, **`LINK` (Ableton Link)**, **`SAVE DEFAULTS`**, and **`MIDI PANIC`**.
+- Persistent NVS sliders for **Screen Brightness**, **Master Volume**, **Output Gain Boost**, and **Global Swing**, plus **`SPK PA`**, **`LINK` (Ableton Link)**, **`SAVE CFG`**, **`PANIC`**, and **`REBOOT`** (clean software reset).
 - **Installed Synths (Tap to Boot)**: Switch wirelessly between all 3 OTA firmware slots (`ota_0`, `ota_1`, `ota_2`) right from the touchscreen, alongside live **`p4_profiler`** DSP CPU, PSRAM, and USB-MIDI telemetry.
 
 ## Innovative microSD Card Workflow

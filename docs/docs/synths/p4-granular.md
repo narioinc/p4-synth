@@ -41,14 +41,13 @@ title: P4-Granular (PSRAM Cloud Synth)
 
 ---
 
-## Interactive 240×240 Display & Touch XY Scrubber
+## Native 1280×720 HD Touchscreen UI (with 240×240 WebUI Fallback)
 
-![P4-Granular 240x240 Grain Cloud Display](/img/synths/p4-granular-main.png)
+![P4-Granular 1280x720 HD Grain Cloud Display](/img/synths/p4-granular-main.png)
 
-- **Header (`P4-GRANULAR` • `HOLD:ON`)**: Tap the top header (`y < 30`) to latch/unlatch ambient **HOLD** drone mode.
-- **Waveform & Live Grain Cloud**: Draws the PSRAM buffer waveform, live cyan scanhead (`Pos`), and violet dots for all 16 active grains plotted by `(buffer_pos, stereo_pan)`.
-- **Touch XY Scrubber (`p4_touch`)**: Drag anywhere in the waveform box (`y = 30..210`) — `X` sweeps **Pos**, `Y` sweeps **Density** in real time.
-- **Live Telemetry Footer**: Displays active grain count (`GRAINS`), scan position (`POS`), and spawn density (`DEN`).
+- **Top Bar (`P4-GRANULAR` • Live Telemetry • `HOLD: DRONE ON` • `REBOOT`)**: Toggle ambient drone mode or trigger a clean software reboot directly from the touchscreen.
+- **Left `746×620` Grain Cloud XY Scrubber**: Draws the full PSRAM waveform, glowing cyan scanhead (`POS`), and all 16 active violet/amber stereo grain particles — drag anywhere inside to sweep **`POS (X) × DENSITY (Y)`** live.
+- **Right 7 Touch Sliders**: Direct finger control over **`GRAIN SIZE`**, **`SPRAY JITTER`**, **`PITCH SHIFT`**, **`LP CUTOFF`**, **`STEREO REVERB`**, **`GAIN BOOST`**, and **`MASTER VOL`**.
 
 ---
 

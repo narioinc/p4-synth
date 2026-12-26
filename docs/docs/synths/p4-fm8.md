@@ -42,13 +42,13 @@ title: P4-FM8 (8-Operator Poly FM)
 
 ---
 
-## Interactive 240×240 Display & Touch XY Pad
+## Native 1280×720 HD Touchscreen UI (with 240×240 WebUI Fallback)
 
-![P4-FM8 8-Operator FM Display](/img/synths/p4-fm8-main.png)
+![P4-FM8 1280x720 HD 8-Operator Display](/img/synths/p4-fm8-main.png)
 
-- **Header (`P4-FM8` • Active Topology)**: Shows the active FM algorithm (`DUAL-STACK`, `3MOD+PAR`, `8-SERIAL`, `ADDITIVE`) — tap the top header (`y < 30`) to cycle topologies instantly.
-- **8-Operator Block Diagram (`OP1–OP8`)**: Color-codes carriers (`OP1–OP2` in green) and modulators (`OP3–OP8` in cyan); drag anywhere across the operator grid (`y >= 30`) as an XY performance pad (`X` = **Index**, `Y` = **Feedback**).
-- **Live Parameter Footer**: Tracks real-time `IDX` (Modulation Index), `FB` (`OP8` self-feedback), and `DET` (stereo detune spread).
+- **Top Bar (`P4-FM8` • Direct 4-Topology Buttons • `REBOOT`)**: One-tap switching between `DUAL-STACK`, `3MOD+PAR`, `8-SERIAL`, and `ADDITIVE` plus software reboot.
+- **Left `700×620` 8-Operator Matrix & XY Pad**: Color-coded carriers (`OP1–OP2` in green) and modulators (`OP3–OP8` in cyan) overlaid with a live amber XY crosshair — drag anywhere to sweep **`INDEX (X) × OP8 FEEDBACK (Y)`**.
+- **Right 8 Touch Sliders**: Direct finger control over **`MOD INDEX`**, **`HARM RATIO`**, **`OP8 FEEDBK`**, **`ST DETUNE`**, **`ATTACK`**, **`MOD DECAY`**, **`RELEASE`**, and **`MASTER VOL`**.
 
 ---
 

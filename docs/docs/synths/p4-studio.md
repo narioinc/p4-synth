@@ -36,14 +36,14 @@ title: P4-STUDIO (All-in-One Advanced DSP + MPK4)
 
 ---
 
-## Interactive 240×240 Display, FFT Spectrum & Touch Sliders
+## Native 1280×720 HD Touchscreen UI (with 240×240 WebUI Fallback)
 
-![P4-STUDIO 64-Band FFT & Touch Sliders](/img/synths/p4-studio-main.png)
+![P4-STUDIO 1280x720 HD FFT & Performance Deck](/img/synths/p4-studio-main.png)
 
-- **Header (`P4-STUDIO` • Active Engine)**: Tap the top header (`y < 28`) to cycle between `WAVETABLE`, `KARPLUS`, `MODAL-16`, and `VOCODER`.
-- **Live 64-Band PIE FFT Spectrum (`p4_spectral`)**: Real-time dB-scaled green frequency bars that also act as a **Touch XY Mod Pad** (`TOUCH_X → Morph`, `TOUCH_Y → Moog Cutoff` via the 16-slot Mod Matrix).
-- **4 Interactive Touch Sliders**: Direct finger control over **`MORPH`**, **`CUTOF`**, **`RESO`**, and **`REV`** mirrored live to the 16 WebUI controls and Akai MPK Mini Mk4 knobs.
-- **Performance Footer (`LP` • `SC` • `CH` • `AR`)**: Live readout of PSRAM Looper state (`EMPTY`/`REC`/`PLAY`/`OVERDUB`/`MUTE`), Scale Quantizer, 1-Finger Chord, and Arp+Latch mode.
+- **Top Bar (`P4-STUDIO` • Direct 4-Engine Buttons • `REBOOT`)**: One-tap switching between `WAVETABLE`, `KARPLUS`, `MODAL-16`, and `VOCODER` plus software reboot.
+- **Top-Left `746×348` 64-Band PIE FFT Spectrum & XY Mod Pad**: Real-time dB-scaled green frequency bars — drag anywhere inside to modulate **`MORPH (X) × MOOG CUTOFF (Y)`** through the 16-slot Mod Matrix.
+- **Bottom-Left Looper & Performance Deck**: Big touch buttons for **`LP:PLAY/REC`**, **`UNDO`**, **`REV`**, **`CLEAR`**, plus **`SCALE`**, **`CHORD`**, and **`ARP`** cyclers.
+- **Right 8 Touch Sliders**: Direct finger control over **`WT MORPH`**, **`WT WARP`**, **`MOOG CUTOFF`**, **`MOOG RESO`**, **`BBD CHORUS`**, **`TAPE DELAY`**, **`FDN REVERB`**, and **`MASTER VOL`**.
 
 ## Build & Flash
 
