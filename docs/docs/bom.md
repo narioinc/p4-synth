@@ -52,8 +52,8 @@ Both enclosures standardize on **`M2.5`** hardware throughout so you only need o
 | Fastener / Hardware | Size / Spec | Where Used | Qty (v1) | Qty (v2) |
 | :--- | :--- | :--- | :---: | :---: |
 | **Perimeter Enclosure Screws** | `M2.5 × 10 mm` SHCS (Allen Socket Head) | Clamps FrontBezel ↔ RearConsole (9 perimeter bosses) | `9` | `9` |
-| **Split-Seam Joining Screws** | `M2.5 × 10 mm` SHCS | Joins Left ↔ Right halves (2 on FrontBezel + 4 on RearConsole tall seam pillars) | `6` | `6` |
-| **Split-Seam Captive Hex Nuts** | `M2.5` DIN 934 Hex Nut (`5.0 mm` AF, `2.0 mm` thick) | Drops into the 6 captive hex nut indents on Right-half seam pillars | `6` | `6` |
+| **Split-Seam Joining Screws** | `M2.5 × 10 mm` SHCS | Joins Left ↔ Right halves (`2` FrontBezel + `2` RearConsole floor + `2` RearConsole top/bottom side walls) | `6` | `6` |
+| **Split-Seam Captive Hex Nuts** | `M2.5` DIN 934 Hex Nut (`5.0 mm` AF, `2.0 mm` thick) | Drops into the `6` captive hex nut indents on Right-half seam & side-wall retainers | `6` | `6` |
 | **Detachable Wedge-Foot Screws** | `M2.5 × 10 mm` SHCS | Bolts `2×` 25° wedge feet onto rear floor sockets | `4` | `4` |
 | **Display Retention Bar Screws** | `M2.5 × 6 mm` (or `M2.5 × 8 mm`) SHCS | Locks `2×` Display Bars to 4 FrontBezel anchors + 4 LCD standoffs | `8` | `8` |
 | **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 4 rear standoffs | `4` | `4` |
@@ -95,8 +95,8 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 | :--- | :---: | :--- | :--- |
 | `P4_Synth_FrontBezel_Left.stl` *(v1)* **or** `P4_Synth_FrontBezel_Left_v2.stl` *(v2)* | `1` | `114.0 × 165.0 × 10.0` | Face-down; v2 adds 5× HTTM touch button windows |
 | `P4_Synth_FrontBezel_Right.stl` | `1` | `204.0 × 165.0 × 17.0` | Face-down; chamfered 7" viewport + captive M2.5 nut pockets |
-| `P4_Synth_RearConsole_Left.stl` | `1` | `114.0 × 165.0 × 36.0` | Floor-down; includes interlocking top/bottom shear tenons |
-| `P4_Synth_RearConsole_Right.stl` | `1` | `204.0 × 165.0 × 36.0` | Floor-down; includes 4× captive M2.5 nut pockets & alignment mortises |
+| `P4_Synth_RearConsole_Left.stl` | `1` | `114.0 × 165.0 × 36.0` | Floor-down; includes top/bottom side-wall M2.5 seam retainers |
+| `P4_Synth_RearConsole_Right.stl` | `1` | `204.0 × 165.0 × 36.0` | Floor-down; includes `4×` captive M2.5 nut pockets (`2` floor + `2` side walls) |
 | `P4_Synth_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
 | `P4_Synth_WedgeFoot_x2.stl` | `2` | `52.9 × 100.0 × 28.0` | On side (`28 mm` tall) for maximum layer-line strength |
 | `P4_Synth_HTTM_Retainer_v2.stl` *(v2 only)* | `1` | `105.0 × 14.0 × 3.0` | Flat on bed; screws behind 5× HTTM modules |
