@@ -51,19 +51,19 @@ Both enclosures standardize on **`M2.5`** hardware throughout so you only need o
 
 | Fastener / Hardware | Size / Spec | Where Used | Qty (v1) | Qty (v2) |
 | :--- | :--- | :--- | :---: | :---: |
-| **Perimeter Enclosure Screws** | `M2.5 × 10 mm` SHCS (Allen Socket Head) | Clamps FrontBezel ↔ RearConsole (9 perimeter bosses) | `9` | `9` |
+| **Perimeter Enclosure Screws** | `M2.5 × 10 mm` SHCS (Allen Socket Head) | Clamps FrontBezel ↔ RearConsole (`8` perimeter bosses + `1` dual-purpose Waveshare top-corner through-bolt) | `9` | `9` |
 | **Split-Seam Joining Screws** | `M2.5 × 10 mm` SHCS | Joins Left ↔ Right halves (`2` FrontBezel + `2` RearConsole floor + `2` RearConsole top/bottom side walls) | `6` | `6` |
 | **Split-Seam Captive Hex Nuts** | `M2.5` DIN 934 Hex Nut (`5.0 mm` AF, `2.0 mm` thick) | Drops into the `6` captive hex nut indents on Right-half seam & side-wall retainers | `6` | `6` |
 | **Detachable Wedge-Foot Screws** | `M2.5 × 10 mm` SHCS | Bolts `2×` 25° wedge feet onto rear floor sockets | `4` | `4` |
 | **Display Retention Bar Screws** | `M2.5 × 6 mm` (or `M2.5 × 8 mm`) SHCS | Locks `2×` Display Bars to 4 FrontBezel anchors + 4 LCD standoffs | `8` | `8` |
-| **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 4 rear standoffs | `4` | `4` |
+| **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 3 inner standoffs (4th top-corner hole uses the dual-purpose `M2.5 × 10 mm` closure bolt) | `3` | `3` |
 | **MCP23017 Standoff Screws** | `M2.5 × 6 mm` SHCS | Mounts `2×` DFR0626 MCP23017 boards (`2` screws each) | `4` | `4` |
 | **Slide Fader Screws** | `M2.5 × 6 mm` (or `M2.5` self-tapping) | Secures `2×` 92 mm fader PCBs (`4` holes each) to FrontBezel_Left standoffs | `8` | `8` |
 | **HTTM Retainer Bar Screws** *(v2 only)* | `M2.5 × 6 mm` SHCS | Secures `P4_Synth_HTTM_Retainer_v2` behind the 5 HTTM modules | `0` | `2` |
-| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`OD 3.8–4.0 mm`, `Ø3.6 mm` bore) | 9 perimeter + 4 display bar + 4 P4 + 4 MCP23017 + 4 feet (+ 2 HTTM retainer on v2) | **`25`** | **`27`** |
+| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`OD 3.8–4.0 mm`, `Ø3.6 mm` bore) | 8 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 4 MCP23017 + 4 feet (+ 2 HTTM retainer on v2) | **`24`** | **`26`** |
 | **Silicone Rubber Feet** | `20 × 12 × 1.0 mm` self-adhesive silicone pads | Drops into `2` recessed pockets per wedge foot | `4` | `4` |
 
-> **Shopping Summary (Full P4-One)**: `19× M2.5×10 mm SHCS`, `24× M2.5×6 mm SHCS` (`26×` for v2), `6× M2.5 hex nuts`, `25× M2.5 heat-set inserts` (`27×` for v2), `4× 20×12 mm silicone feet`.
+> **Shopping Summary (Full P4-One)**: `19× M2.5×10 mm SHCS`, `23× M2.5×6 mm SHCS` (`25×` for v2), `6× M2.5 hex nuts`, `24× M2.5 heat-set inserts` (`26×` for v2), `4× 20×12 mm silicone feet`.
 
 ---
 
@@ -73,15 +73,15 @@ Because **P4-One Lite** prints as a single piece (`204 × 165 mm`), there are **
 
 | Fastener / Hardware | Size / Spec | Where Used | Qty |
 | :--- | :--- | :--- | :---: |
-| **Perimeter Enclosure Screws** | `M2.5 × 10 mm` SHCS (Allen Socket Head) | Clamps FrontBezel ↔ RearConsole (6 perimeter bosses) | `6` |
+| **Perimeter Enclosure Screws** | `M2.5 × 10 mm` SHCS (Allen Socket Head) | Clamps FrontBezel ↔ RearConsole (`4` perimeter bosses + `1` dual-purpose Waveshare top-corner through-bolt) | `5` |
 | **Detachable Wedge-Foot Screws** | `M2.5 × 10 mm` SHCS | Bolts `2×` 25° wedge feet onto rear floor sockets | `4` |
 | **Display Retention Bar Screws** | `M2.5 × 6 mm` (or `M2.5 × 8 mm`) SHCS | Locks `2×` Display Bars to 4 FrontBezel anchors + 4 LCD standoffs | `8` |
-| **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 4 rear standoffs | `4` |
+| **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 3 inner standoffs (4th top-corner hole uses the dual-purpose `M2.5 × 10 mm` closure bolt) | `3` |
 | **MCP23017 Standoff Screws** | `M2.5 × 6 mm` SHCS | Mounts `1×` DFR0626 MCP23017 (`0x20`) at bottom-center | `2` |
-| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`Ø3.6 mm` bore) | 6 perimeter + 4 display bar + 4 P4 + 2 MCP23017 + 4 feet | **`20`** |
+| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`Ø3.6 mm` bore) | 4 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 2 MCP23017 + 4 feet | **`18`** |
 | **Silicone Rubber Feet** | `20 × 12 × 1.0 mm` self-adhesive silicone pads | Drops into `2` recessed pockets per wedge foot | `4` |
 
-> **Shopping Summary (P4-One Lite)**: `10× M2.5×10 mm SHCS`, `14× M2.5×6 mm SHCS`, `20× M2.5 heat-set inserts`, `4× 20×12 mm silicone feet`.
+> **Shopping Summary (P4-One Lite)**: `9× M2.5×10 mm SHCS`, `13× M2.5×6 mm SHCS`, `18× M2.5 heat-set inserts`, `4× 20×12 mm silicone feet`.
 
 ---
 
@@ -94,7 +94,7 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 | STL File | Qty | Print Size (mm) | Notes |
 | :--- | :---: | :--- | :--- |
 | `P4_Synth_FrontBezel_Left.stl` *(v1)* **or** `P4_Synth_FrontBezel_Left_v2.stl` *(v2)* | `1` | `114.0 × 165.0 × 10.0` | Face-down; v2 adds 5× HTTM touch button windows |
-| `P4_Synth_FrontBezel_Right.stl` | `1` | `204.0 × 165.0 × 17.0` | Face-down; chamfered 7" viewport + captive M2.5 nut pockets |
+| `P4_Synth_FrontBezel_Right.stl` | `1` | `204.0 × 165.0 × 35.4` | Face-down; chamfered 7" viewport + dual-purpose Waveshare pillar + captive M2.5 nut pockets |
 | `P4_Synth_RearConsole_Left.stl` | `1` | `114.0 × 165.0 × 36.0` | Floor-down; includes top/bottom side-wall M2.5 seam retainers |
 | `P4_Synth_RearConsole_Right.stl` | `1` | `204.0 × 165.0 × 36.0` | Floor-down; includes `4×` captive M2.5 nut pockets (`2` floor + `2` side walls) |
 | `P4_Synth_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
@@ -105,7 +105,7 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 
 | STL File | Qty | Print Size (mm) | Notes |
 | :--- | :---: | :--- | :--- |
-| `P4_One_Lite_FrontBezel.stl` | `1` | `204.0 × 165.0 × 17.0` | Single-piece, face-down |
+| `P4_One_Lite_FrontBezel.stl` | `1` | `204.0 × 165.0 × 35.4` | Single-piece, face-down; includes dual-purpose Waveshare clamping pillar |
 | `P4_One_Lite_RearConsole.stl` | `1` | `204.0 × 165.0 × 36.0` | Single-piece, floor-down |
 | `P4_One_Lite_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
 | `P4_One_Lite_WedgeFoot_x2.stl` | `2` | `52.9 × 100.0 × 28.0` | On side (`28 mm` tall) |
