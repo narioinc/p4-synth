@@ -18,7 +18,8 @@ extern "C" {
  * the WebUI with O(1) lookup tables and loop-free bidirectional state sync.
  */
 
-#define P4_MAX_CONTROLS 96
+#define P4_MAX_CONTROLS      96
+#define P4_CTRL_ID_SYS_REBOOT 65500U /*!< Standard SDK global Software Reset control (auto-registered in every synth) */
 
 typedef enum {
     P4_CTRL_FADER = 0,      /*!< Linear/log fader slider */

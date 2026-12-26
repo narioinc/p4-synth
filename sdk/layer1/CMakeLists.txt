@@ -47,6 +47,7 @@ idf_component_register(
         "input/p4_touch.c"
         "display/p4_display.c"
         "display/p4_display_sinks.c"
+        "display/p4_splash.c"
         "display/p4_ui_widgets.c"
         "display/p4_wav_peaks.c"
         "net/p4_sdio_link.c"

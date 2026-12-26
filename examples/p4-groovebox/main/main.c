@@ -25,6 +25,8 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
+#include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
@@ -190,15 +192,146 @@ static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
     p4_audio_post_event(ev);
 }
 
+static void on_touch(const p4_touch_event_t *ev, void *ctx)
+{
+    (void)ctx;
+    if (!ev || p4_display_width() < 1000) return;
+
+    static const uint16_t sl_ids[8] = {
+        CTRL_BPM, CTRL_SWING, CTRL_EUCLID, CTRL_WAVEFOLD,
+        CTRL_PHASER, CTRL_SHIMMER, CTRL_CONV_MIX, CTRL_VOLUME
+    };
+    if (ev->type == P4_TOUCH_DOWN) {
+        /* Top Bar: PLAY, REC WAV, TUNING, REBOOT */
+        if (p4_touch_in_rect(ev, 340, 8, 170, 46)) {
+            p4_ctrl_set_value(CTRL_PLAY, s_seq.running ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
+            return;
+        }
+        if (p4_touch_in_rect(ev, 526, 8, 210, 46)) {
+            p4_ctrl_set_value(CTRL_REC_WAV, p4_recorder_is_recording() ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
+            return;
+        }
+        if (p4_touch_in_rect(ev, 752, 8, 340, 46)) {
+            float cur = p4_ctrl_get_value(CTRL_TUNING) + 0.18f;
+            if (cur > 1.0f) cur = 0.0f;
+            p4_ctrl_set_value(CTRL_TUNING, cur, P4_CTRL_SRC_HARDWARE);
+            return;
+        }
+        if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
+            p4_ota_reboot();
+            return;
+        }
+        /* 4-Track x 16-Step Touch Grid (x=96..1256, y=82..466) */
+        if (ev->x >= 96 && ev->x < 1256 && ev->y >= 82 && ev->y < 466) {
+            int t = (ev->y - 82) / 96;
+            int s = (ev->x - 96) / 72;
+            if (t >= 0 && t < 4 && s >= 0 && s < 16) {
+                static const uint8_t notes[4] = { 36, 38, 42, 60 };
+                bool act = !s_seq.tracks[t].steps[s].active;
+                p4_seq_set_step(&s_seq, (uint8_t)t, (uint8_t)s, act, notes[t], 105, 95, 1);
+                return;
+            }
+        }
+    }
+    if (ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) {
+        /* Bottom 2x4 Touch Sliders (y=486..696) */
+        if (ev->y >= 486 && ev->y <= 696 && ev->x >= 24 && ev->x <= 1256) {
+            int row = (ev->y - 486) / 106;
+            int col = (ev->x - 24) / 312;
+            if (row >= 0 && row < 2 && col >= 0 && col < 4) {
+                int sx0 = 24 + col * 312;
+                float v = p4_touch_slider_norm(ev->x, sx0, 296);
+                p4_ctrl_set_value(sl_ids[row * 4 + col], v, P4_CTRL_SRC_HARDWARE);
+            }
+        }
+    }
+}
+
+static void draw_hd_btn(int x, int y, int w, int h, const char *txt, uint16_t bg, uint16_t fg, uint16_t brd)
+{
+    p4_gfx_fill_rect(x, y, w, h, bg);
+    p4_gfx_rect(x, y, w, h, brd);
+    int tw = (int)strlen(txt) * 12;
+    p4_gfx_text(x + (w - tw) / 2, y + (h - 16) / 2, txt, fg, bg, 2);
+}
+
 static void draw_ui(void)
 {
     uint16_t bg = p4_rgb565(8, 12, 22);
     uint16_t hdr = p4_rgb565(18, 26, 46);
+    uint16_t pan2 = p4_rgb565(26, 38, 64);
+    uint16_t brd = p4_rgb565(46, 68, 108);
     uint16_t cyan = p4_rgb565(56, 189, 248);
     uint16_t amber = p4_rgb565(251, 191, 36);
     uint16_t green = p4_rgb565(52, 211, 153);
-    uint16_t red = p4_rgb565(248, 113, 113);
+    uint16_t violet = p4_rgb565(167, 139, 250);
+    uint16_t red = p4_rgb565(244, 63, 94);
+    uint16_t white = p4_rgb565(241, 245, 249);
     uint16_t dim = p4_rgb565(30, 41, 59);
+
+    if (p4_display_width() >= 1000) {
+        p4_gfx_clear(bg);
+        p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
+        p4_gfx_fill_rect(0, 61, 1280, 2, amber);
+        p4_gfx_text(18, 18, "P4-GROOVEBOX", cyan, hdr, 3);
+
+        draw_hd_btn(340, 8, 170, 46, s_seq.running ? "STOP SEQ" : "PLAY SEQ",
+                    s_seq.running ? green : pan2, s_seq.running ? bg : white, s_seq.running ? white : green);
+        char rtxt[24];
+        if (p4_recorder_is_recording()) snprintf(rtxt, sizeof(rtxt), "REC %.1fS", p4_recorder_elapsed_sec());
+        else                            snprintf(rtxt, sizeof(rtxt), "REC WAV");
+        draw_hd_btn(526, 8, 210, 46, rtxt,
+                    p4_recorder_is_recording() ? red : pan2, white, p4_recorder_is_recording() ? white : red);
+        char ttxt[32];
+        snprintf(ttxt, sizeof(ttxt), "TUNE: %.14s", s_tuning.name);
+        draw_hd_btn(752, 8, 340, 46, ttxt, pan2, amber, brd);
+        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+
+        /* 4-Track x 16-Step Giant Interactive Euclidean Grid (y=82..466) */
+        static const char *tlabels[4] = { "BD", "SD", "HH", "EP" };
+        const uint16_t tcols[4] = { green, cyan, amber, violet };
+        for (int t = 0; t < 4; t++) {
+            int y = 82 + t * 96;
+            p4_gfx_text(24, y + 30, tlabels[t], tcols[t], bg, 3);
+            for (int s = 0; s < 16; s++) {
+                int x = 96 + s * 72;
+                bool act = s_seq.tracks[t].steps[s].active;
+                bool cur = s_seq.running && (s_seq.tracks[t].cur_step == (uint8_t)s);
+                uint16_t col = cur ? (act ? white : amber) : (act ? tcols[t] : ((s & 3) == 0 ? pan2 : dim));
+                p4_gfx_fill_rect(x, y + 4, 66, 82, col);
+                p4_gfx_rect(x, y + 4, 66, 82, cur ? white : brd);
+                char sn[4]; snprintf(sn, sizeof(sn), "%d", s + 1);
+                p4_gfx_text(x + 8, y + 10, sn, (act || cur) ? bg : white, col, 2);
+            }
+        }
+
+        /* Bottom 2x4 Touch Sliders (y=486..696) */
+        static const uint16_t sl_ids[8] = {
+            CTRL_BPM, CTRL_SWING, CTRL_EUCLID, CTRL_WAVEFOLD,
+            CTRL_PHASER, CTRL_SHIMMER, CTRL_CONV_MIX, CTRL_VOLUME
+        };
+        static const char *sl_lbls[8] = { "BPM", "SWING", "EUCLID K", "WAVEFOLD", "PHASER", "SHIMMER", "CONV IR", "MASTER" };
+        const uint16_t sl_cols[8] = { amber, cyan, green, red, violet, cyan, green, amber };
+        for (int i = 0; i < 8; i++) {
+            int row = i / 4, col = i % 4;
+            int sx = 24 + col * 312;
+            int sy = 488 + row * 106;
+            float v = p4_ctrl_get_value(sl_ids[i]);
+            if (v < 0.0f) v = 0.0f;
+            if (v > 1.0f) v = 1.0f;
+            char vs[16];
+            if (i == 0)      snprintf(vs, sizeof(vs), "%3d", (int)s_seq.bpm);
+            else if (i == 2) snprintf(vs, sizeof(vs), "E(%d,16)", s_euclid_k);
+            else             snprintf(vs, sizeof(vs), "%3d%%", (int)(v * 100.0f));
+            p4_gfx_text(sx, sy, sl_lbls[i], white, bg, 2);
+            p4_gfx_text(sx + 296 - (int)strlen(vs) * 12, sy, vs, sl_cols[i], bg, 2);
+            p4_gfx_fill_rect(sx, sy + 26, 296, 56, hdr);
+            int fw = (int)(v * 292.0f);
+            if (fw > 0) p4_gfx_fill_rect(sx + 2, sy + 28, fw, 52, sl_cols[i]);
+            p4_gfx_rect(sx, sy + 26, 296, 56, brd);
+        }
+        return;
+    }
 
     p4_gfx_fill_rect(0, 0, 240, 26, hdr);
     p4_gfx_text(8, 9, "P4-GROOVEBOX", cyan, hdr, 1);
@@ -237,8 +370,19 @@ void app_main(void)
     ESP_LOGI(TAG, "=== P4-GROOVEBOX Layer 1 Showcase ===");
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
-    ESP_ERROR_CHECK(p4_display_init(240, 240));
+    ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    p4_splash_config_t splash = {
+        .title = "P4-GROOVEBOX",
+        .subtitle = "808 + EUCLID + SAMPLER",
+        .version = "P4-1 LAYER 1 SDK",
+        .theme = P4_SPLASH_GROOVEBOX,
+        .accent_col = p4_rgb565(52, 211, 153),
+        .accent2_col = p4_rgb565(56, 189, 248),
+        .duration_ms = 900,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
+    ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
 
     p4_sd_init();
     p4_drums_init(&s_drums, 48000.0f);

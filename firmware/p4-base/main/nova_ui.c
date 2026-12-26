@@ -489,8 +489,9 @@ static void hd_draw_page_set(const nova_ui_snapshot_t *snap, const p4_audio_stat
              C_WHITE,
              snap->link_enabled ? C_WHITE : C_BORDER);
 
-    draw_btn(812, 196, 214, 68, "SAVE DEFAULTS", 2, C_CYAN, C_BG, C_WHITE);
-    draw_btn(1042, 196, 214, 68, "MIDI PANIC", 2, C_RED, C_WHITE, C_WHITE);
+    draw_btn(812,  196, 140, 68, "SAVE CFG", 2, C_CYAN,  C_BG,    C_WHITE);
+    draw_btn(964,  196, 140, 68, "PANIC",    2, C_AMBER, C_BG,    C_WHITE);
+    draw_btn(1116, 196, 140, 68, "REBOOT",   2, C_RED,   C_WHITE, C_WHITE);
 
     /* Multi-Slot OTA Synth Switcher */
     p4_gfx_fill_rect(812, 278, 444, 214, C_PANEL);
@@ -963,10 +964,13 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                     p4_ctrl_set_value(NOVA_CTRL_SPK_PA, 1.0f, P4_CTRL_SRC_HARDWARE);
                 } else if (p4_touch_in_rect(ev, 1042, 114, 214, 68)) {
                     p4_ctrl_set_value(NOVA_CTRL_LINK_SYNC, 1.0f, P4_CTRL_SRC_HARDWARE);
-                } else if (p4_touch_in_rect(ev, 812, 196, 214, 68)) {
+                } else if (p4_touch_in_rect(ev, 812, 196, 140, 68)) {
                     p4_ctrl_set_value(NOVA_CTRL_SAVE_CFG, 1.0f, P4_CTRL_SRC_HARDWARE);
-                } else if (p4_touch_in_rect(ev, 1042, 196, 214, 68)) {
+                } else if (p4_touch_in_rect(ev, 964, 196, 140, 68)) {
                     p4_ctrl_set_value(NOVA_CTRL_PANIC, 1.0f, P4_CTRL_SRC_HARDWARE);
+                } else if (p4_touch_in_rect(ev, 1116, 196, 140, 68)) {
+                    nova_engine_toast("REBOOTING P4...");
+                    p4_ota_reboot();
                 } else if (ev->y >= 316 && ev->y < 484) {
                     size_t idx = (size_t)((ev->y - 316) / 54);
                     if (idx < s_ota_slot_cnt && s_ota_slots[idx].valid && !s_ota_slots[idx].running) {

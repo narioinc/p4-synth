@@ -723,6 +723,15 @@ static esp_err_t slots_switch_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t reboot_p4_post_handler(httpd_req_t *req)
+{
+    uint8_t cmd = 0xFF;
+    sdio_send_frame(P4_LINK_MSG_SLOT_SWITCH, &cmd, 1);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"rebooting\":true}", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
 #define P4_OTA_CHUNK_SIZE 3840 /* Fits inside 4096-byte SDIO DMA buffer (~2x fewer roundtrips) */
 
 static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
@@ -902,6 +911,7 @@ static void start_http_server(void)
     static const httpd_uri_t u_ota    = { .uri = "/api/ota/c6",       .method = HTTP_POST, .handler = ota_c6_post_handler };
     static const httpd_uri_t u_slots  = { .uri = "/api/slots",        .method = HTTP_GET,  .handler = slots_get_handler };
     static const httpd_uri_t u_sw     = { .uri = "/api/slots/switch", .method = HTTP_POST, .handler = slots_switch_post_handler };
+    static const httpd_uri_t u_reboot = { .uri = "/api/reboot",       .method = HTTP_POST, .handler = reboot_p4_post_handler };
     static const httpd_uri_t u_otap4  = { .uri = "/api/ota/p4",       .method = HTTP_POST, .handler = ota_p4_post_handler };
 
     httpd_register_uri_handler(s_httpd, &u_idx);
@@ -911,6 +921,7 @@ static void start_http_server(void)
     httpd_register_uri_handler(s_httpd, &u_ota);
     httpd_register_uri_handler(s_httpd, &u_slots);
     httpd_register_uri_handler(s_httpd, &u_sw);
+    httpd_register_uri_handler(s_httpd, &u_reboot);
     httpd_register_uri_handler(s_httpd, &u_otap4);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
     xTaskCreate(udp_net_midi_task, "udp_midi", 3072, NULL, 5, NULL);

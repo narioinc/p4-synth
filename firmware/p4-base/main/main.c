@@ -9,6 +9,7 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
@@ -101,7 +102,16 @@ void app_main(void)
 
     /* 1. Initialize Native HD Display (1280x720 on Waveshare 7-DSI-TOUCH-A, or 240x240 WebUI fallback) + 1:1 Touch */
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
-    p4_gfx_clear(p4_rgb565(8, 12, 22));
+    p4_splash_config_t splash = {
+        .title = "P4-NOVA",
+        .subtitle = "4-TRACK POLYPHONIC GROOVEBOX",
+        .version = "P4-1 SYNTH LAYER 1 SDK",
+        .theme = P4_SPLASH_NOVA,
+        .accent_col = p4_rgb565(56, 189, 248),
+        .accent2_col = p4_rgb565(167, 139, 250),
+        .duration_ms = 1100,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch_event, NULL));
 

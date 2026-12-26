@@ -996,6 +996,17 @@ async function refreshSlots() {
 
 document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); };
 document.getElementById('slots-close')!.onclick = () => slotsDialog.close();
+document.getElementById('reboot-btn')!.onclick = async () => {
+  const btn = document.getElementById('reboot-btn') as HTMLButtonElement;
+  btn.disabled = true;
+  btn.textContent = 'Rebooting...';
+  try {
+    await fetch('/api/reboot', { method: 'POST' });
+    waitForRebootAndReload('Software resetting P4');
+  } catch {
+    setTimeout(() => window.location.reload(), 4000);
+  }
+};
 document.getElementById('ota-upload')!.onclick = async () => {
   const fileInp = document.getElementById('ota-file') as HTMLInputElement;
   const slotSel = document.getElementById('ota-slot') as HTMLSelectElement;

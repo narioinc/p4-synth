@@ -123,6 +123,22 @@ esp_err_t p4_display_set_backlight(uint8_t pct)
     return dsi_mcu_write_reg(0x96, duty);
 }
 
+void p4_display_prepare_reboot(void)
+{
+    if (!s_dsi_mcu_dev) return;
+    /* 1. Turn backlight OFF immediately so the panel never flashes blue when DPI DMA halts */
+    dsi_mcu_write_reg(0x96, 0x00);
+    /* 2. Blank PSRAM DPI framebuffer to black */
+    if (s_dsi_fb) {
+        size_t total_px = (size_t)WS_7DSI_H_RES * (size_t)WS_7DSI_V_RES;
+        memset(s_dsi_fb, 0, total_px * sizeof(uint16_t));
+        esp_cache_msync(s_dsi_fb, total_px * sizeof(uint16_t), ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+    }
+    /* 3. Assert ILI9881C hardware reset LOW via companion MCU so next boot starts from clean POR state */
+    dsi_mcu_write_reg(0x95, 0x11);
+    vTaskDelay(pdMS_TO_TICKS(25));
+}
+
 bool p4_display_probe_waveshare_7dsi(void)
 {
     i2c_master_bus_handle_t bus = p4_board_get_i2c_bus();
@@ -468,12 +484,13 @@ esp_err_t p4_display_attach_waveshare_7dsi(void)
         ESP_ERROR_CHECK(i2c_master_bus_add_device(bus, &mcu_cfg, &s_dsi_mcu_dev));
     }
 
-    /* Official Waveshare 0x45 panel power & reset sequence before MIPI-DSI init */
-    dsi_mcu_write_reg(0x95, 0x11);
-    dsi_mcu_write_reg(0x95, 0x17);
+    /* Official Waveshare 0x45 panel power & hardware reset sequence before MIPI-DSI init.
+     * Keep backlight OFF during init and hold 0x95=0x11 LOW for 25 ms so soft-reboots / OTA
+     * switches always cleanly reset the ILI9881C out of any prior HS Video Mode! */
     dsi_mcu_write_reg(0x96, 0x00);
-    vTaskDelay(pdMS_TO_TICKS(100));
-    dsi_mcu_write_reg(0x96, 0xFF);
+    dsi_mcu_write_reg(0x95, 0x11);
+    vTaskDelay(pdMS_TO_TICKS(25));
+    dsi_mcu_write_reg(0x95, 0x17);
     vTaskDelay(pdMS_TO_TICKS(120));
 
     /* Power up ESP32-P4 internal MIPI-DSI PHY LDO (Channel 3 @ 2500 mV) */

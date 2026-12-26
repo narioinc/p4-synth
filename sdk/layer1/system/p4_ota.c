@@ -1,4 +1,5 @@
 #include "p4synth/p4_ota.h"
+#include "p4synth/p4_display_sinks.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -124,9 +125,16 @@ esp_err_t p4_ota_switch_slot(uint8_t slot_idx)
         return err;
     }
     ESP_LOGI(TAG, "Switching P4 boot slot -> %s ('%s'), rebooting...", p->label, desc.project_name);
-    vTaskDelay(pdMS_TO_TICKS(150));
-    esp_restart();
+    p4_ota_reboot();
     return ESP_OK;
+}
+
+void p4_ota_reboot(void)
+{
+    ESP_LOGI(TAG, "Software reset requested — blanking display and rebooting ESP32-P4...");
+    p4_display_prepare_reboot();
+    vTaskDelay(pdMS_TO_TICKS(100));
+    esp_restart();
 }
 
 esp_err_t p4_ota_begin(uint8_t slot_idx, uint32_t total_size)

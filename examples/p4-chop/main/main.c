@@ -22,6 +22,7 @@
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_midi_surface.h"
@@ -741,6 +742,16 @@ void app_main(void)
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    p4_splash_config_t splash = {
+        .title = "P4-CHOP",
+        .subtitle = "SAMPLE SLICER - WSOLA - RESAMPLER",
+        .version = "P4-1 SYNTH LAYER 1 SDK",
+        .theme = P4_SPLASH_CHOP,
+        .accent_col = p4_rgb565(56, 189, 248),
+        .accent2_col = p4_rgb565(251, 191, 36),
+        .duration_ms = 1100,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
 

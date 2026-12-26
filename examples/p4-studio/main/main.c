@@ -22,6 +22,8 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
+#include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
@@ -273,6 +275,74 @@ static const uint16_t k_studio_slider_ids[4] = { CTRL_MORPH, CTRL_CUTOFF, CTRL_R
 static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
+    if (!ev) return;
+
+    if (p4_display_width() >= 1000) {
+        static const uint16_t hd_sl_ids[8] = {
+            CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF, CTRL_RESO,
+            CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB, CTRL_VOLUME
+        };
+        if (ev->type == P4_TOUCH_DOWN) {
+            s_studio_drag_idx = -1;
+            /* Top bar: 4 Engine buttons + REBOOT */
+            for (int e = 0; e < 4; e++) {
+                if (p4_touch_in_rect(ev, 250 + e * 210, 8, 198, 46)) {
+                    p4_ctrl_set_value(CTRL_ENGINE, (float)e / 3.0f, P4_CTRL_SRC_HARDWARE);
+                    return;
+                }
+            }
+            if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
+                p4_ota_reboot();
+                return;
+            }
+            /* Bottom-Left Looper Row (y=440..552) */
+            if (p4_touch_in_rect(ev, 24,  440, 176, 108)) { p4_ctrl_set_value(CTRL_LOOP_REC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 214, 440, 176, 108)) { p4_ctrl_set_value(CTRL_LOOP_UNDO, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 404, 440, 176, 108)) { p4_ctrl_set_value(CTRL_LOOP_REV, s_loop_rev ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 594, 440, 176, 108)) { p4_ctrl_set_value(CTRL_LOOP_CLR, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            /* Bottom-Left Performance Row (y=568..696): SCALE, CHORD, ARP */
+            if (p4_touch_in_rect(ev, 24, 568, 238, 128)) {
+                static const p4_scale_type_t scales[4] = { P4_SCALE_CHROMATIC, P4_SCALE_MINOR, P4_SCALE_PENT_MINOR, P4_SCALE_DORIAN };
+                static int si = 0; si = (si + 1) & 3;
+                p4_perf_set_scale(&s_perf, scales[si], 0);
+                return;
+            }
+            if (p4_touch_in_rect(ev, 278, 568, 238, 128)) {
+                static const p4_chord_type_t chords[4] = { P4_CHORD_OFF, P4_CHORD_MINOR, P4_CHORD_MIN7, P4_CHORD_MAJ7 };
+                static int ci = 0; ci = (ci + 1) & 3;
+                p4_perf_set_chord(&s_perf, chords[ci]);
+                return;
+            }
+            if (p4_touch_in_rect(ev, 532, 568, 238, 128)) {
+                static int ai = 0; ai = (ai + 1) % 3;
+                p4_perf_set_arp(&s_perf, ai == 0 ? P4_ARP_OFF : (ai == 1 ? P4_ARP_UP : P4_ARP_UPDOWN), ai != 0, 2);
+                return;
+            }
+            /* Right 8 Touch Sliders (x=796..1256, y=76 + i*77) */
+            if (ev->x >= 796 && ev->x <= 1256 && ev->y >= 76 && ev->y <= 692) {
+                int idx = (ev->y - 76) / 77;
+                if (idx >= 0 && idx < 8) {
+                    s_studio_drag_idx = idx;
+                    p4_ctrl_set_value(hd_sl_ids[idx], p4_touch_slider_norm(ev->x, 796, 460), P4_CTRL_SRC_HARDWARE);
+                    return;
+                }
+            }
+        }
+        if (ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) {
+            if (s_studio_drag_idx >= 0 && s_studio_drag_idx < 8) {
+                p4_ctrl_set_value(hd_sl_ids[s_studio_drag_idx], p4_touch_slider_norm(ev->x, 796, 460), P4_CTRL_SRC_HARDWARE);
+            } else if (p4_touch_in_rect(ev, 24, 76, 746, 348)) {
+                p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, ((float)(ev->x - 24) / 746.0f) * 2.0f - 1.0f);
+                p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, (1.0f - (float)(ev->y - 76) / 348.0f) * 2.0f - 1.0f);
+            }
+        } else if (ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) {
+            s_studio_drag_idx = -1;
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_X, 0.0f);
+            p4_mod_set_source(&s_mod, P4_MOD_SRC_TOUCH_Y, 0.0f);
+        }
+        return;
+    }
+
     if (ev->type == P4_TOUCH_DOWN) {
         s_studio_drag_idx = -1;
         /* Bottom 4 touch sliders (y = 128..206, 4 rows of 19 px, bar x=52..232) */
@@ -379,16 +449,89 @@ static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
     }
 }
 
+static void draw_hd_btn(int x, int y, int w, int h, const char *txt, uint16_t bg, uint16_t fg, uint16_t brd)
+{
+    p4_gfx_fill_rect(x, y, w, h, bg);
+    p4_gfx_rect(x, y, w, h, brd);
+    int tw = (int)strlen(txt) * 12;
+    p4_gfx_text(x + (w - tw) / 2, y + (h - 16) / 2, txt, fg, bg, 2);
+}
+
 static void draw_ui(void)
 {
     static const char *eng_names[4] = { "WAVETABLE", "KARPLUS", "MODAL-16", "VOCODER" };
     static const char *lp_names[5]  = { "EMPTY", "REC", "PLAY", "OVERDUB", "MUTE" };
     uint16_t bg = p4_rgb565(6, 10, 20);
     uint16_t hdr = p4_rgb565(16, 24, 44);
+    uint16_t pan2 = p4_rgb565(26, 38, 64);
+    uint16_t brd = p4_rgb565(46, 68, 108);
     uint16_t cyan = p4_rgb565(56, 189, 248);
     uint16_t green = p4_rgb565(52, 211, 153);
+    uint16_t violet = p4_rgb565(167, 139, 250);
     uint16_t amber = p4_rgb565(251, 191, 36);
+    uint16_t red = p4_rgb565(244, 63, 94);
     uint16_t white = p4_rgb565(241, 245, 249);
+
+    if (p4_display_width() >= 1000) {
+        p4_gfx_clear(bg);
+        p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
+        p4_gfx_fill_rect(0, 61, 1280, 2, green);
+        p4_gfx_text(18, 18, "P4-STUDIO", cyan, hdr, 3);
+
+        for (int e = 0; e < 4; e++) {
+            bool act = ((s_engine & 3) == e);
+            draw_hd_btn(250 + e * 210, 8, 198, 46, eng_names[e],
+                        act ? amber : pan2, act ? bg : white, act ? white : brd);
+        }
+        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+
+        /* Top-Left: Giant 746x348 Real-Time 64-Band PIE FFT Spectrum + XY Mod Pad */
+        p4_spectrum_compute(&s_spectrum);
+        p4_spectrum_draw(&s_spectrum, 24, 76, 746, 348, green, hdr);
+        p4_gfx_rect(24, 76, 746, 348, brd);
+        p4_gfx_text(38, 86, "64-BAND PIE FFT SPECTRUM  (DRAG XY: MORPH x CUTOFF)", amber, hdr, 2);
+
+        /* Bottom-Left Row 1: PSRAM Looper Controls (y=440..548) */
+        uint8_t lst = s_looper.tracks[0].state % 5;
+        bool lrec = (lst == P4_LOOP_RECORDING || lst == P4_LOOP_OVERDUBBING);
+        char ltxt[20];
+        snprintf(ltxt, sizeof(ltxt), "LP:%s", lp_names[lst]);
+        draw_hd_btn(24,  440, 176, 108, ltxt,   lrec ? red : (lst == P4_LOOP_PLAYING ? green : pan2), lrec ? white : (lst == P4_LOOP_PLAYING ? bg : white), lrec ? white : red);
+        draw_hd_btn(214, 440, 176, 108, "UNDO", pan2, amber, brd);
+        draw_hd_btn(404, 440, 176, 108, s_loop_rev ? "REV: ON" : "REV: OFF", s_loop_rev ? cyan : pan2, s_loop_rev ? bg : white, brd);
+        draw_hd_btn(594, 440, 176, 108, "CLEAR", pan2, white, brd);
+
+        /* Bottom-Left Row 2: Scale / Chord / Arp Performance Engine (y=568..696) */
+        static const char *sc_n[4] = { "SCALE:CHRM", "SCALE:MIN", "SCALE:PENT", "SCALE:DOR" };
+        static const char *ch_n[4] = { "CHORD:OFF",  "CHORD:MIN", "CHORD:MIN7", "CHORD:MAJ7" };
+        static const char *ar_n[3] = { "ARP:OFF",    "ARP:UP",    "ARP:UP-DN" };
+        draw_hd_btn(24,  568, 238, 128, sc_n[s_perf.scale & 3], s_perf.scale ? green : pan2, s_perf.scale ? bg : white, brd);
+        draw_hd_btn(278, 568, 238, 128, ch_n[s_perf.chord & 3], s_perf.chord ? violet : pan2, s_perf.chord ? bg : white, brd);
+        draw_hd_btn(532, 568, 238, 128, ar_n[s_perf.arp_mode % 3], s_perf.arp_mode ? amber : pan2, s_perf.arp_mode ? bg : white, brd);
+
+        /* Right: 8 Full FX & Synth Touch Sliders */
+        static const uint16_t hd_sl_ids[8] = {
+            CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF, CTRL_RESO,
+            CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB, CTRL_VOLUME
+        };
+        static const char *hd_lbls[8] = { "WT MORPH", "WT WARP", "MOOG CUTOFF", "MOOG RESO", "BBD CHORUS", "TAPE DELAY", "FDN REVERB", "MASTER VOL" };
+        const uint16_t hd_cols[8] = { amber, violet, cyan, red, cyan, amber, green, green };
+        for (int i = 0; i < 8; i++) {
+            int sy = 76 + i * 77;
+            float val = p4_ctrl_get_value(hd_sl_ids[i]);
+            if (val < 0.0f) val = 0.0f;
+            if (val > 1.0f) val = 1.0f;
+            char vs[16];
+            snprintf(vs, sizeof(vs), "%3d%%", (int)(val * 100.0f));
+            p4_gfx_text(796, sy, hd_lbls[i], white, bg, 2);
+            p4_gfx_text(1256 - (int)strlen(vs) * 12, sy, vs, hd_cols[i], bg, 2);
+            p4_gfx_fill_rect(796, sy + 22, 460, 42, hdr);
+            int fw = (int)(val * 456.0f);
+            if (fw > 0) p4_gfx_fill_rect(798, sy + 24, fw, 38, hd_cols[i]);
+            p4_gfx_rect(796, sy + 22, 460, 42, brd);
+        }
+        return;
+    }
 
     p4_gfx_fill_rect(0, 0, 240, 26, hdr);
     p4_gfx_text(8, 9, "P4-STUDIO", cyan, hdr, 1);
@@ -432,7 +575,17 @@ void app_main(void)
     ESP_LOGI(TAG, "=== P4-STUDIO Advanced Layer 1 DSP Showcase ===");
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
-    ESP_ERROR_CHECK(p4_display_init(240, 240));
+    ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    p4_splash_config_t splash = {
+        .title = "P4-STUDIO",
+        .subtitle = "4-ENGINE DSP + FFT",
+        .version = "P4-1 LAYER 1 SDK",
+        .theme = P4_SPLASH_STUDIO,
+        .accent_col = p4_rgb565(52, 211, 153),
+        .accent2_col = p4_rgb565(56, 189, 248),
+        .duration_ms = 900,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
 

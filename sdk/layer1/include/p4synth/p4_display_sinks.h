@@ -57,6 +57,12 @@ esp_err_t p4_display_attach_waveshare_7dsi(void);
 esp_err_t p4_display_set_backlight(uint8_t pct);
 
 /**
+ * @brief Cleanly blank backlight and assert ILI9881C panel reset LOW before software reboot
+ *        or OTA slot switch (prevents the blue no-signal screen & soft-reboot MIPI-DSI lockup).
+ */
+void p4_display_prepare_reboot(void);
+
+/**
  * @brief Initialize an SPI ST7789 display and register it as a physical Layer 1 display sink.
  *        Disables WebSocket Virtual Display streaming (mutually exclusive).
  */

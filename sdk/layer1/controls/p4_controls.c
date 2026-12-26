@@ -1,4 +1,5 @@
 #include "p4synth/p4_controls.h"
+#include "p4synth/p4_ota.h"
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4_sdio_link.h"
 #include "es8311_codec.h"
@@ -162,6 +163,20 @@ esp_err_t p4_controls_init(const char *synth_name, const char *layout_mode)
     for (int i = 0; i < 32; i++)  s_cc_msb_raw[i] = -1;
     if (synth_name) snprintf(s_synth_name, sizeof(s_synth_name), "%.47s", synth_name);
     if (layout_mode) snprintf(s_layout_mode, sizeof(s_layout_mode), "%.23s", layout_mode);
+
+    /* Auto-register mandatory global Software Reset control in every Layer 1 synth */
+    static const p4_ctrl_desc_t sys_reboot = {
+        .id = P4_CTRL_ID_SYS_REBOOT,
+        .type = P4_CTRL_BUTTON,
+        .widget = P4_WIDGET_BUTTON,
+        .group = "Settings",
+        .label = "REBOOT",
+        .def = 0.0f,
+        .midi_cc = -1,
+        .midi_note = -1,
+    };
+    p4_ctrl_register(&sys_reboot);
+
     ESP_LOGI(TAG, "Control Surface initialized (synth='%s', mode='%s')", s_synth_name, s_layout_mode);
     return ESP_OK;
 }
@@ -252,6 +267,12 @@ void p4_controls_set_callback(p4_ctrl_change_cb_t cb, void *user_ctx)
 
 void p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src)
 {
+    if (id == P4_CTRL_ID_SYS_REBOOT) {
+        if (value > 0.5f) {
+            p4_ota_reboot();
+        }
+        return;
+    }
     int idx = find_slot(id);
     if (idx < 0) return;
 

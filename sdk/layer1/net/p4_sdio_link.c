@@ -549,8 +549,13 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         }
     } else if (hdr->type == P4_LINK_MSG_SLOT_SWITCH && hdr->len >= 1) {
         uint8_t slot_idx = payload[0];
-        ESP_LOGI(TAG, "Web UI requested synth slot switch -> ota_%u", (unsigned)slot_idx);
-        p4_ota_switch_slot(slot_idx);
+        if (slot_idx == 0xFF) {
+            ESP_LOGI(TAG, "Web UI requested P4 software reset");
+            p4_ota_reboot();
+        } else {
+            ESP_LOGI(TAG, "Web UI requested synth slot switch -> ota_%u", (unsigned)slot_idx);
+            p4_ota_switch_slot(slot_idx);
+        }
     } else if (hdr->type == P4_LINK_MSG_P4_OTA && hdr->len >= sizeof(p4_link_ota_hdr_t)) {
         p4_link_ota_hdr_t oh;
         memcpy(&oh, payload, sizeof(oh));

@@ -23,6 +23,8 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
+#include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 
@@ -221,6 +223,47 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
 static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
+    if (!ev) return;
+
+    if (p4_display_width() >= 1000) {
+        if (ev->type == P4_TOUCH_DOWN) {
+            /* Top bar: 4 Algo buttons + REBOOT */
+            for (int a = 0; a < 4; a++) {
+                if (p4_touch_in_rect(ev, 210 + a * 218, 8, 206, 46)) {
+                    p4_ctrl_set_value(CTRL_ALGO, (float)a / 3.0f, P4_CTRL_SRC_HARDWARE);
+                    return;
+                }
+            }
+            if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
+                p4_ota_reboot();
+                return;
+            }
+        }
+        if (ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) {
+            /* Left 8-Operator XY Performance Pad (x=24..724, y=76..696) -> INDEX x FEEDBACK */
+            if (p4_touch_in_rect(ev, 24, 76, 700, 620)) {
+                float nx = (float)(ev->x - 24) / 700.0f;
+                float ny = 1.0f - (float)(ev->y - 76) / 620.0f;
+                p4_ctrl_set_value(CTRL_INDEX, nx, P4_CTRL_SRC_HARDWARE);
+                p4_ctrl_set_value(CTRL_FEEDBACK, ny, P4_CTRL_SRC_HARDWARE);
+                return;
+            }
+            /* Right 8 Touch Sliders (x=748..1256, y=76 + i*77) */
+            static const uint16_t sl_ids[8] = {
+                CTRL_INDEX, CTRL_RATIO, CTRL_FEEDBACK, CTRL_DETUNE,
+                CTRL_ATTACK, CTRL_DECAY, CTRL_RELEASE, CTRL_VOLUME
+            };
+            if (ev->x >= 748 && ev->x <= 1256 && ev->y >= 76 && ev->y <= 692) {
+                int idx = (ev->y - 76) / 77;
+                if (idx >= 0 && idx < 8) {
+                    float nv = (float)(ev->x - 748) / 508.0f;
+                    p4_ctrl_set_value(sl_ids[idx], nv, P4_CTRL_SRC_HARDWARE);
+                }
+            }
+        }
+        return;
+    }
+
     if (ev->type == P4_TOUCH_MOVE || ev->type == P4_TOUCH_DOWN) {
         if (ev->y >= 30) {
             p4_ctrl_set_value(CTRL_INDEX, (float)ev->x / 239.0f, P4_CTRL_SRC_HARDWARE);
@@ -238,15 +281,84 @@ static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
     if (ev->type == P4_EVT_CC) p4_controls_handle_midi_cc((uint8_t)ev->id, ev->value);
 }
 
+static void draw_hd_btn(int x, int y, int w, int h, const char *txt, uint16_t bg, uint16_t fg, uint16_t brd)
+{
+    p4_gfx_fill_rect(x, y, w, h, bg);
+    p4_gfx_rect(x, y, w, h, brd);
+    int tw = (int)strlen(txt) * 12;
+    p4_gfx_text(x + (w - tw) / 2, y + (h - 16) / 2, txt, fg, bg, 2);
+}
+
 static void draw_ui(void)
 {
     static const char *algo_names[4] = { "DUAL-STACK", "3MOD+PAR", "8-SERIAL", "ADDITIVE" };
     uint16_t bg = p4_rgb565(8, 12, 22);
     uint16_t hdr = p4_rgb565(18, 26, 46);
+    uint16_t pan2 = p4_rgb565(26, 38, 64);
+    uint16_t brd = p4_rgb565(52, 74, 114);
     uint16_t cyan = p4_rgb565(56, 189, 248);
     uint16_t green = p4_rgb565(52, 211, 153);
     uint16_t amber = p4_rgb565(251, 191, 36);
+    uint16_t red = p4_rgb565(244, 63, 94);
     uint16_t white = p4_rgb565(241, 245, 249);
+
+    if (p4_display_width() >= 1000) {
+        p4_gfx_clear(bg);
+        p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
+        p4_gfx_fill_rect(0, 61, 1280, 2, green);
+        p4_gfx_text(20, 18, "P4-FM8", green, hdr, 3);
+
+        for (int a = 0; a < 4; a++) {
+            bool act = ((s_algo & 3) == a);
+            draw_hd_btn(210 + a * 218, 8, 206, 46, algo_names[a],
+                        act ? amber : pan2, act ? bg : white, act ? white : brd);
+        }
+        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+
+        /* Left: 8-Operator Block Diagram + XY Performance Pad (x=24..724, y=76..696) */
+        const int gx = 24, gy = 76, gw = 700, gh = 620;
+        p4_gfx_fill_rect(gx, gy, gw, gh, hdr);
+        p4_gfx_rect(gx, gy, gw, gh, brd);
+        p4_gfx_text(gx + 16, gy + 14, "8-OP FM MATRIX  (DRAG XY: INDEX x FEEDBACK)", amber, hdr, 2);
+
+        /* XY crosshair behind operator tiles */
+        int px = gx + 12 + (int)(s_index * (float)(gw - 24));
+        int py = gy + gh - 12 - (int)(s_feedback * (float)(gh - 60));
+        p4_gfx_vline(px, gy + 44, gh - 56, p4_rgb565(56, 84, 128));
+        p4_gfx_hline(gx + 12, py, gw - 24, p4_rgb565(56, 84, 128));
+
+        for (int o = 0; o < FM8_OPS; o++) {
+            int bx = gx + 34 + (o % 4) * 166;
+            int by = gy + 92 + (o / 4) * 260;
+            uint16_t col = (o < 2) ? green : cyan;
+            p4_gfx_fill_rect(bx, by, 134, 170, pan2);
+            p4_gfx_rect(bx, by, 134, 170, col);
+            p4_gfx_rect(bx + 1, by + 1, 132, 168, col);
+            char lbl[8];
+            snprintf(lbl, sizeof(lbl), "OP%d", o + 1);
+            p4_gfx_text(bx + 40, by + 44, lbl, white, pan2, 3);
+            p4_gfx_text(bx + 20, by + 106, (o < 2) ? "CARRIER" : (o == 7 ? "MOD+FB " : "MODULAT"), col, pan2, 2);
+        }
+        p4_gfx_fill_rect(px - 7, py - 7, 15, 15, amber);
+        p4_gfx_rect(px - 8, py - 8, 17, 17, white);
+
+        /* Right: 8 FM & Envelope Sliders */
+        static const char *lbls[8] = { "MOD INDEX", "HARM RATIO", "OP8 FEEDBK", "ST DETUNE", "ATTACK", "MOD DECAY", "RELEASE", "MASTER VOL" };
+        const float vals[8] = { s_index, s_ratio, s_feedback, s_detune, s_attack, s_decay, s_release, s_vol };
+        const uint16_t cols[8] = { cyan, amber, red, cyan, green, green, green, amber };
+        for (int i = 0; i < 8; i++) {
+            int sy = 76 + i * 77;
+            char vs[16];
+            snprintf(vs, sizeof(vs), "%3d%%", (int)(vals[i] * 100.0f));
+            p4_gfx_text(748, sy, lbls[i], white, bg, 2);
+            p4_gfx_text(1256 - (int)strlen(vs) * 12, sy, vs, cols[i], bg, 2);
+            p4_gfx_fill_rect(748, sy + 22, 508, 42, hdr);
+            int fw = (int)(vals[i] * 504.0f);
+            if (fw > 0) p4_gfx_fill_rect(750, sy + 24, fw, 38, cols[i]);
+            p4_gfx_rect(748, sy + 22, 508, 42, brd);
+        }
+        return;
+    }
 
     p4_gfx_fill_rect(0, 0, 240, 26, hdr);
     p4_gfx_text(8, 9, "P4-FM8", cyan, hdr, 1);
@@ -282,7 +394,17 @@ void app_main(void)
 
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
-    ESP_ERROR_CHECK(p4_display_init(240, 240));
+    ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    p4_splash_config_t splash = {
+        .title = "P4-FM8",
+        .subtitle = "48-OP POLYPHONIC FM",
+        .version = "P4-1 LAYER 1 SDK",
+        .theme = P4_SPLASH_FM8,
+        .accent_col = p4_rgb565(52, 211, 153),
+        .accent2_col = p4_rgb565(56, 189, 248),
+        .duration_ms = 900,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
 

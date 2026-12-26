@@ -23,6 +23,8 @@
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
+#include "p4synth/p4_splash.h"
+#include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
@@ -256,6 +258,43 @@ static void on_ctrl(uint16_t id, float v, p4_ctrl_source_t src, void *ctx)
 static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
+    if (!ev) return;
+
+    if (p4_display_width() >= 1000) {
+        if (ev->type == P4_TOUCH_DOWN) {
+            if (p4_touch_in_rect(ev, 870, 8, 220, 46)) {
+                p4_ctrl_set_value(CTRL_HOLD, s_hold ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
+                return;
+            }
+            if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
+                p4_ota_reboot();
+                return;
+            }
+        }
+        if (ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) {
+            /* Left Grain Cloud XY Canvas (x=24..770, y=76..696) -> POS x DENSITY */
+            if (p4_touch_in_rect(ev, 24, 76, 746, 620)) {
+                float nx = (float)(ev->x - 24) / 746.0f;
+                float ny = 1.0f - (float)(ev->y - 76) / 620.0f;
+                p4_ctrl_set_value(CTRL_POS, nx, P4_CTRL_SRC_HARDWARE);
+                p4_ctrl_set_value(CTRL_DENSITY, ny, P4_CTRL_SRC_HARDWARE);
+                return;
+            }
+            /* Right 7 Touch Sliders (x=796..1256, y=82 + i*88) */
+            static const uint16_t sl_ids[7] = {
+                CTRL_SIZE, CTRL_SPRAY, CTRL_PITCH, CTRL_CUTOFF, CTRL_REVERB, CTRL_GAIN, CTRL_VOLUME
+            };
+            if (ev->x >= 796 && ev->x <= 1256 && ev->y >= 76 && ev->y <= 696) {
+                int idx = (ev->y - 76) / 88;
+                if (idx >= 0 && idx < 7) {
+                    float nv = (float)(ev->x - 796) / 460.0f;
+                    p4_ctrl_set_value(sl_ids[idx], nv, P4_CTRL_SRC_HARDWARE);
+                }
+            }
+        }
+        return;
+    }
+
     if (ev->type == P4_TOUCH_MOVE || ev->type == P4_TOUCH_DOWN) {
         if (ev->y >= 30 && ev->y <= 210) {
             float nx = (float)ev->x / 239.0f;
@@ -274,14 +313,92 @@ static void on_midi(const p4_event_t *ev, const uint8_t raw[4], void *ctx)
     if (ev->type == P4_EVT_CC) p4_controls_handle_midi_cc((uint8_t)ev->id, ev->value);
 }
 
+static void draw_hd_btn(int x, int y, int w, int h, const char *txt, uint16_t bg, uint16_t fg, uint16_t brd)
+{
+    p4_gfx_fill_rect(x, y, w, h, bg);
+    p4_gfx_rect(x, y, w, h, brd);
+    int tw = (int)strlen(txt) * 12;
+    p4_gfx_text(x + (w - tw) / 2, y + (h - 16) / 2, txt, fg, bg, 2);
+}
+
 static void draw_ui(void)
 {
     uint16_t bg = p4_rgb565(6, 10, 20);
     uint16_t hdr = p4_rgb565(15, 23, 42);
+    uint16_t pan2 = p4_rgb565(24, 36, 62);
+    uint16_t brd = p4_rgb565(46, 68, 108);
     uint16_t cyan = p4_rgb565(56, 189, 248);
     uint16_t violet = p4_rgb565(167, 139, 250);
+    uint16_t green = p4_rgb565(52, 211, 153);
     uint16_t amber = p4_rgb565(251, 191, 36);
+    uint16_t red = p4_rgb565(244, 63, 94);
     uint16_t white = p4_rgb565(241, 245, 249);
+
+    if (p4_display_width() >= 1000) {
+        p4_gfx_clear(bg);
+        p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
+        p4_gfx_fill_rect(0, 61, 1280, 2, violet);
+        p4_gfx_text(20, 18, "P4-GRANULAR", violet, hdr, 3);
+
+        int active_cnt = 0;
+        for (int g = 0; g < MAX_GRAINS; g++) if (s_grains[g].active) active_cnt++;
+        char hdr_st[48];
+        snprintf(hdr_st, sizeof(hdr_st), "GRAINS %02d/16   POS %2d%%   DEN %2d%%",
+                 active_cnt, (int)(s_pos * 100.0f), (int)(s_density * 100.0f));
+        p4_gfx_text(340, 22, hdr_st, cyan, hdr, 2);
+
+        draw_hd_btn(870, 8, 220, 46, s_hold ? "HOLD: DRONE ON" : "HOLD: OFF",
+                    s_hold ? amber : pan2, s_hold ? bg : white, s_hold ? white : amber);
+        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+
+        /* Left: Giant 746x620 Grain Cloud XY Scrubber Canvas */
+        const int cx = 24, cy = 76, cw = 746, ch = 620;
+        p4_gfx_fill_rect(cx, cy, cw, ch, hdr);
+        p4_gfx_rect(cx, cy, cw, ch, brd);
+        p4_gfx_text(cx + 14, cy + 12, "GRAIN CLOUD XY  (DRAG: X=POS, Y=DENSITY)", amber, hdr, 2);
+
+        if (s_src_buf && s_src_len > (uint32_t)(cw - 16)) {
+            uint32_t step = s_src_len / (uint32_t)(cw - 16);
+            int mid = cy + ch / 2;
+            for (int x = 0; x < cw - 16; x++) {
+                float v = s_src_buf[(uint32_t)x * step];
+                int bh = (int)(fabsf(v) * 230.0f);
+                if (bh > 230) bh = 230;
+                p4_gfx_vline(cx + 8 + x, mid - bh, bh * 2 + 1, p4_rgb565(28, 56, 94));
+            }
+        }
+        int px = cx + 8 + (int)(s_pos * (float)(cw - 16));
+        int py = cy + ch - 8 - (int)(s_density * (float)(ch - 48));
+        p4_gfx_fill_rect(px - 1, cy + 40, 3, ch - 48, cyan);
+        p4_gfx_hline(cx + 8, py, cw - 16, p4_rgb565(48, 72, 112));
+
+        for (int g = 0; g < MAX_GRAINS; g++) {
+            if (!s_grains[g].active) continue;
+            int gx = cx + 8 + (int)((s_grains[g].pos / (float)s_src_len) * (float)(cw - 16));
+            int gy = cy + 48 + (int)(s_grains[g].pan_r * (float)(ch - 72));
+            p4_gfx_fill_rect(gx - 6, gy - 6, 13, 13, (g & 1) ? violet : amber);
+            p4_gfx_rect(gx - 6, gy - 6, 13, 13, white);
+        }
+
+        /* Right: 7 Touch Sliders */
+        static const char *lbls[7] = { "GRAIN SIZE", "SPRAY JITTER", "PITCH SHIFT", "LP CUTOFF", "STEREO REVERB", "GAIN BOOST", "MASTER VOL" };
+        const float vals[7] = { s_size, s_spray, s_pitch, s_cutoff, s_reverb, p4_ctrl_get_value(CTRL_GAIN), s_vol };
+        const uint16_t cols[7] = { cyan, violet, amber, cyan, green, amber, green };
+        for (int i = 0; i < 7; i++) {
+            int sy = 80 + i * 88;
+            char vs[20];
+            if (i == 0)      snprintf(vs, sizeof(vs), "%3d MS", 20 + (int)(vals[i] * 300.0f));
+            else if (i == 2) snprintf(vs, sizeof(vs), "%+3d ST", (int)((vals[i] - 0.5f) * 24.0f));
+            else             snprintf(vs, sizeof(vs), "%3d%%", (int)(vals[i] * 100.0f));
+            p4_gfx_text(796, sy, lbls[i], white, bg, 2);
+            p4_gfx_text(1256 - (int)strlen(vs) * 12, sy, vs, cols[i], bg, 2);
+            p4_gfx_fill_rect(796, sy + 24, 460, 48, hdr);
+            int fw = (int)(vals[i] * 456.0f);
+            if (fw > 0) p4_gfx_fill_rect(798, sy + 26, fw, 44, cols[i]);
+            p4_gfx_rect(796, sy + 24, 460, 48, brd);
+        }
+        return;
+    }
 
     p4_gfx_fill_rect(0, 0, 240, 26, hdr);
     p4_gfx_text(8, 9, "P4-GRANULAR", cyan, hdr, 1);
@@ -332,7 +449,17 @@ void app_main(void)
 
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
-    ESP_ERROR_CHECK(p4_display_init(240, 240));
+    ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
+    p4_splash_config_t splash = {
+        .title = "P4-GRANULAR",
+        .subtitle = "16-GRAIN PSRAM CLOUD",
+        .version = "P4-1 LAYER 1 SDK",
+        .theme = P4_SPLASH_GRANULAR,
+        .accent_col = p4_rgb565(167, 139, 250),
+        .accent2_col = p4_rgb565(56, 189, 248),
+        .duration_ms = 900,
+    };
+    p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch, NULL));
 

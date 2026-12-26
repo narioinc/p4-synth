@@ -48,9 +48,15 @@ size_t p4_ota_list_slots(p4_ota_slot_info_t *out_slots, size_t max_slots);
 size_t p4_ota_serialize_slots_json(char *out_buf, size_t out_size);
 
 /**
- * @brief Set the next boot partition to slot_idx (0..2) and reboot ESP32-P4.
+ * @brief Set the next boot partition to slot_idx (0..2) and reboot ESP32-P4 cleanly.
  */
 esp_err_t p4_ota_switch_slot(uint8_t slot_idx);
+
+/**
+ * @brief Perform a clean software reset of ESP32-P4 (blanks & resets physical display
+ *        first to prevent MIPI-DSI blue screen, then calls esp_restart()).
+ */
+void p4_ota_reboot(void);
 
 /**
  * @brief Streaming wireless OTA API (called by p4_sdio_link when receiving P4 .bin over SDIO).
