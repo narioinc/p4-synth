@@ -1069,3 +1069,109 @@ void nova_ui_handle_touch(const p4_touch_event_t *ev)
         if (ev->pointer_id == s_drag_ptr) s_drag_mode = DRAG_NONE;
     }
 }
+
+/* ============================================================================
+ * X-Finger Multi-Touch Gestures (Layer 1 p4_touch_bind_gestures)
+ * ============================================================================ */
+static float s_pinch_base_cutoff = 0.7f;
+static float s_rotate_base_bpm   = 0.42f;
+
+static void gest_page_step(int delta)
+{
+    int cur = (int)nova_engine_get_page();
+    int nxt = (cur + delta + NOVA_NUM_PAGES) % NOVA_NUM_PAGES;
+    p4_ctrl_set_value((uint16_t)(NOVA_CTRL_PG_MIX + nxt), 1.0f, P4_CTRL_SRC_HARDWARE);
+}
+
+static void on_gest_page_next(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    gest_page_step(+1);
+}
+
+static void on_gest_page_prev(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    gest_page_step(-1);
+}
+
+static void on_gest_bank_toggle(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    uint8_t cur = nova_engine_get_active_track();
+    uint8_t nxt = (cur >= 4) ? (uint8_t)(cur - 4) : (uint8_t)(cur + 4);
+    nova_engine_select_track(nxt);
+    nova_engine_toast(nxt >= 4 ? "BANK B (5-8)" : "BANK A (1-4)");
+}
+
+static void on_gest_play_toggle(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE);
+}
+
+static void on_gest_mute_active(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    p4_ctrl_set_value(NOVA_CTRL_MUTE, 1.0f, P4_CTRL_SRC_HARDWARE);
+}
+
+static void on_gest_panic(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    p4_ctrl_set_value(NOVA_CTRL_PANIC, 1.0f, P4_CTRL_SRC_HARDWARE);
+    nova_engine_toast("ALL NOTES OFF");
+}
+
+static void on_gest_open_settings(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)g; (void)ctx;
+    p4_ctrl_set_value(NOVA_CTRL_PG_SET, 1.0f, P4_CTRL_SRC_HARDWARE);
+    nova_engine_toast("GLOBAL SETTINGS");
+}
+
+static void on_gest_pinch_cutoff(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)ctx;
+    if (g->phase == P4_GESTURE_PHASE_BEGIN) {
+        s_pinch_base_cutoff = p4_ctrl_get_value(NOVA_CTRL_CUTOFF);
+    }
+    if (g->phase == P4_GESTURE_PHASE_BEGIN || g->phase == P4_GESTURE_PHASE_UPDATE) {
+        float v = s_pinch_base_cutoff + (g->scale - 1.0f) * 0.65f;
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        p4_ctrl_set_value(NOVA_CTRL_CUTOFF, v, P4_CTRL_SRC_HARDWARE);
+    }
+}
+
+static void on_gest_rotate_bpm(const p4_touch_gesture_t *g, void *ctx)
+{
+    (void)ctx;
+    if (g->phase == P4_GESTURE_PHASE_BEGIN) {
+        s_rotate_base_bpm = p4_ctrl_get_value(NOVA_CTRL_BPM);
+    }
+    if (g->phase == P4_GESTURE_PHASE_BEGIN || g->phase == P4_GESTURE_PHASE_UPDATE) {
+        /* 180 deg twist spans half the BPM range (60..200 BPM) */
+        float v = s_rotate_base_bpm + (g->angle_deg / 360.0f);
+        if (v < 0.0f) v = 0.0f;
+        if (v > 1.0f) v = 1.0f;
+        p4_ctrl_set_value(NOVA_CTRL_BPM, v, P4_CTRL_SRC_HARDWARE);
+    }
+}
+
+void nova_ui_register_gestures(void)
+{
+    static const p4_touch_gesture_binding_t s_nova_gestures[] = {
+        { P4_GESTURE_MULTI_SWIPE,      3, P4_SWIPE_LEFT,  on_gest_page_next,     NULL },
+        { P4_GESTURE_MULTI_SWIPE,      3, P4_SWIPE_RIGHT, on_gest_page_prev,     NULL },
+        { P4_GESTURE_MULTI_SWIPE,      2, P4_SWIPE_LEFT,  on_gest_bank_toggle,   NULL },
+        { P4_GESTURE_MULTI_SWIPE,      2, P4_SWIPE_RIGHT, on_gest_bank_toggle,   NULL },
+        { P4_GESTURE_MULTI_TAP,        2, P4_SWIPE_NONE,  on_gest_play_toggle,   NULL },
+        { P4_GESTURE_MULTI_TAP,        3, P4_SWIPE_NONE,  on_gest_mute_active,   NULL },
+        { P4_GESTURE_MULTI_LONG_PRESS, 3, P4_SWIPE_NONE,  on_gest_panic,         NULL },
+        { P4_GESTURE_MULTI_SWIPE,      4, P4_SWIPE_DOWN,  on_gest_open_settings, NULL },
+        { P4_GESTURE_PINCH,            2, P4_SWIPE_NONE,  on_gest_pinch_cutoff,  NULL },
+        { P4_GESTURE_ROTATE,           2, P4_SWIPE_NONE,  on_gest_rotate_bpm,    NULL },
+    };
+    p4_touch_bind_gestures(s_nova_gestures, sizeof(s_nova_gestures) / sizeof(s_nova_gestures[0]));
+}

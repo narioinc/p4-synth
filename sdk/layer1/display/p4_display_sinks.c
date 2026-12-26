@@ -322,9 +322,10 @@ static size_t gt9x_touch_poll(p4_touch_raw_point_t *out_pts, size_t max_pts, voi
     bool was_empty = (s_gt_cached_count == 0);
     if (count > 0) {
         /* Goodix GT9271/GT911 Point 1 starts at 0x814F:
-         * [0]=TrackID, [1..2]=X(LE), [3..4]=Y(LE), [5..6]=Size(LE), [7]=Rsvd */
+         * [0]=TrackID, [1..2]=X(LE), [3..4]=Y(LE), [5..6]=Size(LE), [7]=Rsvd
+         * Supports up to P4_TOUCH_MAX_POINTS (10 on GT9271 = 80 bytes). */
         uint8_t pt_reg[2] = { 0x81, 0x4F };
-        uint8_t raw[40];
+        uint8_t raw[P4_TOUCH_MAX_POINTS * 8u];
         if (i2c_master_transmit_receive(s_gt_touch_dev, pt_reg, 2, raw, (size_t)count * 8u, 20) == ESP_OK) {
             const int scr_w = (int)p4_display_width();
             const int scr_h = (int)p4_display_height();

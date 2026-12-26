@@ -114,6 +114,7 @@ void app_main(void)
     p4_splash_show(&splash);
     ESP_ERROR_CHECK(p4_touch_init(NULL));
     ESP_ERROR_CHECK(p4_touch_add_listener(on_touch_event, NULL));
+    nova_ui_register_gestures();
 
     /* 2. Mount microSD card on SDMMC Slot 0 (non-fatal if no card inserted) */
     p4_sd_init();

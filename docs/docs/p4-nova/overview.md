@@ -67,3 +67,18 @@ Insert any FAT32 microSD card into the board's TF slot (SDMMC Slot 0):
 - **Direct-to-SD Stereo Tape Recorder (`TAPE SD`)**: Press `TAPE SD` to record your live jam in **lossless 48 kHz 16-bit Stereo WAV** directly to `/sdcard/recordings/jam_001.wav` with **0 audio xruns**.
 - **8-Slot Song Save/Load (`SD SLOT`, `SAVE SD`, `LOAD SD`)**: Persists complete 4-track songs (patches, patterns, BPM, swing, FX) to `/sdcard/projects/slot_1.p4p .. slot_8.p4p`.
 - **Custom WAVs**: Drop 16-bit PCM `.wav` files into `/samples/` or `/drums/` and reboot to play them chromatically from 32 MB PSRAM.
+
+## X-Finger Multi-Touch Gestures (7" HD Touchscreen)
+
+`P4-NOVA` uses the Layer 1 SDK's 10-point multi-touch gesture engine ([`p4_touch.h`](../layer1/touch-input.md)) for hands-on performance shortcuts anywhere on screen:
+
+| Gesture | Action |
+| :--- | :--- |
+| **3-Finger Swipe Left / Right** | Switch to Next / Previous Page (`MIX` ↔ `SEQ` ↔ `SYN` ↔ `FX` ↔ `SD` ↔ `SET`) |
+| **2-Finger Swipe Left / Right** | Toggle **Bank A (`Tracks 1–4`)** ↔ **Bank B (`Tracks 5–8`)** |
+| **2-Finger Tap** | Toggle Transport **`PLAY` / `STOP`** |
+| **3-Finger Tap** | Toggle **Mute** on the active track |
+| **3-Finger Long Press** | **MIDI Panic** / All Notes Off |
+| **4-Finger Swipe Down** | Jump directly to **`6.SET` (Global Settings)** |
+| **2-Finger Pinch / Spread** | Continuous **Filter Cutoff** sweep on the active track |
+| **2-Finger Rotate** | Continuous **Tempo (BPM)** dial (`60–200 BPM`) |
