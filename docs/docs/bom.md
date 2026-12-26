@@ -99,6 +99,7 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 | `P4_Synth_RearConsole_Right.stl` | `1` | `204.0 × 165.0 × 36.0` | Floor-down; includes `4×` captive M2.5 nut pockets (`2` floor + `2` side walls) |
 | `P4_Synth_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
 | `P4_Synth_WedgeFoot_x2.stl` | `2` | `52.9 × 100.0 × 28.0` | On side (`28 mm` tall) for maximum layer-line strength |
+| `P4_Synth_FaderCap_x2.stl` | `2` | `12.0 × 22.0 × 14.9` | Upright (`Z = 0` skirt); low-profile concave synth fader caps hiding full tang |
 | `P4_Synth_HTTM_Retainer_v2.stl` *(v2 only)* | `1` | `105.0 × 14.0 × 3.0` | Flat on bed; screws behind 5× HTTM modules |
 
 ### P4-One Lite (`enclosure/output/p4-one-lite/`)
