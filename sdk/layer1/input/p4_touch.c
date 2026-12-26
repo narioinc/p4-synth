@@ -215,6 +215,7 @@ static void cancel_active_pointers_locked(uint32_t t_ms,
                                           size_t max_evs)
 {
     if (!s_gcfg.cancel_single_on_gesture) return;
+    if (s_num_gest_listeners == 0 && s_num_gest_bindings == 0) return;
     uint8_t act = count_active_locked();
     for (uint8_t id = 0; id < P4_TOUCH_MAX_POINTS; id++) {
         touch_slot_t *sl = &s_slots[id];
