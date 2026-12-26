@@ -8,6 +8,7 @@ const sidebars = {
       collapsed: false,
       items: [
         'hardware-setup',
+        'bom',
         'transport-and-webui',
       ],
     },
