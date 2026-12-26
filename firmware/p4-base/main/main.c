@@ -104,7 +104,7 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_splash_config_t splash = {
         .title = "P4-NOVA",
-        .subtitle = "4-TRACK POLYPHONIC GROOVEBOX",
+        .subtitle = "8-TRACK POLYPHONIC GROOVEBOX",
         .version = "P4-1 SYNTH LAYER 1 SDK",
         .theme = P4_SPLASH_NOVA,
         .accent_col = p4_rgb565(56, 189, 248),

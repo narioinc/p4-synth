@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define NOVA_NUM_TRACKS   4
+#define NOVA_NUM_TRACKS   8
 #define NOVA_NUM_STEPS    16
 #define NOVA_NUM_DRUMS    8
 #define NOVA_SCOPE_LEN    120
@@ -21,6 +21,10 @@ typedef enum {
     NOVA_TRK_FM      = 1,
     NOVA_TRK_SAMPLER = 2,
     NOVA_TRK_DRUMS   = 3,
+    NOVA_TRK_ACID    = 4,
+    NOVA_TRK_PLUCK   = 5,
+    NOVA_TRK_CHORD   = 6,
+    NOVA_TRK_PERC    = 7,
 } nova_track_id_t;
 
 typedef enum {

@@ -58,12 +58,16 @@ static bool  s_cfg_dirty = false;
 static int64_t s_cfg_dirty_us = 0;
 
 #define NOVA_PROJ_MAGIC   0x4E4F5641U /* "NOVA" */
-#define NOVA_PROJ_VERSION 1U
+#define NOVA_PROJ_VERSION 2U          /* v2: 8-Track P4-NOVA (Bank A 1-4 + Bank B 5-8) */
 #define TWO_PI            6.28318530718f
 
 #define VA_VOICES         8
 #define FM_VOICES         6
 #define SMP_VOICES        6
+#define PLUCK_VOICES      4
+#define PLUCK_BUF_LEN     512
+#define CHORD_VOICES      4
+#define PERC_VOICES       4
 
 typedef enum { ENV_IDLE = 0, ENV_ATK, ENV_DEC, ENV_SUS, ENV_REL } env_st_t;
 
@@ -160,6 +164,59 @@ static fm_voice_t   s_fm[FM_VOICES];
 static smp_voice_t  s_smp[SMP_VOICES];
 static drum_voice_t s_drums[NOVA_NUM_DRUMS];
 
+/* Bank B (Tracks 5-8) Lightweight DSP Voice Pools (< 10 KB total SRAM!) */
+typedef struct {
+    bool     active;
+    uint8_t  note;
+    float    vel;
+    float    freq;
+    float    target_freq;
+    float    ph;
+    float    svf_lp, svf_bp;
+    float    flt_env;
+    env_st_t env_st;
+    float    env;
+} acid_voice_t;
+
+typedef struct {
+    bool     active;
+    uint8_t  note;
+    float    vel;
+    uint16_t len;
+    uint16_t idx;
+    float    prev;
+    float    damp;
+    uint32_t age;
+    float    buf[PLUCK_BUF_LEN];
+} pluck_voice_t;
+
+typedef struct {
+    bool     active;
+    uint8_t  note;
+    float    vel;
+    float    freq[4];
+    float    ph[4];
+    float    svf_lp, svf_bp;
+    env_st_t env_st;
+    float    env;
+    uint32_t age;
+} chord_voice_t;
+
+typedef struct {
+    bool     active;
+    float    vel;
+    float    base_f;
+    float    ph_c, ph_m;
+    float    env;
+    float    p_env;
+    uint32_t age;
+} perc_voice_t;
+
+static acid_voice_t  s_acid;
+static pluck_voice_t s_pluck[PLUCK_VOICES];
+static chord_voice_t s_chord[CHORD_VOICES];
+static perc_voice_t  s_perc[PERC_VOICES];
+
 /* SD Card WAV Samples & Drums in 32 MB PSRAM + Built-in Fallback Wavetable */
 static p4_wav_sample_t s_sd_samples[P4_SD_MAX_SAMPLES];
 static int s_num_sd_samples = 0;
@@ -179,9 +236,13 @@ static uint8_t s_seq_gate[NOVA_NUM_TRACKS] = {0};
 
 static void all_notes_off(void)
 {
-    for (int i = 0; i < VA_VOICES; i++)  if (s_va[i].active)  s_va[i].env_st  = ENV_REL;
-    for (int i = 0; i < FM_VOICES; i++)  if (s_fm[i].active)  s_fm[i].env_st  = ENV_REL;
-    for (int i = 0; i < SMP_VOICES; i++) if (s_smp[i].active) s_smp[i].env_st = ENV_REL;
+    for (int i = 0; i < VA_VOICES; i++)    if (s_va[i].active)    s_va[i].env_st    = ENV_REL;
+    for (int i = 0; i < FM_VOICES; i++)    if (s_fm[i].active)    s_fm[i].env_st    = ENV_REL;
+    for (int i = 0; i < SMP_VOICES; i++)   if (s_smp[i].active)   s_smp[i].env_st   = ENV_REL;
+    if (s_acid.active) s_acid.env_st = ENV_REL;
+    for (int i = 0; i < PLUCK_VOICES; i++) s_pluck[i].active = false;
+    for (int i = 0; i < CHORD_VOICES; i++) if (s_chord[i].active) s_chord[i].env_st = ENV_REL;
+    for (int i = 0; i < PERC_VOICES; i++)  s_perc[i].active = false;
     for (int t = 0; t < NOVA_NUM_TRACKS; t++) { s_seq_note[t] = 0; s_seq_gate[t] = 0; }
 }
 
@@ -392,6 +453,111 @@ static void trig_drum_lane(uint8_t lane, float vel)
     d->rng = 0x9E3779B9u ^ ((uint32_t)lane * 12345u) ^ (++s_voice_age);
 }
 
+static void trig_acid(uint8_t note, float vel, bool on)
+{
+    if (on) {
+        float hz = midi_to_hz(note);
+        bool legato = (s_acid.active && s_acid.env_st != ENV_IDLE && s_acid.env_st != ENV_REL);
+        s_acid.active = true;
+        s_acid.note = note;
+        s_acid.vel = vel;
+        s_acid.target_freq = hz;
+        if (!legato) {
+            s_acid.freq = hz;
+            s_acid.env_st = ENV_ATK;
+            s_acid.flt_env = 1.0f;
+        } else {
+            /* Acid 303 slide/accent! */
+            s_acid.flt_env = fminf(1.0f, s_acid.flt_env + 0.55f);
+        }
+    } else if (s_acid.active && s_acid.note == note) {
+        s_acid.env_st = ENV_REL;
+    }
+}
+
+static void trig_pluck(uint8_t note, float vel, bool on)
+{
+    if (!on) return;
+    int slot = 0; uint32_t oldest = 0xFFFFFFFFu;
+    for (int i = 0; i < PLUCK_VOICES; i++) {
+        if (!s_pluck[i].active) { slot = i; break; }
+        if (s_pluck[i].age < oldest) { oldest = s_pluck[i].age; slot = i; }
+    }
+    pluck_voice_t *v = &s_pluck[slot];
+    float hz = midi_to_hz(note);
+    uint16_t len = (uint16_t)((float)s_sr / fmaxf(hz, 95.0f));
+    if (len < 16u) len = 16u;
+    if (len >= PLUCK_BUF_LEN) len = PLUCK_BUF_LEN - 1u;
+    v->active = true;
+    v->note = note;
+    v->vel = vel;
+    v->len = len;
+    v->idx = 0;
+    v->prev = 0.0f;
+    v->damp = 0.990f + s_proj.tracks[NOVA_TRK_PLUCK].decay * 0.009f;
+    v->age = ++s_voice_age;
+    uint32_t r = 0x7351A2B3u ^ ((uint32_t)note * 2654435761u) ^ s_voice_age;
+    float shape = s_proj.tracks[NOVA_TRK_PLUCK].shape;
+    for (uint16_t k = 0; k < len; k++) {
+        float n = fast_noise(&r);
+        float tri = 2.0f * fabsf(2.0f * ((float)k / (float)len) - 1.0f) - 1.0f;
+        v->buf[k] = (n * (0.35f + 0.65f * shape) + tri * (0.65f - 0.5f * shape)) * vel;
+    }
+}
+
+static void trig_chord(uint8_t note, float vel, bool on)
+{
+    static const int8_t ivals[4][4] = {
+        { 0, 3, 7, 10 }, /* Min7 */
+        { 0, 4, 7, 11 }, /* Maj7 */
+        { 0, 5, 7, 12 }, /* Sus4 */
+        { 0, 3, 7, 14 }, /* Min9 */
+    };
+    if (on) {
+        int slot = 0; uint32_t oldest = 0xFFFFFFFFu;
+        for (int i = 0; i < CHORD_VOICES; i++) {
+            if (!s_chord[i].active) { slot = i; break; }
+            if (s_chord[i].note == note) { slot = i; break; }
+            if (s_chord[i].age < oldest) { oldest = s_chord[i].age; slot = i; }
+        }
+        chord_voice_t *v = &s_chord[slot];
+        bool silent = (!v->active || v->env < 0.01f);
+        uint8_t ctype = s_proj.tracks[NOVA_TRK_CHORD].voice_idx & 3u;
+        v->active = true;
+        v->note = note;
+        v->vel = vel;
+        for (int n = 0; n < 4; n++) v->freq[n] = midi_to_hz((uint8_t)(note + ivals[ctype][n]));
+        if (silent) { v->svf_lp = 0.0f; v->svf_bp = 0.0f; v->env = 0.0f; }
+        v->env_st = ENV_ATK;
+        v->age = ++s_voice_age;
+    } else {
+        for (int i = 0; i < CHORD_VOICES; i++) {
+            if (s_chord[i].active && s_chord[i].note == note && s_chord[i].env_st != ENV_REL) {
+                s_chord[i].env_st = ENV_REL;
+            }
+        }
+    }
+}
+
+static void trig_perc(uint8_t note, float vel, bool on)
+{
+    if (!on) return;
+    int slot = 0; uint32_t oldest = 0xFFFFFFFFu;
+    for (int i = 0; i < PERC_VOICES; i++) {
+        if (!s_perc[i].active) { slot = i; break; }
+        if (s_perc[i].age < oldest) { oldest = s_perc[i].age; slot = i; }
+    }
+    perc_voice_t *v = &s_perc[slot];
+    v->active = true;
+    v->vel = vel;
+    v->base_f = midi_to_hz(note);
+    v->ph_c = 0.0f;
+    v->ph_m = 0.0f;
+    v->env = 1.0f;
+    v->p_env = 1.0f;
+    v->age = ++s_voice_age;
+}
+
 static void trig_track(uint8_t trk, uint8_t note, float vel, bool on)
 {
     if (trk == NOVA_TRK_VA) trig_va(note, vel, on);
@@ -400,7 +566,10 @@ static void trig_track(uint8_t trk, uint8_t note, float vel, bool on)
     else if (trk == NOVA_TRK_DRUMS && on) {
         /* Map MIDI notes C2.. (36..) or any octave modulo 8 to drum lanes 0..7 */
         trig_drum_lane((uint8_t)(note % NOVA_NUM_DRUMS), vel);
-    }
+    } else if (trk == NOVA_TRK_ACID)  trig_acid(note, vel, on);
+    else if (trk == NOVA_TRK_PLUCK) trig_pluck(note, vel, on);
+    else if (trk == NOVA_TRK_CHORD) trig_chord(note, vel, on);
+    else if (trk == NOVA_TRK_PERC)  trig_perc(note, vel, on);
 }
 
 /* ============================================================================
@@ -458,6 +627,38 @@ static void load_factory_groove(void)
     for (int i = 0; i < 16; i++) {
         t3->steps[i].note = drm[i]; t3->steps[i].vel = 112; t3->steps[i].prob = 100; t3->steps[i].gate = 1;
     }
+
+    /* Track 4: ACID-303 (Resonant TB-303 Squelch Sub/Acid Line — muted by default until unmuted on MIX!) */
+    nova_track_cfg_t *t4 = &s_proj.tracks[NOVA_TRK_ACID];
+    t4->volume = 0.62f; t4->pan = 0.0f; t4->shape = 0.85f; t4->timbre = 0.55f;
+    t4->cutoff = 0.44f; t4->reso = 0.82f; t4->attack = 0.00f; t4->decay = 0.22f; t4->sustain = 0.18f; t4->release = 0.12f;
+    t4->muted = 1;
+    const uint8_t acid_p[16] = { 36, 0, 48, 36, 0, 39, 43, 0, 36, 48, 0, 46, 43, 0, 39, 41 };
+    for (int i = 0; i < 16; i++) { t4->steps[i].note = acid_p[i]; t4->steps[i].vel = 105; t4->steps[i].prob = 100; t4->steps[i].gate = 1; }
+
+    /* Track 5: PLUCK-KS (Karplus-Strong Plucked Arp — muted by default until unmuted on MIX!) */
+    nova_track_cfg_t *t5 = &s_proj.tracks[NOVA_TRK_PLUCK];
+    t5->volume = 0.64f; t5->pan = 0.30f; t5->shape = 0.55f; t5->timbre = 0.40f;
+    t5->cutoff = 0.80f; t5->reso = 0.15f; t5->attack = 0.00f; t5->decay = 0.55f; t5->sustain = 0.0f; t5->release = 0.30f;
+    t5->muted = 1;
+    const uint8_t plk_p[16] = { 60, 0, 63, 67, 0, 72, 0, 67, 65, 0, 67, 70, 0, 72, 67, 0 };
+    for (int i = 0; i < 16; i++) { t5->steps[i].note = plk_p[i]; t5->steps[i].vel = 96; t5->steps[i].prob = 100; t5->steps[i].gate = 1; }
+
+    /* Track 6: CHORD-PAD (1-Finger Dub/House Chord Stabs — muted by default until unmuted on MIX!) */
+    nova_track_cfg_t *t6 = &s_proj.tracks[NOVA_TRK_CHORD];
+    t6->volume = 0.56f; t6->pan = -0.30f; t6->shape = 0.45f; t6->timbre = 0.50f;
+    t6->cutoff = 0.62f; t6->reso = 0.32f; t6->attack = 0.06f; t6->decay = 0.40f; t6->sustain = 0.58f; t6->release = 0.50f;
+    t6->muted = 1;
+    const uint8_t chd_p[16] = { 0, 0, 48, 0, 0, 0, 0, 0, 0, 0, 51, 0, 0, 0, 53, 0 };
+    for (int i = 0; i < 16; i++) { t6->steps[i].note = chd_p[i]; t6->steps[i].vel = 92; t6->steps[i].prob = 100; t6->steps[i].gate = 2; }
+
+    /* Track 7: PERC-FM (Syncopated Metallic FM Percussion — muted by default until unmuted on MIX!) */
+    nova_track_cfg_t *t7 = &s_proj.tracks[NOVA_TRK_PERC];
+    t7->volume = 0.62f; t7->pan = 0.20f; t7->shape = 0.60f; t7->timbre = 0.65f;
+    t7->cutoff = 0.85f; t7->reso = 0.20f; t7->attack = 0.00f; t7->decay = 0.28f; t7->sustain = 0.0f; t7->release = 0.15f;
+    t7->muted = 1;
+    const uint8_t prc_p[16] = { 0, 0, 55, 0, 0, 62, 0, 58, 0, 0, 55, 67, 0, 0, 62, 0 };
+    for (int i = 0; i < 16; i++) { t7->steps[i].note = prc_p[i]; t7->steps[i].vel = 100; t7->steps[i].prob = 100; t7->steps[i].gate = 1; }
 }
 
 static void generate_euclidean_pattern(uint8_t trk)
@@ -644,7 +845,10 @@ void nova_engine_select_track(uint8_t track)
         p4_ctrl_set_value(NOVA_CTRL_TIMBRE,  tc->timbre, P4_CTRL_SRC_HARDWARE);
         p4_ctrl_set_value(NOVA_CTRL_CUTOFF,  tc->cutoff, P4_CTRL_SRC_HARDWARE);
         p4_ctrl_set_value(NOVA_CTRL_RESO,    tc->reso,   P4_CTRL_SRC_HARDWARE);
-        static const char *tn[4] = { "TRK 1: VA-POLY", "TRK 2: FM-4OP", "TRK 3: SAMPLER", "TRK 4: DRUMS" };
+        static const char *tn[NOVA_NUM_TRACKS] = {
+            "TRK 1: VA-POLY",  "TRK 2: FM-4OP",    "TRK 3: SAMPLER", "TRK 4: DRUMS",
+            "TRK 5: ACID-303", "TRK 6: PLUCK-KS",  "TRK 7: CHORD-PD","TRK 8: PERC-FM"
+        };
         nova_engine_toast(tn[s_active_trk]);
         nova_engine_sync_leds();
     }
@@ -717,7 +921,7 @@ void nova_engine_toggle_step(uint8_t track, uint8_t step)
     if (st->note != 0) {
         st->note = 0;
     } else {
-        static const uint8_t def_notes[4] = { 48, 60, 60, 0x05 };
+        static const uint8_t def_notes[NOVA_NUM_TRACKS] = { 48, 60, 60, 0x05, 36, 60, 48, 60 };
         st->note = def_notes[track];
         st->vel  = 110;
         st->prob = 100;
@@ -919,7 +1123,10 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
         int next = ((int)s_active_trk + d) % NOVA_NUM_TRACKS;
         if (next < 0) next += NOVA_NUM_TRACKS;
         s_active_trk = (uint8_t)next;
-        static const char *tn[4] = { "TRK 1: VA-POLY", "TRK 2: FM-4OP", "TRK 3: SAMPLER", "TRK 4: DRUMS" };
+        static const char *tn[NOVA_NUM_TRACKS] = {
+            "TRK 1: VA-POLY",  "TRK 2: FM-4OP",    "TRK 3: SAMPLER", "TRK 4: DRUMS",
+            "TRK 5: ACID-303", "TRK 6: PLUCK-KS",  "TRK 7: CHORD-PD","TRK 8: PERC-FM"
+        };
         nova_engine_toast(tn[s_active_trk]);
         break;
     }
@@ -1262,10 +1469,14 @@ void nova_engine_render(
     if (swing < 0.0f) swing = 0.0f;
     if (swing > 0.45f) swing = 0.45f;
 
-    const nova_track_cfg_t *t_va  = &s_proj.tracks[NOVA_TRK_VA];
-    const nova_track_cfg_t *t_fm  = &s_proj.tracks[NOVA_TRK_FM];
-    const nova_track_cfg_t *t_smp = &s_proj.tracks[NOVA_TRK_SAMPLER];
-    const nova_track_cfg_t *t_drm = &s_proj.tracks[NOVA_TRK_DRUMS];
+    const nova_track_cfg_t *t_va   = &s_proj.tracks[NOVA_TRK_VA];
+    const nova_track_cfg_t *t_fm   = &s_proj.tracks[NOVA_TRK_FM];
+    const nova_track_cfg_t *t_smp  = &s_proj.tracks[NOVA_TRK_SAMPLER];
+    const nova_track_cfg_t *t_drm  = &s_proj.tracks[NOVA_TRK_DRUMS];
+    const nova_track_cfg_t *t_acid = &s_proj.tracks[NOVA_TRK_ACID];
+    const nova_track_cfg_t *t_plk  = &s_proj.tracks[NOVA_TRK_PLUCK];
+    const nova_track_cfg_t *t_chd  = &s_proj.tracks[NOVA_TRK_CHORD];
+    const nova_track_cfg_t *t_prc  = &s_proj.tracks[NOVA_TRK_PERC];
     const p4_wav_sample_t *smp_wav = get_active_sampler_wav();
 
     /* Clamp Chamberlin SVF frequency coefficient <= 0.85 so it is unconditionally stable at all Cutoff/Reso settings */
@@ -1277,11 +1488,16 @@ void nova_engine_render(
     float smp_f   = 2.0f * sinf(3.14159265f * fminf(smp_cut * s_inv_sr, 0.14f));
     float smp_q   = 1.0f - t_smp->reso * 0.78f;
 
+    float chd_cut = 110.0f * powf(65.0f, t_chd->cutoff);
+    float chd_f   = 2.0f * sinf(3.14159265f * fminf(chd_cut * s_inv_sr, 0.14f));
+    float chd_q   = 1.0f - t_chd->reso * 0.80f;
+
     uint32_t dly_samples = (uint32_t)((float)s_sr * (60.0f / bpm) * 0.75f); /* Dotted 8th ping-pong */
     if (dly_samples < 64u) dly_samples = 64u;
     if (dly_samples >= DELAY_MAX_SAMPLES) dly_samples = DELAY_MAX_SAMPLES - 1u;
 
     float pk0 = 0.0f, pk1 = 0.0f, pk2 = 0.0f, pk3 = 0.0f;
+    float pk4 = 0.0f, pk5 = 0.0f, pk6 = 0.0f, pk7 = 0.0f;
 
     for (size_t i = 0; i < num_frames; i++) {
         /* Sample-accurate MIDI dispatch (< 21 us jitter @ 48 kHz) */
@@ -1495,9 +1711,101 @@ void nova_engine_render(
             float a3 = fabsf(s3); if (a3 > pk3) pk3 = a3;
         }
 
-        /* Stereo Pan Mix */
-        float mix_l = s0 * 0.85f + s1 * 0.65f + s2 * 0.90f + s3 * 0.85f;
-        float mix_r = s0 * 0.75f + s1 * 0.90f + s2 * 0.65f + s3 * 0.85f;
+        /* --- Track 4: ACID-303 (Mono Resonant Squelch 303 w/ Portamento Slide) --- */
+        float s4 = 0.0f;
+        if (!t_acid->muted && s_acid.active) {
+            float env = step_adsr(&s_acid.env_st, &s_acid.env, t_acid);
+            if (s_acid.env_st == ENV_IDLE) {
+                s_acid.active = false;
+            } else {
+                s_acid.freq += (s_acid.target_freq - s_acid.freq) * 0.0028f;
+                s_acid.flt_env = flush_denormal(s_acid.flt_env * (0.9990f + t_acid->decay * 0.00085f));
+                float dt = fminf(s_acid.freq * s_inv_sr, 0.45f);
+                float saw = (2.0f * s_acid.ph - 1.0f) - poly_blep(s_acid.ph, dt);
+                float sq  = (s_acid.ph < 0.5f ? 1.0f : -1.0f);
+                float raw = (saw * t_acid->shape + sq * (1.0f - t_acid->shape)) * s_acid.vel;
+                s_acid.ph += dt; if (s_acid.ph >= 1.0f) s_acid.ph -= 1.0f;
+                float af = fminf(0.03f + (t_acid->cutoff * 0.35f + s_acid.flt_env * t_acid->timbre * 0.42f), 0.78f);
+                float aq = 1.0f - t_acid->reso * 0.86f;
+                float hp = raw - s_acid.svf_lp - aq * s_acid.svf_bp;
+                s_acid.svf_bp = flush_denormal(s_acid.svf_bp + af * hp);
+                s_acid.svf_lp = flush_denormal(s_acid.svf_lp + af * s_acid.svf_bp);
+                s4 = p4_fast_tanhf(s_acid.svf_lp * 2.1f) * env * 0.45f * t_acid->volume;
+                float a4 = fabsf(s4); if (a4 > pk4) pk4 = a4;
+            }
+        }
+
+        /* --- Track 5: PLUCK-KS (4-Voice Karplus-Strong Plucked String) --- */
+        float s5 = 0.0f;
+        if (!t_plk->muted) {
+            float bright = 0.25f + 0.65f * t_plk->cutoff;
+            for (int k = 0; k < PLUCK_VOICES; k++) {
+                pluck_voice_t *v = &s_pluck[k];
+                if (!v->active) continue;
+                float cur = v->buf[v->idx];
+                float lp  = flush_denormal((cur * bright + v->prev * (1.0f - bright)) * v->damp);
+                v->prev = cur;
+                v->buf[v->idx] = lp;
+                if (++v->idx >= v->len) v->idx = 0;
+                s5 += cur * 0.42f;
+                if (fabsf(cur) < 1e-4f && fabsf(v->prev) < 1e-4f) v->active = false;
+            }
+            s5 *= t_plk->volume;
+            float a5 = fabsf(s5); if (a5 > pk5) pk5 = a5;
+        }
+
+        /* --- Track 6: CHORD-PAD (4-Voice 1-Finger Polyphonic Chord Pad) --- */
+        float s6 = 0.0f;
+        if (!t_chd->muted) {
+            for (int k = 0; k < CHORD_VOICES; k++) {
+                chord_voice_t *v = &s_chord[k];
+                if (!v->active) continue;
+                float env = step_adsr(&v->env_st, &v->env, t_chd);
+                if (v->env_st == ENV_IDLE) { v->active = false; continue; }
+                float sum = 0.0f;
+                for (int n = 0; n < 4; n++) {
+                    float dt = fminf(v->freq[n] * s_inv_sr, 0.45f);
+                    float saw = (2.0f * v->ph[n] - 1.0f);
+                    float tri = 4.0f * fabsf(v->ph[n] - 0.5f) - 1.0f;
+                    sum += saw * t_chd->shape + tri * (1.0f - t_chd->shape);
+                    v->ph[n] += dt; if (v->ph[n] >= 1.0f) v->ph[n] -= 1.0f;
+                }
+                float raw = sum * 0.25f * v->vel;
+                float hp = raw - v->svf_lp - chd_q * v->svf_bp;
+                v->svf_bp = flush_denormal(v->svf_bp + chd_f * hp);
+                v->svf_lp = flush_denormal(v->svf_lp + chd_f * v->svf_bp);
+                s6 += v->svf_lp * env * 0.36f;
+            }
+            s6 *= t_chd->volume;
+            float a6 = fabsf(s6); if (a6 > pk6) pk6 = a6;
+        }
+
+        /* --- Track 7: PERC-FM (4-Voice Metallic FM Percussion) --- */
+        float s7 = 0.0f;
+        if (!t_prc->muted) {
+            float fm_ratio = 1.41f + t_prc->shape * 3.1f;
+            float fm_idx   = 0.6f + t_prc->timbre * 3.8f;
+            float p_dec    = 0.9982f + t_prc->decay * 0.0014f;
+            for (int k = 0; k < PERC_VOICES; k++) {
+                perc_voice_t *v = &s_perc[k];
+                if (!v->active) continue;
+                float f = v->base_f * (1.0f + 1.8f * v->p_env);
+                float mod = p4_fast_sin_turns(v->ph_m) * fm_idx * v->p_env;
+                float car = p4_fast_sin_turns(v->ph_c + mod * P4_FASTMATH_INV_2PI);
+                v->ph_c += f * s_inv_sr; if (v->ph_c >= 1.0f) v->ph_c -= 1.0f;
+                v->ph_m += f * fm_ratio * s_inv_sr; if (v->ph_m >= 1.0f) v->ph_m -= 1.0f;
+                v->p_env *= 0.9968f;
+                v->env   *= p_dec;
+                s7 += car * v->env * v->vel * 0.42f;
+                if (v->env < 0.002f) v->active = false;
+            }
+            s7 *= t_prc->volume;
+            float a7 = fabsf(s7); if (a7 > pk7) pk7 = a7;
+        }
+
+        /* Stereo Pan Mix (All 8 Tracks) */
+        float mix_l = s0 * 0.85f + s1 * 0.65f + s2 * 0.90f + s3 * 0.85f + s4 * 0.82f + s5 * 0.65f + s6 * 0.90f + s7 * 0.72f;
+        float mix_r = s0 * 0.75f + s1 * 0.90f + s2 * 0.65f + s3 * 0.85f + s4 * 0.82f + s5 * 0.90f + s6 * 0.65f + s7 * 0.88f;
 
         /* Stereo Ping-Pong Delay (PSRAM, soft-clipped feedback loop prevents runaway) */
         if (s_dly_l && s_dly_r && s_proj.delay_mix > 0.01f) {
@@ -1585,6 +1893,10 @@ void nova_engine_render(
     if (pk1 > s_trk_peak[1]) s_trk_peak[1] = pk1;
     if (pk2 > s_trk_peak[2]) s_trk_peak[2] = pk2;
     if (pk3 > s_trk_peak[3]) s_trk_peak[3] = pk3;
+    if (pk4 > s_trk_peak[4]) s_trk_peak[4] = pk4;
+    if (pk5 > s_trk_peak[5]) s_trk_peak[5] = pk5;
+    if (pk6 > s_trk_peak[6]) s_trk_peak[6] = pk6;
+    if (pk7 > s_trk_peak[7]) s_trk_peak[7] = pk7;
 
     /* Lock-free Direct-to-SD Stereo WAV Tape Recorder + USB Audio Class digital tap */
     p4_sd_tape_push(left, right, num_frames);

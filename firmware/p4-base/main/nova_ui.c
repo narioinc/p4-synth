@@ -87,18 +87,25 @@ void nova_ui_register_controls(void)
 
 static uint16_t track_color(int t)
 {
-    switch (t) {
+    switch (t & 7) {
     case 0: return C_CYAN;
     case 1: return C_VIOLET;
     case 2: return C_GREEN;
+    case 3: return C_AMBER;
+    case 4: return C_RED;
+    case 5: return C_CYAN;
+    case 6: return C_VIOLET;
     default: return C_AMBER;
     }
 }
 
 static const char *track_name(int t)
 {
-    static const char *names[4] = { "VA-POLY", "FM-4OP", "SAMPLER", "DRUMS" };
-    return names[t & 3];
+    static const char *names[NOVA_NUM_TRACKS] = {
+        "VA-POLY", "FM-4OP", "SAMPLER", "DRUMS",
+        "ACID-303", "PLUCK-KS", "CHORD-PD", "PERC-FM"
+    };
+    return names[t & 7];
 }
 
 static void draw_bar(int x, int y, int w, int h, float val, uint16_t fg, int thumb_w)
@@ -191,21 +198,20 @@ static void hd_draw_tabs(const nova_ui_snapshot_t *snap)
 
 static void hd_draw_page_mix(const nova_ui_snapshot_t *snap)
 {
-    /* Top: 1232x180 Stereo Oscilloscope + XY Kaoss Filter Pad (y = 78..258) */
-    const int ox = 24, oy = 78, ow = 1232, oh = 180;
+    /* Top: 1232x132 Stereo Oscilloscope + XY Kaoss Filter Pad (y = 74..206) */
+    const int ox = 24, oy = 74, ow = 1232, oh = 132;
     const int mid_y = oy + oh / 2;
     p4_gfx_fill_rect(ox, oy, ow, oh, C_PANEL);
     p4_gfx_rect(ox, oy, ow, oh, C_BORDER);
     p4_gfx_hline(ox + 2, mid_y, ow - 4, C_PANEL2);
-    p4_gfx_text(ox + 14, oy + 10, "OSCILLOSCOPE  |  DRAG XY PAD: CUTOFF x RESO", C_MUTED, C_PANEL, 2);
+    p4_gfx_text(ox + 14, oy + 8, "8-TRACK OSCILLOSCOPE  -  DRAG XY PAD: CUTOFF x RESO", C_MUTED, C_PANEL, 2);
 
-    /* Draw bold 2px oscilloscope waveform */
     int prev_x = ox + 12, prev_y = mid_y;
     for (int i = 0; i < NOVA_SCOPE_LEN; i++) {
         int x = ox + 12 + (i * (ow - 24)) / (NOVA_SCOPE_LEN - 1);
-        int y = mid_y - (int)(snap->scope[i] * 72 / 127);
-        if (y < oy + 28) y = oy + 28;
-        if (y > oy + oh - 10) y = oy + oh - 10;
+        int y = mid_y - (int)(snap->scope[i] * 52 / 127);
+        if (y < oy + 26) y = oy + 26;
+        if (y > oy + oh - 8) y = oy + oh - 8;
         if (i > 0) {
             p4_gfx_line(prev_x, prev_y, x, y, C_CYAN);
             p4_gfx_line(prev_x, prev_y + 1, x, y + 1, C_CYAN);
@@ -213,33 +219,32 @@ static void hd_draw_page_mix(const nova_ui_snapshot_t *snap)
         prev_x = x; prev_y = y;
     }
 
-    /* Bottom: 4 Massive Track Mixer Strips (y = 274 + t*88, h = 78) */
+    /* Bottom: 2 Columns x 4 Rows = ALL 8 Track Mixer Strips visible simultaneously! */
     for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-        int y = 274 + t * 88;
+        int col_i = t / 4;
+        int row_i = t % 4;
+        int x0 = 16 + col_i * 632;
+        int y  = 218 + row_i * 102;
         bool sel = (t == snap->active_track);
         uint16_t col = snap->tracks[t].muted ? C_MUTED : track_color(t);
         uint16_t row_bg = sel ? C_PANEL2 : C_BG;
-        p4_gfx_fill_rect(16, y, 1248, 78, row_bg);
-        if (sel) p4_gfx_rect(16, y, 1248, 78, col);
+        p4_gfx_fill_rect(x0, y, 616, 92, row_bg);
+        p4_gfx_rect(x0, y, 616, 92, sel ? col : C_PANEL);
 
-        char lbl[24];
-        snprintf(lbl, sizeof(lbl), "%.15s", nova_preset_get_name((uint8_t)t, snap->tracks[t].voice_idx));
-        draw_btn(26, y + 10, 224, 58, lbl, 2,
+        char lbl[20];
+        snprintf(lbl, sizeof(lbl), "%d:%.10s", t + 1, track_name(t));
+        draw_btn(x0 + 8, y + 12, 174, 68, lbl, 2,
                  sel ? col : C_PANEL,
                  sel ? C_BG : col,
                  sel ? C_WHITE : C_BORDER);
 
-        /* Huge 760x54 Horizontal Volume Touch Slider */
-        draw_bar(268, y + 12, 760, 54, snap->tracks[t].volume, col, 16);
-        int pk_w = (int)(snap->trk_peak[t] * 752.0f);
-        if (pk_w > 752) pk_w = 752;
-        if (pk_w > 4) p4_gfx_fill_rect(270, y + 54, pk_w, 8, C_WHITE);
+        /* 312x58 Horizontal Volume Touch Slider + live peak bar */
+        draw_bar(x0 + 190, y + 17, 312, 58, snap->tracks[t].volume, col, 14);
+        int pk_w = (int)(snap->trk_peak[t] * 304.0f);
+        if (pk_w > 304) pk_w = 304;
+        if (pk_w > 4) p4_gfx_fill_rect(x0 + 192, y + 62, pk_w, 8, C_WHITE);
 
-        char pct[8];
-        snprintf(pct, sizeof(pct), "%3d%%", (int)(snap->tracks[t].volume * 100.0f));
-        p4_gfx_text(1040, y + 30, pct, C_WHITE, row_bg, 2);
-
-        draw_btn(1112, y + 10, 140, 58, snap->tracks[t].muted ? "MUTE" : "LIVE", 2,
+        draw_btn(x0 + 510, y + 12, 98, 68, snap->tracks[t].muted ? "MUTE" : "LIVE", 2,
                  snap->tracks[t].muted ? C_RED : C_GREEN,
                  snap->tracks[t].muted ? C_WHITE : C_BG,
                  C_WHITE);
@@ -248,21 +253,28 @@ static void hd_draw_page_mix(const nova_ui_snapshot_t *snap)
 
 static void hd_draw_page_seq(const nova_ui_snapshot_t *snap)
 {
-    /* Top track selector + Euclidean GEN button (y = 74..126) */
-    for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
+    int bank_base = (snap->active_track >= 4) ? 4 : 0;
+
+    /* Top bar: BANK A/B toggle + 4 Track selectors for active bank + GEN EUCLID */
+    draw_btn(24, 76, 144, 48, bank_base ? "BANK B 5-8" : "BANK A 1-4", 2, C_AMBER, C_BG, C_WHITE);
+    for (int i = 0; i < 4; i++) {
+        int t = bank_base + i;
         bool sel = (t == snap->active_track);
         uint16_t col = track_color(t);
-        draw_btn(24 + t * 204, 76, 192, 48, track_name(t), 2,
+        draw_btn(180 + i * 172, 76, 162, 48, track_name(t), 2,
                  sel ? col : C_PANEL, sel ? C_BG : col, sel ? C_WHITE : C_BORDER);
     }
-    draw_btn(856, 76, 400, 48, "GEN EUCLIDEAN PATTERN", 2, C_PANEL2, C_CYAN, C_CYAN);
+    draw_btn(876, 76, 380, 48, "GEN EUCLID PATTERN", 2, C_PANEL2, C_CYAN, C_CYAN);
 
-    /* 4 tracks x 16 giant touchable step pads (y = 138 + t*122) */
-    for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-        int y = 138 + t * 122;
+    /* Active bank: 4 tracks x 16 giant touchable step pads (y = 138 + i*122) */
+    for (int i = 0; i < 4; i++) {
+        int t = bank_base + i;
+        int y = 138 + i * 122;
         uint16_t col = snap->tracks[t].muted ? C_MUTED : track_color(t);
         bool sel = (t == snap->active_track);
-        p4_gfx_text(24, y, track_name(t), sel ? C_WHITE : col, C_BG, 2);
+        char tlbl[24];
+        snprintf(tlbl, sizeof(tlbl), "T%d: %s", t + 1, track_name(t));
+        p4_gfx_text(24, y, tlbl, sel ? C_WHITE : col, C_BG, 2);
 
         for (int s = 0; s < NOVA_NUM_STEPS; s++) {
             int sx = 24 + s * 77;
@@ -285,14 +297,17 @@ static void hd_draw_page_synth(const nova_ui_snapshot_t *snap)
 {
     const nova_track_cfg_t *tc = &snap->tracks[snap->active_track];
     uint16_t col = track_color(snap->active_track);
+    int bank_base = (snap->active_track >= 4) ? 4 : 0;
 
-    /* Top 4 Track Selector Buttons (y = 76..124) */
-    for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
+    /* Top BANK A/B toggle + 4 Track Selector Buttons for active bank (y = 76..124) */
+    draw_btn(24, 76, 144, 48, bank_base ? "BANK B 5-8" : "BANK A 1-4", 2, C_AMBER, C_BG, C_WHITE);
+    for (int i = 0; i < 4; i++) {
+        int t = bank_base + i;
         bool sel = (t == snap->active_track);
         uint16_t tcol = track_color(t);
         char lbl[20];
         snprintf(lbl, sizeof(lbl), "%d: %s", t + 1, track_name(t));
-        draw_btn(24 + t * 312, 76, 296, 48, lbl, 2,
+        draw_btn(180 + i * 272, 76, 260, 48, lbl, 2,
                  sel ? tcol : C_PANEL, sel ? C_BG : tcol, sel ? C_WHITE : C_BORDER);
     }
 
@@ -586,8 +601,10 @@ static void sm_draw_page_mix(const nova_ui_snapshot_t *snap)
         if (i > 0) p4_gfx_line(prev_x, prev_y, x, y, C_CYAN);
         prev_x = x; prev_y = y;
     }
-    for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-        int y = 110 + t * 25;
+    int bank_base = (snap->active_track >= 4) ? 4 : 0;
+    for (int i = 0; i < 4; i++) {
+        int t = bank_base + i;
+        int y = 110 + i * 25;
         bool sel = (t == snap->active_track);
         uint16_t col = snap->tracks[t].muted ? C_MUTED : track_color(t);
         if (sel) p4_gfx_fill_rect(4, y - 2, 232, 22, C_PANEL2);
@@ -604,8 +621,10 @@ static void sm_draw_page_seq(const nova_ui_snapshot_t *snap)
     char title[36];
     snprintf(title, sizeof(title), "STEP %02u/16  TRK:%s", (unsigned)snap->cur_step + 1, track_name(snap->active_track));
     p4_gfx_text(8, 32, title, C_WHITE, C_BG, 1);
-    for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-        int y = 50 + t * 38;
+    int bank_base = (snap->active_track >= 4) ? 4 : 0;
+    for (int i = 0; i < 4; i++) {
+        int t = bank_base + i;
+        int y = 50 + i * 38;
         uint16_t col = snap->tracks[t].muted ? C_MUTED : track_color(t);
         p4_gfx_text(8, y, track_name(t), (t == snap->active_track) ? C_WHITE : col, C_BG, 1);
         for (int s = 0; s < NOVA_NUM_STEPS; s++) {
@@ -815,22 +834,25 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
         }
 
         if (page == NOVA_PAGE_MIX) {
-            if (p4_touch_in_rect(ev, 24, 78, 1232, 180)) {
+            if (p4_touch_in_rect(ev, 24, 74, 1232, 132)) {
                 s_drag_mode = DRAG_XY_FILTER;
-                s_drag_x0 = 24; s_drag_w = 1232; s_drag_y0 = 78; s_drag_h = 180;
+                s_drag_x0 = 24; s_drag_w = 1232; s_drag_y0 = 74; s_drag_h = 132;
                 apply_drag(ev);
                 return;
             }
             for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-                int y = 274 + t * 88;
-                if (ev->y >= y && ev->y < y + 80) {
-                    if (ev->x >= 260 && ev->x < 1096) {
+                int col_i = t / 4;
+                int row_i = t % 4;
+                int x0 = 16 + col_i * 632;
+                int y  = 218 + row_i * 102;
+                if (ev->x >= x0 && ev->x < x0 + 616 && ev->y >= y && ev->y < y + 96) {
+                    if (ev->x >= x0 + 186 && ev->x < x0 + 506) {
                         nova_engine_select_track((uint8_t)t);
                         s_drag_mode = DRAG_SLIDER;
                         s_drag_ctrl = NOVA_CTRL_TRK_VOL;
-                        s_drag_x0 = 268; s_drag_w = 760;
+                        s_drag_x0 = x0 + 190; s_drag_w = 312;
                         apply_drag(ev);
-                    } else if (ev->x >= 1096) {
+                    } else if (ev->x >= x0 + 506) {
                         nova_engine_toggle_track_mute((uint8_t)t);
                     } else {
                         nova_engine_select_track((uint8_t)t);
@@ -839,29 +861,37 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 }
             }
         } else if (page == NOVA_PAGE_SEQ) {
+            int bank_base = (nova_engine_get_active_track() >= 4) ? 4 : 0;
             if (ev->y >= 72 && ev->y < 128) {
-                if (ev->x >= 850) {
+                if (ev->x < 174) {
+                    nova_engine_select_track((uint8_t)(bank_base ? 0 : 4));
+                } else if (ev->x >= 870) {
                     p4_ctrl_set_value(NOVA_CTRL_GEN, 1.0f, P4_CTRL_SRC_HARDWARE);
                 } else {
-                    int t = (ev->x - 24) / 204;
-                    if (t >= 0 && t < NOVA_NUM_TRACKS) nova_engine_select_track((uint8_t)t);
+                    int i = (ev->x - 180) / 172;
+                    if (i >= 0 && i < 4) nova_engine_select_track((uint8_t)(bank_base + i));
                 }
                 return;
             }
-            for (int t = 0; t < NOVA_NUM_TRACKS; t++) {
-                int y = 138 + t * 122;
+            for (int i = 0; i < 4; i++) {
+                int y = 138 + i * 122;
                 if (ev->y >= y + 16 && ev->y < y + 112) {
                     int step = (ev->x - 24) / 77;
                     if (step >= 0 && step < NOVA_NUM_STEPS) {
-                        nova_engine_toggle_step((uint8_t)t, (uint8_t)step);
+                        nova_engine_toggle_step((uint8_t)(bank_base + i), (uint8_t)step);
                     }
                     return;
                 }
             }
         } else if (page == NOVA_PAGE_SYNTH) {
+            int bank_base = (nova_engine_get_active_track() >= 4) ? 4 : 0;
             if (ev->y >= 72 && ev->y < 128) {
-                int t = (ev->x - 24) / 312;
-                if (t >= 0 && t < NOVA_NUM_TRACKS) nova_engine_select_track((uint8_t)t);
+                if (ev->x < 174) {
+                    nova_engine_select_track((uint8_t)(bank_base ? 0 : 4));
+                } else {
+                    int i = (ev->x - 180) / 272;
+                    if (i >= 0 && i < 4) nova_engine_select_track((uint8_t)(bank_base + i));
+                }
                 return;
             }
             /* Voice Selector Bar (y = 130..182): < PREV | NAME | NEXT > */

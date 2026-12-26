@@ -93,14 +93,43 @@ const nova_drum_kit_t g_nova_drum_kits[NOVA_NUM_VOICES] = {
     /* 15 */ { "SD Card Kit",     50.0f, 175.0f, 0.99940f, 1.35f, 195.0f, 0.58f, 0.9988f, 0.9965f, 0.9991f, 125.0f, true  },
 };
 
+static const char *k_acid_names[NOVA_NUM_VOICES] = {
+    "TB-33 Squelch", "Acid-Sub 303", "Diode-Saw 33", "Reso-Scream",
+    "Phacid-Slide",  "Detune-303",   "Hollow-Sq 33", "Tekno-Growl",
+    "Liquid-303",    "Rubber-Bass",  "Overdrive-33", "Sub-Acid",
+    "Bleep-303",     "Neuro-Sqush",  "Rave-Hoov33",  "Classic-303"
+};
+static const char *k_pluck_names[NOVA_NUM_VOICES] = {
+    "KS-Acoustic",   "KS-Harp",      "KS-Koto",      "KS-Sitar",
+    "KS-Clavinet",   "KS-MutedGtr",  "KS-Mandolin",  "KS-Banjo",
+    "KS-CelloPlk",   "KS-Dulcimer",  "KS-SteelStr",  "KS-NylonGtr",
+    "KS-Kalimba",    "KS-Harpsi",    "KS-GlassPlk",  "KS-SlapBass"
+};
+static const char *k_chord_names[NOVA_NUM_VOICES] = {
+    "Dub-Min7 Pad",  "House-Min9",   "Lush-Maj7",    "Deep-Sus4",
+    "Dream-Min11",   "Juno-Triad",   "Warm-5thPad",  "LoFi-Jazz7",
+    "Space-Oct5",    "Analog-Str7",  "Vapor-Maj9",   "Cyber-Min6",
+    "Rave-Stab m7",  "Glass-Add9",   "Organ-Chord",  "Ambient-Swl"
+};
+static const char *k_perc_names[NOVA_NUM_VOICES] = {
+    "FM-Conga",      "FM-Bongo",     "FM-Woodblk",   "FM-Cowbell",
+    "FM-LaserZap",   "FM-Metallic",  "FM-Tabla",     "FM-Agogo",
+    "FM-Shaker",     "FM-RimPerc",   "FM-SonarPng",  "FM-SubTom",
+    "FM-Glitch",     "FM-Clave",     "FM-GongHit",   "FM-KalimHit"
+};
+
 const char *nova_preset_get_name(uint8_t track, uint8_t voice_idx)
 {
     uint8_t v = voice_idx & 15u;
-    switch (track & 3u) {
+    switch (track & 7u) {
     case 0:  return g_nova_va_presets[v].name;
     case 1:  return g_nova_fm_presets[v].name;
     case 2:  return g_nova_wt_presets[v].name;
-    default: return g_nova_drum_kits[v].name;
+    case 3:  return g_nova_drum_kits[v].name;
+    case 4:  return k_acid_names[v];
+    case 5:  return k_pluck_names[v];
+    case 6:  return k_chord_names[v];
+    default: return k_perc_names[v];
     }
 }
 
