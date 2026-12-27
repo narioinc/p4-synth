@@ -26,11 +26,30 @@ static const char *TAG = "p4_ota_sd";
 #define SD_NVS_KEY_PEND "pending"
 #define SD_CHUNK_BYTES  16384u
 
-static const esp_partition_t *find_sd_slot_partition(void)
+static const esp_partition_t *find_sd_slot_a(void)
 {
     return esp_partition_find_first(ESP_PARTITION_TYPE_APP,
                                     ESP_PARTITION_SUBTYPE_APP_OTA_3,
                                     NULL);
+}
+
+static const esp_partition_t *find_sd_slot_b(void)
+{
+    return esp_partition_find_first(ESP_PARTITION_TYPE_APP,
+                                    ESP_PARTITION_SUBTYPE_APP_OTA_4,
+                                    NULL);
+}
+
+/* Pick an inactive hidden SD slot (ping-pong between sd_slot_a and sd_slot_b for 1-reboot switching) */
+static const esp_partition_t *pick_target_sd_slot(const esp_partition_t *running)
+{
+    const esp_partition_t *a = find_sd_slot_a();
+    const esp_partition_t *b = find_sd_slot_b();
+    if (!a && !b) return NULL;
+    if (running && a && running->address == a->address) {
+        return b ? b : a;
+    }
+    return a ? a : b;
 }
 
 static bool ensure_nvs_ready(void)
@@ -84,7 +103,7 @@ static bool read_bin_header(const char *fullpath, esp_app_desc_t *out_desc, uint
 
 static const esp_partition_t *find_sha256_match_in_flash(const uint8_t sha256[32], int8_t *out_slot_idx)
 {
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         esp_partition_subtype_t sub = (esp_partition_subtype_t)(ESP_PARTITION_SUBTYPE_APP_OTA_0 + i);
         const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, sub, NULL);
         if (!p) continue;
@@ -109,7 +128,7 @@ static int cmp_sd_entry(const void *a, const void *b)
 
 bool p4_ota_sd_has_hidden_slot(void)
 {
-    return (find_sd_slot_partition() != NULL);
+    return (find_sd_slot_a() != NULL || find_sd_slot_b() != NULL);
 }
 
 size_t p4_ota_sd_list(p4_ota_sd_entry_t *out_entries, size_t max_entries)
@@ -126,8 +145,8 @@ size_t p4_ota_sd_list(p4_ota_sd_entry_t *out_entries, size_t max_entries)
     if (!dir) return 0;
 
     const esp_partition_t *running = esp_ota_get_running_partition();
-    const esp_partition_t *sd_slot = find_sd_slot_partition();
-    uint32_t max_bin_size = sd_slot ? sd_slot->size : 0x1E0000u;
+    const esp_partition_t *sd_slot = pick_target_sd_slot(running);
+    uint32_t max_bin_size = sd_slot ? sd_slot->size : 0x1F0000u;
 
     size_t count = 0;
     struct dirent *ent;
@@ -241,19 +260,19 @@ esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_
         return serr;
     }
 
-    /* 2. Locate dedicated hidden sd_slot (ota_3) — never touch ota_0..ota_2 */
-    const esp_partition_t *sd_slot = find_sd_slot_partition();
+    /* 2. Pick an inactive hidden SD ping-pong slot (sd_slot_a / sd_slot_b) — never touch ota_0..ota_2 */
+    const esp_partition_t *sd_slot = pick_target_sd_slot(running);
     if (!sd_slot) {
-        ESP_LOGE(TAG, "Hidden sd_slot (ota_3) missing from partition table! Flash updated partition table once over USB.");
+        ESP_LOGE(TAG, "Hidden sd_slot (ota_3/ota_4) missing from partition table! Flash updated partition table once over USB.");
         return ESP_ERR_NOT_FOUND;
     }
     if (file_size > sd_slot->size) {
-        ESP_LOGE(TAG, "%s (%lu B) exceeds sd_slot capacity (%lu B)",
-                 filename, (unsigned long)file_size, (unsigned long)sd_slot->size);
+        ESP_LOGE(TAG, "%s (%lu B) exceeds %s capacity (%lu B)",
+                 filename, (unsigned long)file_size, sd_slot->label, (unsigned long)sd_slot->size);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    /* 3. If currently executing from sd_slot, trampoline via ota_0 so ota_0..ota_2 are never overwritten */
+    /* 3. Legacy single-slot fallback: only trampoline via ota_0 if board lacks sd_slot_b (ota_4) */
     if (running && running->address == sd_slot->address) {
         ESP_LOGI(TAG, "Currently running in sd_slot — saving NVS trampoline for '%s' and hopping via ota_0", filename);
         if (!ensure_nvs_ready()) return ESP_FAIL;
@@ -426,8 +445,8 @@ esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size)
         return ESP_ERR_NOT_FOUND;
     }
 
-    const esp_partition_t *sd_slot = find_sd_slot_partition();
-    uint32_t max_sz = sd_slot ? sd_slot->size : 0x1E0000u;
+    const esp_partition_t *sd_slot = find_sd_slot_a();
+    uint32_t max_sz = sd_slot ? sd_slot->size : 0x1F0000u;
     if (total_size < 288u || total_size > max_sz) {
         ESP_LOGE(TAG, "SD upload rejected: %lu B outside valid range (288..%lu B)",
                  (unsigned long)total_size, (unsigned long)max_sz);

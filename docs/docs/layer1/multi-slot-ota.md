@@ -68,16 +68,16 @@ Performs a clean software reset: turns off the 7" DSI backlight, asserts the ILI
 
 ---
 
-## microSD Card Firmware Loader (Hidden `sd_slot` / `ota_3`)
+## microSD Card Firmware Loader (Dual Hidden Ping-Pong `sd_slot_a` / `sd_slot_b`)
 
 **Source**: [`sdk/layer1/system/p4_ota_sd.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/system/p4_ota_sd.c)
 
-Alongside the 3 independent in-flash OTA slots (`ota_0`..`ota_2`), the 16 MB partition table includes a dedicated hidden 4th app partition (`sd_slot`, subtype `ota_3`, `1.875 MB` at `0xE20000`) carved out of previously unallocated flash. Dropping any compiled ESP32-P4 synth `.bin` into `/sdcard/firmwares/` lets users browse and boot unlimited synths **without ever ejecting or overwriting `ota_0`, `ota_1`, or `ota_2`**.
+Alongside the 3 independent in-flash OTA slots (`ota_0`..`ota_2`), the 16 MB partition table includes **two dedicated hidden ping-pong app partitions** (`sd_slot_a` / `ota_3` at `0xC20000` and `sd_slot_b` / `ota_4` at `0xE10000`, `1.9375 MB` each). Dropping any compiled ESP32-P4 synth `.bin` into `/sdcard/firmwares/` lets users browse, upload, delete, and boot unlimited synths in **1 single reboot** — **without ever ejecting or overwriting `ota_0`, `ota_1`, or `ota_2`**.
 
 ### Zero-Code Integration for Any Layer 1 Synth
 Every synth built on Layer 1 SDK gets microSD firmware loading **automatically with zero extra application code**:
-1. `p4synth_init()` non-fatally mounts microSD Slot 0 (`p4_sd_init()`) and runs `p4_ota_init()`, which automatically handles the early-boot **NVS trampoline** when switching directly from one SD firmware to another.
-2. `p4_sdio_link_start()` automatically answers Web UI requests (`GET /api/sd/firmwares` and `POST /api/sd/boot`), so the browser **Synths** modal can scan `/sdcard/firmwares/` and load/boot any `.bin` regardless of which synth is currently running.
+1. `p4synth_init()` non-fatally mounts microSD Slot 0 (`p4_sd_init()`) and runs `p4_ota_init()`.
+2. `p4_sdio_link_start()` automatically serves Web UI requests (`GET /api/sd/firmwares`, `POST /api/sd/boot`, `POST /api/sd/upload`, `POST /api/sd/delete`), so the browser **Synths** modal works identically regardless of which synth is currently running.
 
 ### SD Firmware API (`p4_ota_sd_*`)
 ```c
@@ -85,11 +85,12 @@ bool      p4_ota_sd_has_hidden_slot(void);
 size_t    p4_ota_sd_list(p4_ota_sd_entry_t *out_entries, size_t max_entries);
 size_t    p4_ota_sd_serialize_json(char *out_buf, size_t out_size);
 esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_cb, void *ctx);
+esp_err_t p4_ota_sd_delete(const char *filename);
 ```
 
-- **Fast 288-Byte Scan**: `p4_ota_sd_list()` reads only `esp_image_header_t` + `esp_app_desc_t` from each `.bin` (`< 2 ms` per file), rejecting non-ESP32-P4 binaries (such as `c6_radio.bin`) or oversized files (`> 1.875 MB`).
-- **Zero-Wear SHA-256 Cache Hit**: If the chosen `.bin`'s `app_elf_sha256` already matches `ota_0..ota_2` or `sd_slot`, `p4_ota_sd_boot()` switches instantly (~1 s, **0 flash writes**).
-- **Protected `sd_slot` + NVS Trampoline**: Cache misses stream at ~250–400 KB/s (~1.5–2 s for a 560 KB synth) into `sd_slot`. If already executing from `sd_slot`, the loader stores the target filename in NVS, hops briefly via `ota_0` where early `p4_ota_init()` completes the flash into `sd_slot` before audio/UI starts, and reboots into the new synth.
+- **Fast 288-Byte Scan**: `p4_ota_sd_list()` reads only `esp_image_header_t` + `esp_app_desc_t` from each `.bin` (`< 2 ms` per file), rejecting non-ESP32-P4 binaries (such as `c6_radio.bin`) or oversized files (`> 1.9375 MB`).
+- **Dual-Slot SHA-256 Cache Hit**: Checks all 5 app slots (`ota_0..ota_2`, `sd_slot_a`, `sd_slot_b`). Bouncing back and forth between your 2 most recent SD synths boots in **~1.5 s with 0 flash writes**.
+- **Single-Reboot Ping-Pong**: When running from `sd_slot_a`, loading a new SD synth flashes directly into `sd_slot_b` (~3.5 s) and performs **1 clean reboot** (and vice versa). `ota_0..ota_2` are never touched.
 
 ---
 
