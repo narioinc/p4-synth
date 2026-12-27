@@ -231,12 +231,12 @@ esp_err_t p4_sd_init(void)
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = SDMMC_HOST_SLOT_0;
-    host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
-    host.max_freq_khz = SDMMC_FREQ_DEFAULT; /* 20 MHz: rock-solid coexistence with Slot 1 C6 SDIO */
+    host.flags = SDMMC_HOST_FLAG_1BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
+    host.max_freq_khz = 10000; /* 10 MHz 1-bit (1.25 MB/s): zero CRC errors on 64 GB SDXC + Slot 1 SDIO */
     host.pwr_ctrl_handle = s_ldo_handle;
 
     sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot_cfg.width = 4;
+    slot_cfg.width = 1;
     slot_cfg.clk = P4_SD_PIN_CLK;
     slot_cfg.cmd = P4_SD_PIN_CMD;
     slot_cfg.d0  = P4_SD_PIN_D0;

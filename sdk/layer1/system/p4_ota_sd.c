@@ -487,25 +487,28 @@ esp_err_t p4_ota_sd_upload_end(void)
     }
     setvbuf(f, NULL, _IONBF, 0);
 
-    uint8_t *io_buf = (uint8_t *)heap_caps_aligned_alloc(64, 16384u, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    uint8_t *io_buf = (uint8_t *)heap_caps_aligned_alloc(64, 512u, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!io_buf) {
+        ESP_LOGE(TAG, "Internal 512B DMA buffer alloc failed");
+        fclose(f);
+        remove(SD_UPLOAD_TMP_PATH);
+        p4_ota_sd_upload_abort();
+        return ESP_ERR_NO_MEM;
+    }
     uint32_t pos = 0;
     bool ok = true;
     while (pos < s_up_written) {
-        size_t chunk = (s_up_written - pos) > 16384u ? 16384u : (size_t)(s_up_written - pos);
-        const void *src = s_up_buf + pos;
-        if (io_buf) {
-            memcpy(io_buf, src, chunk);
-            src = io_buf;
-        }
-        if (fwrite(src, 1, chunk, f) != chunk) {
+        size_t chunk = (s_up_written - pos) > 512u ? 512u : (size_t)(s_up_written - pos);
+        memcpy(io_buf, s_up_buf + pos, chunk);
+        if (fwrite(io_buf, 1, chunk, f) != chunk) {
             ESP_LOGE(TAG, "SD flush error at %lu / %lu bytes", (unsigned long)pos, (unsigned long)s_up_written);
             ok = false;
             break;
         }
         pos += (uint32_t)chunk;
-        if ((pos & 0xFFFFu) == 0) vTaskDelay(1);
+        if ((pos & 0x7FFFu) == 0) vTaskDelay(1);
     }
-    if (io_buf) free(io_buf);
+    free(io_buf);
     fflush(f);
     fclose(f);
 
