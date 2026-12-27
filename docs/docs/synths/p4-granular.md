@@ -11,7 +11,7 @@ title: P4-Granular (PSRAM Cloud Synth)
 
 ---
 
-## DSP Architecture & Mathematics
+## DSP Engine & Mathematics
 
 1. **PSRAM Grain Source Buffer**:
    - At boot, `try_load_sd_grain_sample()` scans `/sdcard/samples` via `p4_sd_scan_wav_dir()` and loads the first 16-bit PCM WAV file directly into PSRAM as normalized float32 (`[-1.0, +1.0]`).

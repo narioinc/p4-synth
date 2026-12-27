@@ -5,7 +5,7 @@ sidebar_position: 8
 
 # Granular, 6-Op FM, Additive & SoundFont (`.sf2`)
 
-These four Layer 1 DSP engines exploit the ESP32-P4's **32 MB PSRAM**, **IRAM fast sine LUT (`p4_fastmath.h`)**, and dual-core architecture to provide studio-grade synthesis and multisampling with zero heap allocation inside the Core 1 audio callback.
+These four Layer 1 DSP engines exploit the ESP32-P4's **32 MB PSRAM**, **IRAM fast sine LUT (`p4_fastmath.h`)**, and dual-core HP CPU to provide studio-grade synthesis and multisampling with zero heap allocation inside the Core 1 audio callback.
 
 ---
 

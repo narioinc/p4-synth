@@ -7,7 +7,7 @@ title: felucca-bsp Pure-C99 Adapter
 
 The `felucca-bsp` adapter enables **zero-modification compilation** of any Felucca-derived M-VAVE FM-1 firmware (**SLOOP 1**, **JIANT FM v10.9.28**, **Skiff v2.8**, **Felucca**, **X0X**, **Melodee**) onto ESP32-P4 RISC-V.
 
-## Pure-C99 Header Isolation Architecture
+## Pure-C99 Header Isolation
 
 Upstream Felucca firmwares compile as a **single bare-metal unity C file** (`felucca.c`) that defines short identifiers like `HZ`, `BIT`, `memcpy`, etc. To prevent **any** macro collision with ESP-IDF / FreeRTOS headers:
 

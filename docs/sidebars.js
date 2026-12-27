@@ -4,15 +4,28 @@ const sidebars = {
     'intro',
     {
       type: 'category',
-      label: 'Hardware & Transport',
+      label: 'Setup & Transport',
       collapsed: false,
       items: [
         'hardware-setup',
-        'bom',
         'transport-and-webui',
       ],
     },
     'building',
+  ],
+
+  hardwareSidebar: [
+    'hardware/overview',
+    'hardware/bom',
+    {
+      type: 'category',
+      label: 'Wiring Diagrams & Pinouts',
+      collapsed: false,
+      items: [
+        'hardware/wiring-p4-one',
+        'hardware/wiring-p4-one-lite',
+      ],
+    },
   ],
 
   synthsSidebar: [

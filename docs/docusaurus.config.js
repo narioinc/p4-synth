@@ -51,6 +51,12 @@ const config = {
           },
           {
             type: 'docSidebar',
+            sidebarId: 'hardwareSidebar',
+            position: 'left',
+            label: 'Hardware & BOM',
+          },
+          {
+            type: 'docSidebar',
             sidebarId: 'layer1Sidebar',
             position: 'left',
             label: 'Layer 1 SDK',

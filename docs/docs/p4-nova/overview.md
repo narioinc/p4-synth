@@ -9,7 +9,7 @@ title: P4-NOVA Default Synth Overview
 
 ## 8-Track Polyphonic Groovebox Engines (128 Iconic Voices)
 
-| Bank / Track | Engine | Polyphony | Sound Architecture |
+| Bank / Track | Engine | Polyphony | Synth Engine |
 | :--- | :--- | :--- | :--- |
 | **Bank A • Track 1** | **`VA-POLY`** | 8 voices | Dual PolyBLEP Saw/Square + Sub-Osc + Detune + Unconditionally Stable SVF Filter + ADSR (16 presets) |
 | **Bank A • Track 2** | **`FM-4OP`** | 6 voices | 4-Operator DX-style FM (parallel/stack/metallic algorithms), feedback, mod envelope (16 presets) |

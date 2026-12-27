@@ -10,33 +10,12 @@ title: Introduction
 
 **P4-1 Synth** is an ultra-low-latency, dual-layer synthesizer platform targeting the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)**. It combines a **400 MHz dual-core RISC-V ESP32-P4** (with PIE 128-bit SIMD and 32 MB PSRAM) for hard-real-time audio synthesis and USB-MIDI hosting with an onboard **ESP32-C6 Wi-Fi 6** co-processor that serves a zero-install **Web UI & Virtual Display** at `http://p4-synth.local`.
 
-## Two-Layer Platform Design
+## Platform Highlights
 
-```text
-+------------------------------------------------------------------------------+
-|  LAYER 2 — Universal M-VAVE FM-1 Compatibility Layer (sdk/layer2-fm1)        |
-|  Zero-modification cross-compilation via `tools/p4-port/p4_port.py`          |
-|  Adapters:  felucca-bsp (SLOOP 1, JIANT FM)  |  sloop3-hal  |  fm1-open      |
-+--------------------------------------+---------------------------------------+
-                                       |  Uses Layer 1 Audio, MIDI, Display,
-                                       |  Controls, and LED feedback APIs
-+--------------------------------------v---------------------------------------+
-|  LAYER 1 — Native P4-1 Synth SDK (sdk/layer1)                                |
-|  • Core 1 Hard-RT ES8311 Audio (48 kHz, 64-frame DMA, ~1.33 ms latency)      |
-|  • ESP-DSP PIE 128-bit SIMD Primitives (Biquad, FIR, FFT, Oscillators, Env)  |
-|  • Unified Physical Hardware + Web UI Control Surface (Knobs/Sliders/LEDs)   |
-|  • Class-Compliant USB-MIDI 1.0 Host (tested with Akai MPK Mini Mk4)         |
-|  • Pluggable Display HAL (Browser Virtual Display now, MIPI-DSI/SPI later)   |
-+--------------------------------------+---------------------------------------+
-                                       |  4-bit SDIO @ 10 MHz (4 KB frames,
-                                       |  PackBits Hybrid RLE, 30 Hz diffing)
-+--------------------------------------v---------------------------------------+
-|  ESP32-C6 Companion (firmware/c6-radio) + Browser Web UI (webui/)            |
-|  • SoftAP Captive Portal (P4-1-Synth-Setup) -> STA mDNS (p4-synth.local)     |
-|  • Live 240x240 Virtual Display (~31-89 ms full screen, 60 FPS rAF canvas)   |
-|  • Dynamic Hardware Widget Panel + Virtual Piano + Wi-Fi OTA (/api/ota/c6)   |
-+------------------------------------------------------------------------------+
-```
+- **Layer 1 Native SDK (`sdk/layer1`)**: Core 1 hard-real-time ES8311 audio (`48 kHz`, 64-frame DMA, `~1.33 ms` latency), ESP-DSP PIE 128-bit SIMD synthesis & FX, unified physical hardware + Web UI controls, class-compliant USB-MIDI 1.0 host, native **7" Waveshare DSI Touch LCD (`1280 × 720`)** + Browser Virtual Display, and multi-slot OTA.
+- **Layer 2 Universal M-VAVE FM-1 Compatibility (`sdk/layer2-fm1`)**: Zero-modification cross-compilation via `tools/p4-port/p4_port.py` (`felucca-bsp`, `sloop3-hal`, `fm1-open`).
+- **ESP32-C6 Companion & Web Portal (`firmware/c6-radio`, `webui/`)**: SoftAP Captive Portal (`P4-1-Synth-Setup`) → STA mDNS (`http://p4-synth.local`), 4-bit SDIO link, live Web UI controls, Virtual Piano, software reboot, and wireless OTA.
+- **Hardware & Enclosures**: Full **[Bill of Materials, Wiring Diagrams & Pinouts](./hardware/overview)** plus 3D-printable STLs and FreeCAD assemblies for both **P4-One (v1/v2)** and **P4-One Lite**.
 
 ## Verified Live Hardware Matrix
 
@@ -44,7 +23,7 @@ All firmwares below have been compiled with **zero modifications to upstream sou
 
 | Firmware | Adapter Family | Upstream Repo | Verified Live Status |
 | :--- | :--- | :--- | :--- |
-| **P4-NOVA (Default)** | Layer 1 Native | `firmware/p4-base` | 4-track groovebox (VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Drums), SD Tape Recorder, 5-page UI (67 ms) |
+| **P4-NOVA (Default)** | Layer 1 Native | `firmware/p4-base` | 8-track / 128-voice groovebox (`VA-Poly`, `FM-4Op`, `Sampler`, `Drums`, `Acid-303`, `Pluck-KS`, `Chord-PD`, `Perc-FM`), SD Tape Recorder, 6-page native `1280×720` HD UI |
 | **SLOOP 3** | `sloop3-hal` | `isod89/sloop3-fm1` | Full 240×240 screen, live groovebox audio, 21/21 controls + blinking LEDs |
 | **SLOOP 1** | `felucca-bsp` | `isod89/sloop-fm1` | Full 240×240 screen (~76 ms), live audio, 21/21 controls, 0 xruns |
 | **JIANT FM v10.9.28** | `felucca-bsp` | `juanjiant-bit/JIANT` | Full 240×240 screen (**31 ms**, 13.5 KB), 6-track engines + audio, 0 xruns |

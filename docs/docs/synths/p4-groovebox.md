@@ -7,7 +7,7 @@ title: P4-GROOVEBOX (808 + Sampler + Euclid)
 
 **Source**: [`examples/p4-groovebox/main/main.c`](https://github.com/narioinc/p4-synth/blob/main/examples/p4-groovebox/main/main.c)
 
-**P4-GROOVEBOX** is a standalone groovebox & multi-sampled instrument showcase demonstrating all Phase 11 Layer 1 SDK modules running simultaneously on the ESP32-P4:
+**P4-GROOVEBOX** is a standalone groovebox & multi-sampled instrument showcase running Layer 1 SDK synthesis, sequencing, and FX modules simultaneously on the ESP32-P4:
 
 - **8-Voice Analog 808/909 Drum Machine** (`p4_drums.h`) — zero-sample synthesized Kick, Snare, Clap, Closed/Open Hi-Hat (with authentic choke), Tom, Rimshot, and Cowbell.
 - **Multi-Zone PSRAM Sampler** (`p4_sampler.h`) — ships with a 4-zone synthesized Rhodes Electric Piano in PSRAM and automatically loads `/sdcard/instruments/default.sfz` if present on microSD.

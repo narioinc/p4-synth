@@ -3,7 +3,7 @@ sidebar_position: 1
 title: Layer 2 Overview
 ---
 
-# Layer 2 — Universal M-VAVE FM-1 Porting Architecture
+# Layer 2 — Universal M-VAVE FM-1 Porting Layer
 
 **Layer 2 (`sdk/layer2-fm1`)** is a zero-modification compatibility layer that cross-compiles unmodified community **M-VAVE FM-1** (JieLi AC7016N) synthesizer firmwares directly to the **400 MHz dual-core ESP32-P4**.
 
@@ -11,7 +11,7 @@ Instead of rewriting upstream synths, `tools/p4-port/p4_port.py` detects which F
 
 ---
 
-## Architecture Diagram
+## Porting Flow
 
 ```text
 +------------------------------------------------------------------------------+
