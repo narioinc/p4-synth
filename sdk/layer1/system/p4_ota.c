@@ -159,6 +159,8 @@ esp_err_t p4_ota_begin(uint8_t slot_idx, uint32_t total_size)
 
     ESP_LOGI(TAG, "Starting wireless P4 OTA -> %s (expected %lu bytes)...",
              target->label, (unsigned long)total_size);
+    /* Blank & turn off 7" DSI backlight before SPI Flash erase stalls PSRAM DPI DMA */
+    p4_display_prepare_reboot();
     esp_err_t err = esp_ota_begin(target, total_size ? total_size : OTA_WITH_SEQUENTIAL_WRITES, &s_ota_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "esp_ota_begin failed: %s", esp_err_to_name(err));

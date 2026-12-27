@@ -1,6 +1,7 @@
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_sdcard.h"
 #include "p4synth/p4_audio.h"
+#include "p4synth/p4_display_sinks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -276,6 +277,9 @@ esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_
         vTaskDelay(pdMS_TO_TICKS(150));
     }
     p4_audio_stop();
+    /* Blank & turn off 7" DSI backlight BEFORE SPI Flash erase/write stalls PSRAM DPI DMA
+     * (prevents full blue-screen flash while staging into hidden sd_slot). */
+    p4_display_prepare_reboot();
 
     FILE *f = fopen(fullpath, "rb");
     if (!f) {
