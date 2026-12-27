@@ -44,6 +44,7 @@ typedef enum {
     P4_LINK_MSG_SD_FW_REQ   = 0x13, /* C6 -> P4: empty payload requesting fresh SD firmware scan */
     P4_LINK_MSG_SD_FW_BOOT  = 0x14, /* C6 -> P4: filename string inside /sdcard/firmwares to boot via sd_slot */
     P4_LINK_MSG_SD_FW_UPLOAD= 0x15, /* C6 -> P4: p4_link_ota_hdr_t + filename (BEGIN) or chunk (DATA) to save to SD */
+    P4_LINK_MSG_SD_FW_DEL   = 0x16, /* C6 -> P4: filename string inside /sdcard/firmwares to delete */
 } p4_link_msg_type_t;
 
 #define P4_FB_FLAG_FRAME_END  0x01  /* Set in p4_link_fb_rect_hdr_t.reserved on final stripe of frame */

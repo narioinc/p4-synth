@@ -533,3 +533,26 @@ esp_err_t p4_ota_sd_upload_end(void)
     p4_ota_sd_upload_abort();
     return ESP_OK;
 }
+
+esp_err_t p4_ota_sd_delete(const char *filename)
+{
+    if (!is_safe_filename(filename)) {
+        ESP_LOGE(TAG, "SD delete rejected invalid filename: '%s'", filename ? filename : "(null)");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    p4_sd_status_t st;
+    p4_sd_get_status(&st);
+    if (!st.mounted && p4_sd_init() != ESP_OK) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    char fullpath[128];
+    snprintf(fullpath, sizeof(fullpath), "%s/%.47s", P4_OTA_SD_DIR, filename);
+    if (remove(fullpath) != 0) {
+        ESP_LOGE(TAG, "Failed to delete %s", fullpath);
+        return ESP_ERR_NOT_FOUND;
+    }
+    ESP_LOGI(TAG, "Deleted SD firmware: %s", fullpath);
+    return ESP_OK;
+}

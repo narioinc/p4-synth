@@ -1026,6 +1026,8 @@ async function refreshSdFirmwares() {
       meta.className = 'slot-meta';
       meta.innerHTML = `<b>${fw.name}</b><span>${fw.file} &middot; ${badge}</span>`;
       row.appendChild(meta);
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:0.35rem;align-items:center';
       if (!fw.running) {
         const btn = document.createElement('button');
         btn.className = 'btn-sm';
@@ -1040,8 +1042,39 @@ async function refreshSdFirmwares() {
           });
           waitForRebootAndReload(`Loading ${fw.name} from microSD`);
         };
-        row.appendChild(btn);
+        actions.appendChild(btn);
       }
+      const delBtn = document.createElement('button');
+      delBtn.className = 'btn-sm';
+      delBtn.style.cssText = 'color:#f87171;border-color:#7f1d1d';
+      delBtn.textContent = 'Del';
+      delBtn.title = `Delete ${fw.file} from microSD`;
+      delBtn.onclick = async () => {
+        if (!window.confirm(`Delete ${fw.file} from /sdcard/firmwares/?`)) return;
+        delBtn.disabled = true;
+        delBtn.textContent = '...';
+        otaStatus.textContent = `Deleting ${fw.file} from microSD...`;
+        try {
+          const dr = await fetch('/api/sd/delete', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ file: fw.file }),
+          });
+          if (dr.ok) {
+            otaStatus.textContent = `Deleted ${fw.file}.`;
+            await refreshSdFirmwares();
+          } else {
+            otaStatus.textContent = `Delete failed: ${await dr.text()}`;
+            delBtn.disabled = false;
+            delBtn.textContent = 'Del';
+          }
+        } catch (e) {
+          otaStatus.textContent = `Delete error: ${e}`;
+          delBtn.disabled = false;
+          delBtn.textContent = 'Del';
+        }
+      };
+      actions.appendChild(delBtn);
+      row.appendChild(actions);
       sdFwList.appendChild(row);
     }
   } catch {

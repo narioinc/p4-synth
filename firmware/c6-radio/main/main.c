@@ -784,6 +784,42 @@ static esp_err_t sd_fw_boot_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t sd_fw_delete_post_handler(httpd_req_t *req)
+{
+    char body[128] = {0};
+    int len = req->content_len < (int)sizeof(body) - 1 ? req->content_len : (int)sizeof(body) - 1;
+    if (len <= 0 || httpd_req_recv(req, body, len) <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing file");
+        return ESP_FAIL;
+    }
+    char fname[48] = {0};
+    const char *p = strstr(body, "\"file\"");
+    if (p) {
+        p = strchr(p + 6, '"');
+        if (p) {
+            p++;
+            const char *end = strchr(p, '"');
+            if (end && end > p) {
+                size_t flen = (size_t)(end - p);
+                if (flen >= sizeof(fname)) flen = sizeof(fname) - 1;
+                memcpy(fname, p, flen);
+                fname[flen] = '\0';
+            }
+        }
+    }
+    if (fname[0] == '\0' || strstr(fname, "..") || strchr(fname, '/')) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid firmware filename");
+        return ESP_FAIL;
+    }
+    if (!s_sd_fw_sem) s_sd_fw_sem = xSemaphoreCreateBinary();
+    xSemaphoreTake(s_sd_fw_sem, 0);
+    sdio_send_frame(P4_LINK_MSG_SD_FW_DEL, fname, (uint16_t)strlen(fname));
+    xSemaphoreTake(s_sd_fw_sem, pdMS_TO_TICKS(1500));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, s_sd_fw_json, (ssize_t)s_sd_fw_len);
+    return ESP_OK;
+}
+
 #define P4_OTA_CHUNK_SIZE 3840 /* Fits inside 4096-byte SDIO DMA buffer (~2x fewer roundtrips) */
 
 static bool p4_ota_send_and_wait_type(p4_link_msg_type_t msg_type, uint8_t cmd, uint8_t slot, uint16_t seq,
@@ -1028,6 +1064,7 @@ static void start_http_server(void)
     static const httpd_uri_t u_sdfw   = { .uri = "/api/sd/firmwares", .method = HTTP_GET,  .handler = sd_fw_get_handler };
     static const httpd_uri_t u_sdboot = { .uri = "/api/sd/boot",      .method = HTTP_POST, .handler = sd_fw_boot_post_handler };
     static const httpd_uri_t u_sdup   = { .uri = "/api/sd/upload",    .method = HTTP_POST, .handler = sd_fw_upload_post_handler };
+    static const httpd_uri_t u_sddel  = { .uri = "/api/sd/delete",    .method = HTTP_POST, .handler = sd_fw_delete_post_handler };
 
     httpd_register_uri_handler(s_httpd, &u_idx);
     httpd_register_uri_handler(s_httpd, &u_stat);
@@ -1041,6 +1078,7 @@ static void start_http_server(void)
     httpd_register_uri_handler(s_httpd, &u_sdfw);
     httpd_register_uri_handler(s_httpd, &u_sdboot);
     httpd_register_uri_handler(s_httpd, &u_sdup);
+    httpd_register_uri_handler(s_httpd, &u_sddel);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
     xTaskCreate(udp_net_midi_task, "udp_midi", 3072, NULL, 5, NULL);
 }

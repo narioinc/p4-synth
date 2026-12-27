@@ -607,6 +607,16 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         s_sd_boot_file[hdr->len] = '\0';
         ESP_LOGI(TAG, "Web UI requested SD firmware boot -> %s", s_sd_boot_file);
         xTaskCreatePinnedToCore(sd_fw_boot_worker, "p4_sd_boot", 6144, NULL, 5, NULL, 0);
+    } else if (hdr->type == P4_LINK_MSG_SD_FW_DEL && hdr->len > 0 && hdr->len < 48) {
+        char del_name[48] = {0};
+        memcpy(del_name, payload, hdr->len);
+        del_name[hdr->len] = '\0';
+        ESP_LOGI(TAG, "Web UI requested SD firmware delete -> %s", del_name);
+        if (xSemaphoreTake(s_tx_mux, portMAX_DELAY) == pdTRUE) {
+            p4_ota_sd_delete(del_name);
+            xSemaphoreGive(s_tx_mux);
+        }
+        s_send_sd_fw = true;
     } else if (hdr->type == P4_LINK_MSG_SD_FW_UPLOAD && hdr->len >= sizeof(p4_link_ota_hdr_t)) {
         p4_link_ota_hdr_t oh;
         memcpy(&oh, payload, sizeof(oh));

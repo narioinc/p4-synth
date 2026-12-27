@@ -126,6 +126,11 @@ esp_err_t p4_ota_sd_upload_end(void);
 void      p4_ota_sd_upload_abort(void);
 bool      p4_ota_sd_upload_is_active(void);
 
+/**
+ * @brief Delete a firmware .bin file from /sdcard/firmwares/<filename>.
+ */
+esp_err_t p4_ota_sd_delete(const char *filename);
+
 #ifdef __cplusplus
 }
 #endif
