@@ -197,12 +197,16 @@ static void IRAM_ATTR jp8_render(float *out_l, float *out_r, size_t nframes,
     const bool  s24    = s_slope24;
     const float vol    = s_vol * 0.24f;
 
-    /* Control-rate LFO (3.2 Hz triangle for classic analog PWM shimmer) */
-    s_lfo_ph += (3.2f * (float)nframes) / JP8_SR;
+    /* Control-rate LFO (2.4 Hz triangle for lush analog PWM animation) */
+    s_lfo_ph += (2.4f * (float)nframes) / JP8_SR;
     if (s_lfo_ph >= 1.0f) s_lfo_ph -= 1.0f;
     float lfo = 4.0f * fabsf(s_lfo_ph - 0.5f) - 1.0f;
-    float pw  = 0.5f + lfo * pwm_d * 0.40f;
-    float det_ratio = 1.0f + (det * 0.016f) + (sync ? det * 0.85f : 0.0f);
+    float pw  = 0.50f + lfo * (0.04f + pwm_d * 0.43f);
+    /* DETUNE: 0..0.5 = fat analog detune (0..50 cents), 0.5..1.0 = wide interval up to +12 semitones! */
+    float det_semi = (det <= 0.5f) ? (det * 1.0f) : (0.5f + (det - 0.5f) * 23.0f);
+    if (sync) det_semi += det * 19.0f;
+    float det_ratio = powf(2.0f, det_semi / 12.0f);
+    float xmod_depth = xmod * xmod * 3.8f;
 
     for (size_t i = 0; i < nframes; i++) { out_l[i] = 0.0f; out_r[i] = 0.0f; }
 
@@ -231,13 +235,16 @@ static void IRAM_ATTR jp8_render(float *out_l, float *out_r, size_t nframes,
                 if (v->env_a <= 0.0005f) { v->env_a = 0.0f; v->active = false; break; }
             }
 
-            /* VCO-2 (Saw + Sine blend for X-MOD) */
+            /* VCO-2: Sawtooth + Sub-Square harmonic for unmistakable VCO-1 <-> VCO-2 MIX contrast */
             float saw2 = (2.0f * v->ph2 - 1.0f) - polyblep(v->ph2, dt2);
+            float sq2  = (v->ph2 < 0.5f ? 0.65f : -0.65f);
+            float vco2 = saw2 * 0.65f + sq2 * 0.35f;
+            float mod2 = sinf(v->ph2 * 6.2831853f) * 0.65f + saw2 * 0.35f;
             v->ph2 += dt2;
             if (v->ph2 >= 1.0f) v->ph2 -= 1.0f;
 
-            /* VCO-1 with Cross-Modulation from VCO-2 */
-            float dt1 = base_dt1 * (1.0f + saw2 * xmod * 0.75f);
+            /* VCO-1 with deep Cross-Modulation (FM) from VCO-2 */
+            float dt1 = base_dt1 * (1.0f + mod2 * xmod_depth);
             if (dt1 < 0.0001f) dt1 = 0.0001f;
             if (dt1 > 0.45f)   dt1 = 0.45f;
             float saw1 = (2.0f * v->ph1 - 1.0f) - polyblep(v->ph1, dt1);
@@ -249,7 +256,10 @@ static void IRAM_ATTR jp8_render(float *out_l, float *out_r, size_t nframes,
                 if (sync) v->ph2 = 0.0f;
             }
 
-            float osc = (saw1 * 0.55f + pls1 * 0.45f) * (1.0f - mix * 0.5f) + saw2 * (mix * 0.7f);
+            /* PWM slider smoothly crossfades VCO-1 from Saw -> animated PWM Pulse */
+            float vco1 = saw1 * (1.0f - pwm_d * 0.85f) + pls1 * (0.20f + pwm_d * 0.80f);
+            /* MIX slider: true 0..100% crossfade between VCO-1 and VCO-2 */
+            float osc = vco1 * (1.0f - mix) + vco2 * mix;
             /* 1-pole HPF */
             v->hpf_z = v->hpf_z * hpf_a + osc * (1.0f - hpf_a);
             float hp = (s_p[4] > 0.02f) ? (osc - v->hpf_z) : osc;
