@@ -132,7 +132,10 @@ body { margin: 0; padding: 0.75rem; }
 .key-b.down { background: #0284c7; }
 .oct-btns { display: flex; align-items: center; gap: 0.4rem; }
 
-.modal { background: #111827; color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 1.2rem; width: min(380px, 94vw); }
+.modal { background: #111827; color: #e2e8f0; border: 1px solid #334155; border-radius: 12px; padding: 1.2rem; width: min(410px, 94vw); }
+.modal-hdr-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.5rem; }
+.modal-hdr-row h3 { margin: 0; }
+.sd-nav-btn { border-color: #f59e0b !important; color: #fbbf24 !important; }
 .modal label { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.75rem; font-size: 0.82rem; color: #94a3b8; }
 .modal input, .modal select { background: #0f172a; border: 1px solid #334155; color: #e2e8f0; padding: 0.45rem; border-radius: 6px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
@@ -143,6 +146,64 @@ body { margin: 0; padding: 0.75rem; }
 .slot-meta { display: flex; flex-direction: column; gap: 0.1rem; }
 .slot-meta b { color: #f8fafc; }
 .slot-meta span { color: #94a3b8; font-size: 0.7rem; }
+
+/* Full-Page microSD Firmware Library View */
+.hidden { display: none !important; }
+.sd-page { display: flex; flex-direction: column; gap: 0.9rem; padding: 0.25rem 0 1.2rem; }
+.sd-page-hdr {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;
+  background: #111827; border: 1px solid #1e293b; border-radius: 12px; padding: 0.85rem 1rem;
+}
+.sd-page-title { display: flex; align-items: center; gap: 0.85rem; }
+.sd-page-title h2 { margin: 0; font-size: 1.05rem; color: #f8fafc; }
+.sd-page-title span { font-size: 0.74rem; }
+.sd-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.sd-search {
+  background: #0f172a; border: 1px solid #334155; color: #e2e8f0;
+  padding: 0.35rem 0.6rem; border-radius: 6px; font-size: 0.8rem; width: 170px;
+}
+.view-toggle { display: inline-flex; border: 1px solid #334155; border-radius: 6px; overflow: hidden; }
+.view-toggle .btn-sm { border: none; border-radius: 0; padding: 0.3rem 0.65rem; }
+.view-toggle .btn-sm.active { background: #0284c7; color: #fff; }
+
+.sd-upload-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem;
+  padding: 0.8rem 1rem;
+}
+.sd-upload-info { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.82rem; }
+.sd-upload-info span { font-size: 0.74rem; }
+.sd-upload-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.sd-upload-controls input[type="file"] {
+  background: #0f172a; border: 1px solid #334155; color: #cbd5e1;
+  padding: 0.32rem 0.45rem; border-radius: 6px; font-size: 0.78rem; max-width: 260px;
+}
+.sd-status { font-size: 0.8rem; min-height: 1.1rem; padding: 0 0.25rem; }
+
+.sd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(245px, 1fr)); gap: 0.75rem; }
+.sd-list { display: flex; flex-direction: column; gap: 0.5rem; }
+
+.sd-card {
+  background: #111827; border: 1px solid #1e293b; border-radius: 10px; padding: 0.85rem 0.95rem;
+  display: flex; flex-direction: column; justify-content: space-between; gap: 0.65rem;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+.sd-card:hover { border-color: #475569; }
+.sd-card.active { border-color: #38bdf8; box-shadow: 0 0 0 1px rgba(56,189,248,0.28); }
+.sd-list .sd-card { flex-direction: row; align-items: center; padding: 0.65rem 0.9rem; }
+.sd-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem; }
+.sd-card-name { font-size: 0.95rem; font-weight: 700; color: #f8fafc; word-break: break-word; }
+.sd-card-file { font-size: 0.73rem; color: #94a3b8; font-family: monospace; margin-top: 0.15rem; }
+.sd-pill {
+  font-size: 0.66rem; font-weight: 700; padding: 0.16rem 0.45rem; border-radius: 999px;
+  white-space: nowrap; text-transform: uppercase; letter-spacing: 0.03em;
+}
+.sd-pill.run { background: #0284c733; color: #38bdf8; border: 1px solid #38bdf8; }
+.sd-pill.fast { background: #16a34a33; color: #4ade80; border: 1px solid #22c55e; }
+.sd-pill.sd { background: #b4530933; color: #fbbf24; border: 1px solid #f59e0b; }
+.sd-card-foot { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.sd-list .sd-card-foot { margin-left: auto; }
+.sd-card-btns { display: flex; gap: 0.4rem; align-items: center; }
+.btn-danger-sm { color: #f87171 !important; border-color: #7f1d1d !important; }
 
 #vdisplay:fullscreen { width: min(100vw, 100vh); height: min(100vw, 100vh); object-fit: contain; background: #05070c; }
 @media (max-width: 720px) {

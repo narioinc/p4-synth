@@ -930,14 +930,50 @@ webMidiBtn.onclick = async () => {
   }
 };
 
-/* Multi-Slot Synth Launcher & Wireless P4 OTA Dialog */
+/* Multi-Slot Synth Launcher (In-Flash Memory) & Full-Page microSD Library */
+const mainLayout = document.querySelector('main.layout') as HTMLElement;
+const pianoCard = document.querySelector('section.piano-card') as HTMLElement;
+const sdPage = document.getElementById('sd-page') as HTMLElement;
+const sdPageSub = document.getElementById('sd-page-sub')!;
+const sdStatus = document.getElementById('sd-status')!;
+const sdSearch = document.getElementById('sd-search') as HTMLInputElement;
+const sdViewGridBtn = document.getElementById('sd-view-grid')!;
+const sdViewListBtn = document.getElementById('sd-view-list')!;
 const slotsDialog = document.getElementById('slots-dialog') as HTMLDialogElement;
 const slotsList = document.getElementById('slots-list')!;
 const sdFwList = document.getElementById('sd-fw-list')!;
 const otaStatus = document.getElementById('ota-status')!;
 
+let sdViewMode: 'grid' | 'list' = (localStorage.getItem('p4_sd_view') === 'list') ? 'list' : 'grid';
+let sdLastData: { mounted?: boolean; has_sd_slot?: boolean; firmwares?: any[] } | null = null;
+
+function setSdViewMode(mode: 'grid' | 'list') {
+  sdViewMode = mode;
+  localStorage.setItem('p4_sd_view', mode);
+  sdFwList.className = mode === 'grid' ? 'sd-grid' : 'sd-list';
+  sdViewGridBtn.classList.toggle('active', mode === 'grid');
+  sdViewListBtn.classList.toggle('active', mode === 'list');
+}
+
+function showSdPage() {
+  if (slotsDialog.open) slotsDialog.close();
+  mainLayout.classList.add('hidden');
+  pianoCard.classList.add('hidden');
+  sdPage.classList.remove('hidden');
+  setSdViewMode(sdViewMode);
+  refreshSdFirmwares();
+}
+
+function hideSdPage() {
+  sdPage.classList.add('hidden');
+  mainLayout.classList.remove('hidden');
+  pianoCard.classList.remove('hidden');
+}
+
 function waitForRebootAndReload(label: string) {
-  otaStatus.textContent = `${label} — waiting for P4 reboot...`;
+  const msg = `${label} — waiting for P4 reboot...`;
+  otaStatus.textContent = msg;
+  sdStatus.textContent = msg;
   const started = Date.now();
   setTimeout(() => {
     const timer = setInterval(async () => {
@@ -953,6 +989,7 @@ function waitForRebootAndReload(label: string) {
           if (j.has_telem) {
             clearInterval(timer);
             otaStatus.textContent = 'New synth online — refreshing...';
+            sdStatus.textContent = 'New synth online — refreshing...';
             setTimeout(() => window.location.reload(), 300);
           }
         }
@@ -995,117 +1032,145 @@ async function refreshSlots() {
   }
 }
 
-async function refreshSdFirmwares() {
-  sdFwList.textContent = 'Scanning /sdcard/firmwares...';
-  try {
-    const r = await fetch('/api/sd/firmwares', { cache: 'no-store' });
-    const j = await r.json();
-    sdFwList.innerHTML = '';
-    if (!j.mounted) {
-      sdFwList.innerHTML = '<div class="muted" style="font-size:0.78rem">No microSD card detected in Slot 0.</div>';
-      return;
-    }
-    const list = j.firmwares || [];
-    if (list.length === 0) {
-      sdFwList.innerHTML = '<div class="muted" style="font-size:0.78rem">No ESP32-P4 .bin files in /sdcard/firmwares/</div>';
-      return;
-    }
-    if (!j.has_sd_slot) {
-      const warn = document.createElement('div');
-      warn.className = 'muted';
-      warn.style.cssText = 'font-size:0.74rem;color:#f59e0b;margin-bottom:0.35rem';
-      warn.textContent = 'Hidden sd_slot (ota_3) not found — flash updated partition table once over USB.';
-      sdFwList.appendChild(warn);
-    }
-    for (const fw of list) {
-      const row = document.createElement('div');
-      row.className = 'slot-row' + (fw.running ? ' active' : '');
-      const kb = Math.round((fw.size || 0) / 1024);
-      const badge = fw.running ? 'RUNNING' : (fw.cached >= 0 ? 'CACHED (Instant)' : `${kb} KB · sd_slot`);
-      const meta = document.createElement('div');
-      meta.className = 'slot-meta';
-      meta.innerHTML = `<b>${fw.name}</b><span>${fw.file} &middot; ${badge}</span>`;
-      row.appendChild(meta);
-      const actions = document.createElement('div');
-      actions.style.cssText = 'display:flex;gap:0.35rem;align-items:center';
-      if (!fw.running) {
-        const btn = document.createElement('button');
-        btn.className = 'btn-sm';
-        btn.textContent = fw.cached >= 0 ? 'Instant Boot' : 'Load & Boot';
-        btn.disabled = !j.has_sd_slot && fw.cached < 0;
-        btn.onclick = async () => {
-          btn.disabled = true;
-          btn.textContent = fw.cached >= 0 ? 'Booting...' : 'Staging...';
-          await fetch('/api/sd/boot', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ file: fw.file }),
-          });
-          waitForRebootAndReload(`Loading ${fw.name} from microSD`);
-        };
-        actions.appendChild(btn);
-      }
-      const delBtn = document.createElement('button');
-      delBtn.className = 'btn-sm';
-      delBtn.style.cssText = 'color:#f87171;border-color:#7f1d1d';
-      delBtn.textContent = 'Del';
-      delBtn.title = `Delete ${fw.file} from microSD`;
-      delBtn.onclick = async () => {
-        if (!window.confirm(`Delete ${fw.file} from /sdcard/firmwares/?`)) return;
-        delBtn.disabled = true;
-        delBtn.textContent = '...';
-        otaStatus.textContent = `Deleting ${fw.file} from microSD...`;
-        try {
-          const dr = await fetch('/api/sd/delete', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ file: fw.file }),
-          });
-          if (dr.ok) {
-            otaStatus.textContent = `Deleted ${fw.file}.`;
-            await refreshSdFirmwares();
-          } else {
-            otaStatus.textContent = `Delete failed: ${await dr.text()}`;
-            delBtn.disabled = false;
-            delBtn.textContent = 'Del';
-          }
-        } catch (e) {
-          otaStatus.textContent = `Delete error: ${e}`;
-          delBtn.disabled = false;
-          delBtn.textContent = 'Del';
-        }
+function renderSdFirmwares() {
+  const j = sdLastData;
+  sdFwList.innerHTML = '';
+  if (!j) return;
+  if (!j.mounted) {
+    sdFwList.innerHTML = '<div class="card muted" style="padding:1rem">No microSD card detected in Slot 0.</div>';
+    return;
+  }
+  const all = j.firmwares || [];
+  const q = (sdSearch.value || '').trim().toLowerCase();
+  const list = q ? all.filter((fw: any) =>
+    String(fw.name || '').toLowerCase().includes(q) || String(fw.file || '').toLowerCase().includes(q)
+  ) : all;
+
+  sdPageSub.textContent = `${all.length} firmware${all.length === 1 ? '' : 's'} in /sdcard/firmwares — hidden ping-pong sd_slot (ota_0..ota_2 untouched)`;
+
+  if (!j.has_sd_slot) {
+    sdStatus.textContent = 'Hidden sd_slot (ota_3/ota_4) not found — flash updated partition table once over USB.';
+  }
+  if (list.length === 0) {
+    sdFwList.innerHTML = `<div class="card muted" style="padding:1rem">${q ? 'No matching firmwares.' : 'No ESP32-P4 .bin files in /sdcard/firmwares/ yet. Upload one above!'}</div>`;
+    return;
+  }
+
+  for (const fw of list) {
+    const card = document.createElement('div');
+    card.className = 'sd-card' + (fw.running ? ' active' : '');
+    const kb = Math.round((fw.size || 0) / 1024);
+    const pillCls = fw.running ? 'run' : (fw.cached >= 0 ? 'fast' : 'sd');
+    const pillTxt = fw.running ? 'Running' : (fw.cached >= 0 ? 'Cached · Instant' : 'SD Slot');
+
+    const head = document.createElement('div');
+    head.className = 'sd-card-head';
+    head.innerHTML = `<div><div class="sd-card-name">${fw.name}</div><div class="sd-card-file">${fw.file} &middot; ${kb} KB</div></div><span class="sd-pill ${pillCls}">${pillTxt}</span>`;
+    card.appendChild(head);
+
+    const foot = document.createElement('div');
+    foot.className = 'sd-card-foot';
+    const ver = document.createElement('span');
+    ver.className = 'muted';
+    ver.style.fontSize = '0.7rem';
+    ver.textContent = fw.ver || '';
+    foot.appendChild(ver);
+
+    const btns = document.createElement('div');
+    btns.className = 'sd-card-btns';
+    if (!fw.running) {
+      const bootBtn = document.createElement('button');
+      bootBtn.className = 'btn-primary';
+      bootBtn.style.cssText = 'padding:0.3rem 0.65rem;font-size:0.76rem';
+      bootBtn.textContent = fw.cached >= 0 ? 'Instant Boot' : 'Load & Boot';
+      bootBtn.disabled = !j.has_sd_slot && fw.cached < 0;
+      bootBtn.onclick = async () => {
+        bootBtn.disabled = true;
+        bootBtn.textContent = fw.cached >= 0 ? 'Booting...' : 'Staging...';
+        await fetch('/api/sd/boot', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: fw.file }),
+        });
+        waitForRebootAndReload(`Loading ${fw.name} from microSD`);
       };
-      actions.appendChild(delBtn);
-      row.appendChild(actions);
-      sdFwList.appendChild(row);
+      btns.appendChild(bootBtn);
     }
-  } catch {
-    sdFwList.textContent = 'Could not scan microSD firmwares.';
+    const delBtn = document.createElement('button');
+    delBtn.className = 'btn-sm btn-danger-sm';
+    delBtn.textContent = 'Delete';
+    delBtn.title = `Delete ${fw.file} from microSD`;
+    delBtn.onclick = async () => {
+      if (!window.confirm(`Delete ${fw.file} from /sdcard/firmwares/?`)) return;
+      delBtn.disabled = true;
+      delBtn.textContent = '...';
+      sdStatus.textContent = `Deleting ${fw.file} from microSD...`;
+      try {
+        const dr = await fetch('/api/sd/delete', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ file: fw.file }),
+        });
+        if (dr.ok) {
+          sdStatus.textContent = `Deleted ${fw.file}.`;
+          await refreshSdFirmwares();
+        } else {
+          sdStatus.textContent = `Delete failed: ${await dr.text()}`;
+          delBtn.disabled = false;
+          delBtn.textContent = 'Delete';
+        }
+      } catch (e) {
+        sdStatus.textContent = `Delete error: ${e}`;
+        delBtn.disabled = false;
+        delBtn.textContent = 'Delete';
+      }
+    };
+    btns.appendChild(delBtn);
+    foot.appendChild(btns);
+    card.appendChild(foot);
+    sdFwList.appendChild(card);
   }
 }
 
-document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); refreshSdFirmwares(); };
-document.getElementById('sd-refresh')!.onclick = () => { refreshSdFirmwares(); };
+async function refreshSdFirmwares() {
+  sdFwList.innerHTML = '<div class="card muted" style="padding:1rem">Scanning /sdcard/firmwares...</div>';
+  try {
+    const r = await fetch('/api/sd/firmwares', { cache: 'no-store' });
+    sdLastData = await r.json();
+    renderSdFirmwares();
+  } catch {
+    sdFwList.innerHTML = '<div class="card muted" style="padding:1rem">Could not scan microSD firmwares.</div>';
+  }
+}
+
+document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); };
+document.getElementById('open-sd-page')!.onclick = () => showSdPage();
+document.getElementById('sd-back-btn')!.onclick = () => hideSdPage();
+document.getElementById('sd-open-flash')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); };
+document.getElementById('sd-refresh')!.onclick = () => refreshSdFirmwares();
+sdViewGridBtn.onclick = () => setSdViewMode('grid');
+sdViewListBtn.onclick = () => setSdViewMode('list');
+sdSearch.oninput = () => renderSdFirmwares();
 document.getElementById('sd-upload-btn')!.onclick = async () => {
   const fileInp = document.getElementById('sd-upload-file') as HTMLInputElement;
   const btn = document.getElementById('sd-upload-btn') as HTMLButtonElement;
   const file = fileInp.files?.[0];
-  if (!file) { otaStatus.textContent = 'Select a .bin file to upload to microSD.'; return; }
+  if (!file) { sdStatus.textContent = 'Select a .bin file to upload to microSD.'; return; }
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
   btn.disabled = true;
   btn.textContent = 'Uploading...';
-  otaStatus.textContent = `Uploading ${safeName} (${(file.size / 1024).toFixed(0)} KB) to /sdcard/firmwares/...`;
+  sdStatus.textContent = `Uploading ${safeName} (${(file.size / 1024).toFixed(0)} KB) to /sdcard/firmwares/...`;
   try {
     const res = await fetch(`/api/sd/upload?file=${encodeURIComponent(safeName)}`, {
       method: 'POST', body: file,
     });
     if (res.ok) {
-      otaStatus.textContent = `Saved ${safeName} to /sdcard/firmwares/!`;
+      sdStatus.textContent = `Saved ${safeName} to /sdcard/firmwares/!`;
       fileInp.value = '';
       await refreshSdFirmwares();
     } else {
-      otaStatus.textContent = `SD upload failed: ${await res.text()}`;
+      sdStatus.textContent = `SD upload failed: ${await res.text()}`;
     }
   } catch (e) {
-    otaStatus.textContent = `SD upload error: ${e}`;
+    sdStatus.textContent = `SD upload error: ${e}`;
   } finally {
     btn.disabled = false;
     btn.textContent = 'Upload to SD';

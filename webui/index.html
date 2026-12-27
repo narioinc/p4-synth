@@ -62,22 +62,50 @@
       <div id="piano" class="piano"></div>
     </section>
 
+    <section id="sd-page" class="sd-page hidden">
+      <div class="sd-page-hdr">
+        <div class="sd-page-title">
+          <button id="sd-back-btn" class="btn-sm">&larr; Back to Synth</button>
+          <div>
+            <h2>microSD Firmware Library</h2>
+            <span id="sd-page-sub" class="muted">/sdcard/firmwares &rarr; hidden ping-pong sd_slot (ota_0..ota_2 untouched)</span>
+          </div>
+        </div>
+        <div class="sd-page-actions">
+          <input id="sd-search" type="search" class="sd-search" placeholder="Filter firmwares..." />
+          <div class="view-toggle" role="group" aria-label="View mode">
+            <button id="sd-view-grid" class="btn-sm active" title="Grid view">Grid</button>
+            <button id="sd-view-list" class="btn-sm" title="List view">List</button>
+          </div>
+          <button id="sd-refresh" class="btn-sm">Refresh</button>
+          <button id="sd-open-flash" class="btn-sm">In-Flash Slots</button>
+        </div>
+      </div>
+
+      <div class="card sd-upload-bar">
+        <div class="sd-upload-info">
+          <b>Upload Firmware to microSD</b>
+          <span class="muted">Drop any ESP32-P4 <code>.bin</code> directly into <code>/sdcard/firmwares/</code></span>
+        </div>
+        <div class="sd-upload-controls">
+          <input id="sd-upload-file" type="file" accept=".bin" />
+          <button id="sd-upload-btn" class="btn-primary">Upload to SD</button>
+        </div>
+      </div>
+
+      <div id="sd-status" class="sd-status muted"></div>
+      <div id="sd-fw-list" class="sd-grid">Scanning /sdcard/firmwares...</div>
+    </section>
+
     <dialog id="slots-dialog" class="modal">
-      <h3>Synth Launcher &amp; Wireless P4 OTA</h3>
+      <div class="modal-hdr-row">
+        <h3>In-Flash Synths &amp; Wireless OTA</h3>
+        <button id="open-sd-page" class="btn-sm sd-nav-btn">microSD Library &rarr;</button>
+      </div>
       <div class="muted" style="font-size:0.75rem;margin-bottom:0.35rem">In-Flash OTA Slots (ota_0..ota_2 — Never Ejected)</div>
       <div id="slots-list" class="slots-list">Loading slots...</div>
       <hr style="border-color:#1e293b;margin:0.75rem 0" />
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem">
-        <span class="muted" style="font-size:0.75rem">microSD Firmwares (/sdcard/firmwares &rarr; hidden sd_slot)</span>
-        <button id="sd-refresh" class="btn-sm" style="padding:0.15rem 0.45rem;font-size:0.7rem">Refresh</button>
-      </div>
-      <div id="sd-fw-list" class="slots-list" style="max-height:170px;overflow-y:auto">Scanning microSD...</div>
-      <div style="display:flex;gap:0.45rem;align-items:center;margin-top:0.5rem">
-        <input id="sd-upload-file" type="file" accept=".bin" style="flex:1;font-size:0.75rem" />
-        <button id="sd-upload-btn" class="btn-sm">Upload to SD</button>
-      </div>
-      <hr style="border-color:#1e293b;margin:0.75rem 0" />
-      <label>Flash P4 .bin to Slot
+      <label>Flash P4 .bin to Memory Slot
         <select id="ota-slot">
           <option value="0">Slot 0 (ota_0)</option>
           <option value="1" selected>Slot 1 (ota_1)</option>
