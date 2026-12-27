@@ -6,6 +6,8 @@
 #define FM1_NCOL 11u
 #define FM1_NKEY 41u
 #define FM1_NENC 7u
+#define FM1_LED_PHASES 8u
+#define FM1_INPUT_HZ   500u
 #define FM1_INPUT_IDLE() ((void)0)
 
 static const int8_t FM1_KEYMAP[6][FM1_NCOL] = {
@@ -34,8 +36,12 @@ static uint8_t fm1_led_bg[FM1_NCOL];
 static uint8_t fm1_led_breath[FM1_NCOL];
 static uint8_t fm1_led_hi[FM1_NCOL];
 static uint8_t fm1_led_mid[FM1_NCOL];
+static uint8_t fm1_led_pwm[FM1_NCOL];
+static uint8_t fm1_led_dim_div = 1u;
 static volatile uint16_t fm1_led_bg_ns;
 static inline void fm1_led_dim_level(uint32_t lv) { (void)lv; }
+static inline uint32_t fm1_input_held(void) { return fm1_virt_buttons() | fm1_remote_btn; }
+static inline int fm1_jack_phones(void) { return 1; }
 
 static inline void fm1_input_init(void) { }
 static inline void fm1_input_scan(void)

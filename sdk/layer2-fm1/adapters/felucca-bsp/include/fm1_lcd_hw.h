@@ -10,6 +10,7 @@ static inline void fm1_lcd_baud(uint32_t div) { (void)div; }
 static inline void fm1_lcd_send_cmd(uint8_t c) { felucca_p4_lcd_cmd(c); }
 static inline void fm1_lcd_send_data(const void *p, uint32_t n) { felucca_p4_lcd_data(p, (size_t)n); }
 static inline void fm1_lcd_wait(void) { }
+static inline int  fm1_lcd_done(void) { return 1; }
 static inline void fm1_lcd_deselect(void) { }
 static inline void fm1_lcd_backlight(int on) { (void)on; }
 static inline void fm1_padled_send(const void *p, uint32_t n) { (void)p; (void)n; }

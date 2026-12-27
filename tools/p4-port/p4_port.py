@@ -134,6 +134,12 @@ def run_upstream_generators(repo_dir: pathlib.Path, gen_dir: pathlib.Path, gen_p
     """Dynamically execute upstream tools/build.py:generate() into out-of-tree gen_dir
     (zero upstream edits, zero hardcoded generator tables!). Falls back to known scripts."""
     build_py = repo_dir / "tools" / "build.py"
+    gen_env = os.environ.copy()
+    py_paths = [str(repo_dir / "tools"), str(repo_dir / "firmware" / "engines"), str(repo_dir)]
+    if gen_env.get("PYTHONPATH"):
+        py_paths.append(gen_env["PYTHONPATH"])
+    gen_env["PYTHONPATH"] = os.pathsep.join(py_paths)
+
     if build_py.exists() and not any(gen_dir.glob("*.h")):
         runner = (
             "import importlib.util, pathlib, sys\n"
@@ -148,12 +154,19 @@ def run_upstream_generators(repo_dir: pathlib.Path, gen_dir: pathlib.Path, gen_p
             "    sys.exit(0)\n"
             "sys.exit(2)\n"
         )
-        res = subprocess.run([gen_py, "-c", runner], cwd=str(repo_dir), check=False)
+        res = subprocess.run([gen_py, "-c", runner], cwd=str(repo_dir), env=gen_env, check=False)
         if res.returncode == 0 and any(gen_dir.glob("*.h")):
             print(f"p4-port v2: dynamically ran upstream tools/build.py:generate() -> {gen_dir}")
-            return
 
-    # Fallback for repos without tools/build.py:generate()
+    # Copy any headers generated into upstream build/gen or firmware/gen by build.py
+    for extra_gen in (repo_dir / "build" / "gen", repo_dir / "firmware" / "gen"):
+        if extra_gen.exists():
+            for hf in extra_gen.glob("*.h"):
+                dst = gen_dir / hf.name
+                if not dst.exists():
+                    shutil.copy2(hf, dst)
+
+    # Fallback / top-up for any missing generated headers (e.g. gen_tables.py -> felucca_tables.h)
     tools_dir = repo_dir / "tools"
     gen_cmds = [
         ("gen_font.py",       [str(gen_dir / "felucca_font.h")],    gen_dir / "felucca_font.h"),
@@ -167,7 +180,13 @@ def run_upstream_generators(repo_dir: pathlib.Path, gen_dir: pathlib.Path, gen_p
     for script_name, extra_args, sentinel in gen_cmds:
         sp = tools_dir / script_name
         if sp.exists() and not sentinel.exists():
-            subprocess.run([gen_py, str(sp), *extra_args], cwd=str(repo_dir), check=False)
+            subprocess.run([gen_py, str(sp), *extra_args], cwd=str(repo_dir), env=gen_env, check=False)
+            if not sentinel.exists():
+                subprocess.run([gen_py, str(sp)], cwd=str(repo_dir), env=gen_env, check=False)
+                for found in repo_dir.rglob(sentinel.name):
+                    if found != sentinel:
+                        shutil.copy2(found, sentinel)
+                        break
 
 
 def collect_sloop3_sources(repo_dir: pathlib.Path) -> list[pathlib.Path]:
@@ -303,12 +322,25 @@ def generate_felucca_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, app
         hal_link.unlink()
     hal_link.symlink_to(ROOT / "sdk" / "layer2-fm1" / "adapters" / "felucca-bsp" / "include")
 
-    # Auto-discover unity entry .c file in firmware/src/ (felucca.c, main.c, or whichever defines fm1_main)
+    # Auto-discover unity entry .c file in firmware/src/:
+    # 1. Prefer a unity wrapper that #includes "main.c" (e.g. tonitor.c, felucca.c)
     unit_src = None
-    for cand in ("felucca.c", "main.c"):
-        if (src_link / cand).exists():
-            unit_src = src_link / cand
-            break
+    for cf in sorted(src_link.glob("*.c")):
+        if cf.name == "main.c":
+            continue
+        try:
+            txt = cf.read_text(encoding="utf-8", errors="ignore")
+            if re.search(r'#\s*include\s*"main\.c"', txt):
+                unit_src = cf
+                break
+        except OSError:
+            continue
+    # 2. Otherwise prefer felucca.c / main.c / whichever defines fm1_main()
+    if unit_src is None:
+        for cand in ("felucca.c", "main.c"):
+            if (src_link / cand).exists():
+                unit_src = src_link / cand
+                break
     if unit_src is None:
         for cf in sorted(src_link.glob("*.c")):
             try:
@@ -377,11 +409,33 @@ void fm1_p4_run(void)
         extra_bss=[".lowram", ".lowbuf", ".pool"],
     )
 
+    # Discover any separate engine .c translation units (e.g. firmware/src/engine/engine.c)
+    # that are NOT #included by the unity file
+    extra_felucca_srcs = []
+    unit_txt = ""
+    try:
+        for cf in (repo_dir / "firmware" / "src").rglob("*.c"):
+            if cf.parent == (repo_dir / "firmware" / "src") or cf.parent.name == "app":
+                unit_txt += cf.read_text(encoding="utf-8", errors="ignore") + "\n"
+    except OSError:
+        pass
+    for eng_dir in (repo_dir / "firmware" / "src" / "engine", repo_dir / "firmware" / "engine"):
+        if eng_dir.exists():
+            for ef in sorted(eng_dir.glob("*.c")):
+                if ef.name not in unit_txt:
+                    extra_felucca_srcs.append(ef)
+
+    felucca_srcs = [
+        '        "p4_port_entry.c"',
+        '        "felucca_p4_wrap.c"',
+        f'        "{ROOT / "sdk" / "layer2-fm1" / "adapters" / "felucca-bsp" / "felucca_bsp_p4.c"}"',
+        *[f'        "{s}"' for s in extra_felucca_srcs],
+    ]
+    felucca_props_files = ['"felucca_p4_wrap.c"'] + [f'"{s}"' for s in extra_felucca_srcs]
+
     (main_dir / "CMakeLists.txt").write_text(f"""idf_component_register(
     SRCS
-        "p4_port_entry.c"
-        "felucca_p4_wrap.c"
-        "{ROOT / 'sdk' / 'layer2-fm1' / 'adapters' / 'felucca-bsp' / 'felucca_bsp_p4.c'}"
+{chr(10).join(felucca_srcs)}
     INCLUDE_DIRS
         "."
         "{ROOT / 'sdk' / 'layer2-fm1' / 'adapters' / 'felucca-bsp'}"
@@ -396,7 +450,7 @@ void fm1_p4_run(void)
 )
 
 set_source_files_properties(
-    "felucca_p4_wrap.c"
+    {' '.join(felucca_props_files)}
     PROPERTIES COMPILE_OPTIONS "-DFELUCCA_CPU1=0;-DFELUCCA_DUAL_CORE=0;-DFELUCCA_HOTRAM=0;-DFELUCCA_OTA=0;-DFELUCCA_UAC=0;-DFELUCCA_UART=0;-DFELUCCA_CDC=0;-Wno-error;-w"
 )
 """, encoding="utf-8")
@@ -433,12 +487,19 @@ def generate_fm1_base_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, ap
         subprocess.run([py_bin, str(base_dir / "tools" / "build.py"), str(app_dir), "--host"],
                        cwd=str(repo_dir), check=False)
 
-    # Collect optional o2 C files listed in app/fm1.toml (e.g. ["engine.c", "dsp/..."])
+    # Collect optional o2 C/C++ files listed in app/fm1.toml (supports globs like "../core/*.c"!)
     o2_srcs = []
     for rel in conf.get("o2", []):
-        p = app_dir / rel
-        if p.exists():
-            o2_srcs.append(p)
+        pattern = str((app_dir / rel).resolve())
+        matches = sorted(glob.glob(pattern))
+        for m in matches:
+            mp = pathlib.Path(m)
+            if mp.is_file() and mp not in o2_srcs:
+                o2_srcs.append(mp)
+        if not matches:
+            p = (app_dir / rel).resolve()
+            if p.is_file() and p not in o2_srcs:
+                o2_srcs.append(p)
 
     extra_incs = [str(app_dir / d) for d in conf.get("include", []) if (app_dir / d).exists()]
     inc_dirs = [
@@ -551,17 +612,25 @@ void app_main(void)
     src_lines = ['        "fm1_base_p4_wrap.c"'] + [f'        "{s}"' for s in o2_srcs]
     inc_lines = [f'        "{d}"' for d in inc_dirs]
 
-    # Place all fm1-base simulator + app .bss in 32 MB PSRAM so internal DMA SRAM stays wide open!
-    (main_dir / "p4_fm1_base.lf").write_text(
-        "[scheme:p4_fm1_base_extram]\n"
-        "entries:\n"
-        "    bss -> extern_ram\n\n"
-        "[mapping:p4_fm1_base_bss]\n"
-        "archive: libmain.a\n"
-        "entries:\n"
-        "    * (p4_fm1_base_extram)\n",
-        encoding="utf-8",
-    )
+    # Place all fm1-base simulator + app .bss AND any custom JieLi sections (.pool, .lowram, etc.) in 32 MB PSRAM!
+    text_secs, bss_secs = discover_custom_sections([repo_dir / "app", repo_dir / "core", repo_dir / "base"])
+    bss_set = sorted(set(bss_secs) | {".pool", ".lowram", ".lowbuf", ".ramx"})
+    lf_lines = []
+    scheme_entries = ["    bss -> extern_ram"]
+    if text_secs:
+        lf_lines.append("[sections:fm1b_auto_text]\nentries:")
+        lf_lines.extend(f"    {s}+" for s in text_secs)
+        lf_lines.append("")
+        scheme_entries.append("    fm1b_auto_text -> flash_text")
+    if bss_set:
+        lf_lines.append("[sections:fm1b_auto_bss]\nentries:")
+        lf_lines.extend(f"    {s}+" for s in bss_set)
+        lf_lines.append("")
+        scheme_entries.append("    fm1b_auto_bss -> extern_ram")
+    lf_lines.append("[scheme:p4_fm1_base_extram]\nentries:")
+    lf_lines.extend(scheme_entries)
+    lf_lines.append("\n[mapping:p4_fm1_base_bss]\narchive: libmain.a\nentries:\n    * (p4_fm1_base_extram)\n")
+    (main_dir / "p4_fm1_base.lf").write_text("\n".join(lf_lines), encoding="utf-8")
 
     flags = ["-DPLAT_HOST=1", "-DPLAT_WEB=1", "-DFM1B_BUILD=1u", "-Wno-error", "-w"]
     if conf.get("app_end"):
@@ -570,6 +639,19 @@ void app_main(void)
         flags.append("-DFM1B_RES=1")
     if conf.get("ble"):
         flags.append("-DFM1B_BLE=0")
+    for cf in conf.get("o2_cflags", []):
+        if isinstance(cf, str) and cf.startswith("-D"):
+            flags.append(cf)
+
+    c_srcs = ['"fm1_base_p4_wrap.c"'] + [f'"{s}"' for s in o2_srcs if s.suffix.lower() == ".c"]
+    cpp_srcs = [f'"{s}"' for s in o2_srcs if s.suffix.lower() in (".cpp", ".cc", ".cxx")]
+    cpp_prop = ""
+    if cpp_srcs:
+        cpp_flags = [*flags, "-fpermissive"]
+        cpp_prop = (
+            f"\nset_source_files_properties(\n    {' '.join(cpp_srcs)}\n"
+            f"    PROPERTIES COMPILE_OPTIONS \"{';'.join(cpp_flags)}\"\n)\n"
+        )
 
     (main_dir / "CMakeLists.txt").write_text(f"""idf_component_register(
     SRCS
@@ -584,10 +666,10 @@ void app_main(void)
 )
 
 set_source_files_properties(
-    "fm1_base_p4_wrap.c" {' '.join(f'"{s}"' for s in o2_srcs)}
+    {' '.join(c_srcs)}
     PROPERTIES COMPILE_OPTIONS "{';'.join(flags)}"
 )
-""", encoding="utf-8")
+{cpp_prop}""", encoding="utf-8")
 
 
 def generate_fm1_open_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, app_name: str) -> None:
@@ -688,6 +770,12 @@ def resolve_wasm_for_firmware(fw_id: str, wasm_arg: str | None) -> pathlib.Path 
     if not match or not match.get("file"):
         return None
 
+    # Reject desktop/VIBE-host WASM builds that demand more linear memory than P4's 32 MB PSRAM
+    mem_mb = int(match.get("memory_mb") or 0)
+    if mem_mb > 20:
+        print(f"p4-port L3: skipping '{fw_id}' — WASM requires {mem_mb} MB linear memory (exceeds ESP32-P4 20 MB PSRAM budget)")
+        return None
+
     url = PLAY_BASE_URL + str(match["file"]).lstrip("/")
     dst = wasm_dir / f"{fw_id}.wasm"
     if not dst.exists():
@@ -698,27 +786,109 @@ def resolve_wasm_for_firmware(fw_id: str, wasm_arg: str | None) -> pathlib.Path 
     return dst
 
 
+def _read_leb128(buf: bytes, pos: int) -> tuple[int, int]:
+    res, shift = 0, 0
+    while True:
+        b = buf[pos]
+        pos += 1
+        res |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return res, pos
+        shift += 7
+
+
+def _write_leb128(val: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = val & 0x7F
+        val >>= 7
+        if val:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def patch_wasm_for_p4(wasm_bytes: bytes, max_psram_mb: int = 20) -> tuple[bytes, int, int]:
+    """Patch Section 5 (Memory) max_pages so WAMR shared-memory allocation fits in ESP32-P4 32 MB PSRAM.
+    Returns (patched_bytes, init_kb, capped_max_kb). Raises ValueError if init_kb > max_psram_mb * 1024."""
+    if len(wasm_bytes) < 8 or wasm_bytes[:4] != b"\x00asm":
+        return wasm_bytes, 0, 0
+
+    out = bytearray(wasm_bytes[:8])
+    pos = 8
+    init_kb = 0
+    max_kb = 0
+    max_pages_cap = max_psram_mb * 16  # 16 pages = 1 MB (64 KB/page)
+
+    while pos < len(wasm_bytes):
+        sid = wasm_bytes[pos]
+        pos += 1
+        slen, pos = _read_leb128(wasm_bytes, pos)
+        sec_data = wasm_bytes[pos:pos + slen]
+        pos += slen
+
+        if sid == 5 and len(sec_data) >= 3:
+            cnt, j = _read_leb128(sec_data, 0)
+            if cnt == 1:
+                flags = sec_data[j]
+                j += 1
+                init_p, j = _read_leb128(sec_data, j)
+                has_max = bool(flags & 0x01)
+                max_p = _read_leb128(sec_data, j)[0] if has_max else init_p
+                init_kb = init_p * 64
+                if init_p > max_pages_cap:
+                    raise ValueError(
+                        f"WASM requires {init_kb // 1024} MB initial linear memory (exceeds {max_psram_mb} MB PSRAM limit)"
+                    )
+                if has_max:
+                    # Give +2 MB headroom above init_pages, capped at max_psram_mb
+                    new_max = min(max_p, max_pages_cap, max(init_p + 32, init_p))
+                    max_kb = new_max * 64
+                    new_sec = bytearray()
+                    new_sec.extend(_write_leb128(1))
+                    new_sec.append(flags)
+                    new_sec.extend(_write_leb128(init_p))
+                    new_sec.extend(_write_leb128(new_max))
+                    sec_data = bytes(new_sec)
+                else:
+                    max_kb = init_kb
+
+        out.append(sid)
+        out.extend(_write_leb128(len(sec_data)))
+        out.extend(sec_data)
+
+    return bytes(out), init_kb, max_kb
+
+
 def generate_wasm_vibe_project(wasm_path: pathlib.Path, proj_dir: pathlib.Path, app_name: str) -> None:
     """Level 3 Universal Catch-All: embeds .wasm (or wamrc AOT .aot) in a WAMR ESP32-P4 host."""
     main_dir = proj_dir / "main"
     main_dir.mkdir(parents=True, exist_ok=True)
 
     embed_dst = main_dir / "module.wasm"
+    raw_wasm = wasm_path.read_bytes()
+    patched_wasm, init_kb, max_kb = patch_wasm_for_p4(raw_wasm, max_psram_mb=20)
+    print(f"p4-port L3: WASM linear memory init={init_kb} KB, max_capped={max_kb} KB (fits 32 MB PSRAM)")
+
     wamrc = shutil.which("wamrc")
     if wamrc and wasm_path.suffix == ".wasm":
+        patched_tmp = main_dir / "module_patched.wasm"
+        patched_tmp.write_bytes(patched_wasm)
         aot_tmp = main_dir / "module.aot"
         res = subprocess.run([
             wamrc, "--target=riscv32", "--cpu=generic-rv32",
-            "--cpu-features=+m,+a,+f,+c", "-o", str(aot_tmp), str(wasm_path),
+            "--cpu-features=+m,+a,+f,+c", "-o", str(aot_tmp), str(patched_tmp),
         ], capture_output=True, text=True)
+        patched_tmp.unlink(missing_ok=True)
         if res.returncode == 0 and aot_tmp.exists():
             shutil.move(str(aot_tmp), str(embed_dst))
             print(f"p4-port L3: AOT-compiled {wasm_path.name} -> native RV32IMAFC ({embed_dst.stat().st_size // 1024} KB)")
         else:
-            shutil.copy2(wasm_path, embed_dst)
+            embed_dst.write_bytes(patched_wasm)
             print(f"p4-port L3: wamrc AOT failed, falling back to WAMR Fast Interpreter ({embed_dst.stat().st_size // 1024} KB)")
     else:
-        shutil.copy2(wasm_path, embed_dst)
+        embed_dst.write_bytes(patched_wasm)
         print(f"p4-port L3: embedding {wasm_path.name} for WAMR Fast Interpreter ({embed_dst.stat().st_size // 1024} KB)")
 
     (proj_dir / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 3.16)
@@ -736,9 +906,12 @@ project(p4_port_{app_name.replace('-', '_')})
     wamr_cfg = (
         "\n# Level 3 Universal WAMR Runtime (ESP32-P4 RISC-V)\n"
         "CONFIG_WAMR_ENABLE_INTERP=y\n"
-        "CONFIG_WAMR_INTERP_FAST=y\n"
+        "CONFIG_WAMR_INTERP_CLASSIC=y\n"
+        "# CONFIG_WAMR_INTERP_FAST is not set\n"
         "CONFIG_WAMR_ENABLE_AOT=y\n"
         "CONFIG_WAMR_ENABLE_LIBC_BUILTIN=y\n"
+        "CONFIG_WAMR_ENABLE_SHARED_MEMORY=y\n"
+        "CONFIG_WAMR_ENABLE_REF_TYPES=y\n"
         "# CONFIG_WAMR_ENABLE_LIBC_WASI is not set\n"
         "# CONFIG_WAMR_ENABLE_LIB_PTHREAD is not set\n"
         "# CONFIG_WAMR_ENABLE_APP_FRAMEWORK is not set\n"
@@ -773,6 +946,10 @@ target_compile_options(${{wamr_lib}} PRIVATE -include "{compat_h}" -Wno-error)
 
 
 def run_idf_build(proj_dir: pathlib.Path, flash_port: str | None) -> int:
+    # Wipe incomplete build/ directory if build.ninja is missing (prevents ninja crash after aborted CMake)
+    bdir = proj_dir / "build"
+    if bdir.exists() and not (bdir / "build.ninja").exists():
+        shutil.rmtree(bdir, ignore_errors=True)
     activate = find_idf_activate_script()
     prefix = f"source '{activate}' >/dev/null && " if activate else ""
     idf_action = f"-p {flash_port} flash" if flash_port else "build"
@@ -798,7 +975,7 @@ def main() -> int:
     p_build.add_argument("--adapter", choices=["auto", "fm1-base", "felucca-bsp", "sloop3-hal", "fm1-open", "wasm-vibe"], default="auto")
     p_build.add_argument("--fw-id", default="", help="Firmware Hub ID (used for Level 3 WASM catch-all lookup)")
     p_build.add_argument("--wasm", default=None, help="Explicit .wasm/.aot path or URL for Level 3")
-    p_build.add_argument("--no-wasm-fallback", action="store_true", help="Disable Level 3 WAMR catch-all fallback")
+    p_build.add_argument("--allow-wasm", action="store_true", help="Enable experimental Level 3 WAMR catch-all fallback (off by default)")
     p_build.add_argument("--flash", "-p", default=None, help="Optional serial port to flash immediately (e.g. /dev/ttyACM0)")
 
     args = parser.parse_args()
@@ -841,8 +1018,8 @@ def main() -> int:
                 generate_fm1_open_project(repo_dir, proj_dir, app_name)
             rc = run_idf_build(proj_dir, args.flash)
 
-        # Tier 3 (Level 3: Universal WAMR Catch-All) if explicitly selected OR if L2/L1 failed/unknown
-        if rc != 0 and (adapter == "wasm-vibe" or (args.adapter == "auto" and not args.no_wasm_fallback)):
+        # Tier 3 (Level 3: Experimental WAMR Catch-All) ONLY when explicitly requested via --allow-wasm or --adapter wasm-vibe
+        if rc != 0 and (adapter == "wasm-vibe" or (args.adapter == "auto" and args.allow_wasm)):
             fw_key = args.fw_id or app_name
             wasm_file = repo_dir if is_direct_wasm else resolve_wasm_for_firmware(fw_key, args.wasm)
             if wasm_file:

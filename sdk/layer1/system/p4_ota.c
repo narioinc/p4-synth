@@ -18,6 +18,65 @@ static const esp_partition_t  *s_ota_part   = NULL;
 static bool                    s_ota_active = false;
 static uint32_t                s_ota_written = 0;
 static bool                    s_ota_inited = false;
+static volatile bool           s_rollback_requested = false;
+
+/* Delayed health-gate task: only confirms a newly booted OTA/SD firmware after it
+ * survives 12 seconds cleanly. If the firmware crashes, panics, trips WDT, or calls
+ * p4_ota_rollback_now() before then, the ESP-IDF bootloader automatically reverts
+ * to the last known working firmware slot. */
+static void p4_ota_verify_task(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 120; i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        if (s_rollback_requested) {
+            vTaskDelete(NULL);
+            return;
+        }
+    }
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_err_t verr = esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGI(TAG, "Health gate passed (12s) -> confirmed '%s' (%s)",
+                 running->label, esp_err_to_name(verr));
+    }
+    vTaskDelete(NULL);
+}
+
+void p4_ota_rollback_now(const char *reason)
+{
+    s_rollback_requested = true;
+    ESP_LOGE(TAG, "Rolling back failing firmware (%s)...", reason ? reason : "fatal error");
+    p4_display_prepare_reboot();
+    vTaskDelay(pdMS_TO_TICKS(100));
+
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    if (running && esp_ota_get_state_partition(running, &state) == ESP_OK &&
+        state == ESP_OTA_IMG_PENDING_VERIFY) {
+        ESP_LOGW(TAG, "Marking '%s' INVALID -> ESP-IDF automatic rollback to last working slot",
+                 running->label);
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+
+    /* Fallback if image was already confirmed earlier: boot first valid in-flash ota_0..ota_2 */
+    for (uint8_t i = 0; i < P4_OTA_MAX_SLOTS; i++) {
+        esp_partition_subtype_t sub = (esp_partition_subtype_t)(ESP_PARTITION_SUBTYPE_APP_OTA_0 + i);
+        const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_APP, sub, NULL);
+        if (!p || (running && p->address == running->address)) continue;
+        esp_app_desc_t desc;
+        if (esp_ota_get_partition_description(p, &desc) == ESP_OK &&
+            desc.magic_word == ESP_APP_DESC_MAGIC_WORD) {
+            ESP_LOGW(TAG, "Fallback boot -> '%s' (%s)", p->label, desc.project_name);
+            if (esp_ota_set_boot_partition(p) == ESP_OK) {
+                esp_restart();
+            }
+        }
+    }
+    esp_restart();
+}
 
 esp_err_t p4_ota_init(void)
 {
@@ -28,9 +87,9 @@ esp_err_t p4_ota_init(void)
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     if (running && esp_ota_get_state_partition(running, &state) == ESP_OK) {
         if (state == ESP_OTA_IMG_PENDING_VERIFY) {
-            esp_err_t verr = esp_ota_mark_app_valid_cancel_rollback();
-            ESP_LOGI(TAG, "Confirmed OTA boot image in '%s' (cancel rollback: %s)",
-                     running->label, esp_err_to_name(verr));
+            ESP_LOGW(TAG, "Booting unconfirmed image in '%s' — 12s rollback safety window active",
+                     running->label);
+            xTaskCreatePinnedToCore(p4_ota_verify_task, "p4_ota_vfy", 2560, NULL, 1, NULL, 0);
         }
     }
 

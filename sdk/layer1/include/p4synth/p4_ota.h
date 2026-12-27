@@ -59,6 +59,13 @@ esp_err_t p4_ota_switch_slot(uint8_t slot_idx);
 void p4_ota_reboot(void);
 
 /**
+ * @brief Immediately roll back a failing firmware to the last known working OTA slot
+ *        (via esp_ota_mark_app_invalid_rollback_and_reboot() if PENDING_VERIFY, else
+ *        falls back to the first valid in-flash slot ota_0..ota_2) and reboot cleanly.
+ */
+void p4_ota_rollback_now(const char *reason);
+
+/**
  * @brief Streaming wireless OTA API (called by p4_sdio_link when receiving P4 .bin over SDIO).
  */
 esp_err_t p4_ota_begin(uint8_t slot_idx, uint32_t total_size);

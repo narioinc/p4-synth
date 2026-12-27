@@ -27,6 +27,15 @@ static inline void fm1_mc_bar_set(void) { fm1_mc_bar.magic = FM1_MC_BAR_MAGIC; f
 static inline void fm1_mc_hold(void) { fm1_mc_on = 0; }
 static inline void fm1_mc_park(void) { }
 static inline int fm1_mc_start(void) { fm1_mc_on = 0; return 0; }
+static inline int fm1_multicore_start(void) { fm1_mc_on = 0; return 0; }
 static inline int fm1_mc_run(void (*fn)(uint32_t), uint32_t arg) { (void)fn; (void)arg; return 0; }
 static inline int fm1_mc_done(uint32_t j) { (void)j; return 1; }
 static inline int fm1_mc_wait(void) { return 0; }
+
+/* Single-core fallback stubs for Felucca/Tonitor audio_worker when FELUCCA_DUAL_CORE=0 */
+#if defined(FELUCCA_DUAL_CORE) && (FELUCCA_DUAL_CORE == 0)
+static int audio_worker_online = 0;
+#define audio_worker_check(...)  ((void)0)
+#define audio_worker_submit(...) (0)
+#define audio_worker_join(...)   (0)
+#endif
