@@ -64,7 +64,14 @@
 
     <dialog id="slots-dialog" class="modal">
       <h3>Synth Launcher &amp; Wireless P4 OTA</h3>
+      <div class="muted" style="font-size:0.75rem;margin-bottom:0.35rem">In-Flash OTA Slots (ota_0..ota_2 — Never Ejected)</div>
       <div id="slots-list" class="slots-list">Loading slots...</div>
+      <hr style="border-color:#1e293b;margin:0.75rem 0" />
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.35rem">
+        <span class="muted" style="font-size:0.75rem">microSD Firmwares (/sdcard/firmwares &rarr; hidden sd_slot)</span>
+        <button id="sd-refresh" class="btn-sm" style="padding:0.15rem 0.45rem;font-size:0.7rem">Refresh</button>
+      </div>
+      <div id="sd-fw-list" class="slots-list" style="max-height:170px;overflow-y:auto">Scanning microSD...</div>
       <hr style="border-color:#1e293b;margin:0.75rem 0" />
       <label>Flash P4 .bin to Slot
         <select id="ota-slot">

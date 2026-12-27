@@ -55,6 +55,9 @@ static char s_leds_json[512];
 static size_t s_leds_len = 0;
 static char s_slots_json[512] = "{\"slots\":[]}";
 static size_t s_slots_len = 12;
+static char s_sd_fw_json[3584] = "{\"mounted\":false,\"has_sd_slot\":false,\"firmwares\":[]}";
+static size_t s_sd_fw_len = 53;
+static SemaphoreHandle_t s_sd_fw_sem = NULL;
 static SemaphoreHandle_t s_p4_ota_ack_sem = NULL;
 static volatile uint16_t s_p4_ota_ack_seq = 0;
 static volatile int16_t  s_p4_ota_ack_status = 0;
@@ -312,6 +315,11 @@ static void sdio_slave_rx_task(void *arg)
                     memcpy(s_slots_json, payload, hdr->len);
                     s_slots_json[hdr->len] = '\0';
                     s_slots_len = hdr->len;
+                } else if (hdr->type == P4_LINK_MSG_SD_FW_LIST && hdr->len > 0 && hdr->len < sizeof(s_sd_fw_json)) {
+                    memcpy(s_sd_fw_json, payload, hdr->len);
+                    s_sd_fw_json[hdr->len] = '\0';
+                    s_sd_fw_len = hdr->len;
+                    if (s_sd_fw_sem) xSemaphoreGive(s_sd_fw_sem);
                 } else if (hdr->type == P4_LINK_MSG_P4_OTA_ACK && hdr->len >= sizeof(p4_link_ota_ack_t)) {
                     p4_link_ota_ack_t ack;
                     memcpy(&ack, payload, sizeof(ack));
@@ -732,6 +740,50 @@ static esp_err_t reboot_p4_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+static esp_err_t sd_fw_get_handler(httpd_req_t *req)
+{
+    if (!s_sd_fw_sem) s_sd_fw_sem = xSemaphoreCreateBinary();
+    xSemaphoreTake(s_sd_fw_sem, 0);
+    sdio_send_frame(P4_LINK_MSG_SD_FW_REQ, NULL, 0);
+    xSemaphoreTake(s_sd_fw_sem, pdMS_TO_TICKS(600));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, s_sd_fw_json, (ssize_t)s_sd_fw_len);
+    return ESP_OK;
+}
+
+static esp_err_t sd_fw_boot_post_handler(httpd_req_t *req)
+{
+    char body[128] = {0};
+    int len = req->content_len < (int)sizeof(body) - 1 ? req->content_len : (int)sizeof(body) - 1;
+    if (len <= 0 || httpd_req_recv(req, body, len) <= 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing file");
+        return ESP_FAIL;
+    }
+    char fname[48] = {0};
+    const char *p = strstr(body, "\"file\"");
+    if (p) {
+        p = strchr(p + 6, '"');
+        if (p) {
+            p++;
+            const char *end = strchr(p, '"');
+            if (end && end > p) {
+                size_t flen = (size_t)(end - p);
+                if (flen >= sizeof(fname)) flen = sizeof(fname) - 1;
+                memcpy(fname, p, flen);
+                fname[flen] = '\0';
+            }
+        }
+    }
+    if (fname[0] == '\0' || strstr(fname, "..") || strchr(fname, '/')) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid firmware filename");
+        return ESP_FAIL;
+    }
+    sdio_send_frame(P4_LINK_MSG_SD_FW_BOOT, fname, (uint16_t)strlen(fname));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"loading\":true}", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
+}
+
 #define P4_OTA_CHUNK_SIZE 3840 /* Fits inside 4096-byte SDIO DMA buffer (~2x fewer roundtrips) */
 
 static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
@@ -900,7 +952,7 @@ static void start_http_server(void)
         s_ws_tx_mux = xSemaphoreCreateMutex();
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 12;
+    cfg.max_uri_handlers = 16;
     cfg.stack_size = 6144;
     ESP_ERROR_CHECK(httpd_start(&s_httpd, &cfg));
 
@@ -913,6 +965,8 @@ static void start_http_server(void)
     static const httpd_uri_t u_sw     = { .uri = "/api/slots/switch", .method = HTTP_POST, .handler = slots_switch_post_handler };
     static const httpd_uri_t u_reboot = { .uri = "/api/reboot",       .method = HTTP_POST, .handler = reboot_p4_post_handler };
     static const httpd_uri_t u_otap4  = { .uri = "/api/ota/p4",       .method = HTTP_POST, .handler = ota_p4_post_handler };
+    static const httpd_uri_t u_sdfw   = { .uri = "/api/sd/firmwares", .method = HTTP_GET,  .handler = sd_fw_get_handler };
+    static const httpd_uri_t u_sdboot = { .uri = "/api/sd/boot",      .method = HTTP_POST, .handler = sd_fw_boot_post_handler };
 
     httpd_register_uri_handler(s_httpd, &u_idx);
     httpd_register_uri_handler(s_httpd, &u_stat);
@@ -923,6 +977,8 @@ static void start_http_server(void)
     httpd_register_uri_handler(s_httpd, &u_sw);
     httpd_register_uri_handler(s_httpd, &u_reboot);
     httpd_register_uri_handler(s_httpd, &u_otap4);
+    httpd_register_uri_handler(s_httpd, &u_sdfw);
+    httpd_register_uri_handler(s_httpd, &u_sdboot);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
     xTaskCreate(udp_net_midi_task, "udp_midi", 3072, NULL, 5, NULL);
 }

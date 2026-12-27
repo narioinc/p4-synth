@@ -58,6 +58,7 @@ idf_component_register(
         "storage/p4_recorder.c"
         "storage/p4_patch_io.c"
         "system/p4_ota.c"
+        "system/p4_ota_sd.c"
         "system/p4_profiler.c"
     INCLUDE_DIRS
         "include"
@@ -78,6 +79,7 @@ idf_component_register(
         sdmmc
         fatfs
         app_update
+        nvs_flash
         esp_timer
         esp_hal_usb
         esp_hw_support

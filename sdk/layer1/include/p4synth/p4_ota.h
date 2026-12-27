@@ -67,6 +67,54 @@ esp_err_t p4_ota_end(bool set_boot_and_reboot);
 void      p4_ota_abort(void);
 bool      p4_ota_is_active(void);
 
+/* ============================================================================
+ * microSD Card Firmware Loader (Hidden 4th Flash Partition: sd_slot / ota_3)
+ * ============================================================================ */
+
+#define P4_OTA_SD_DIR      "/sdcard/firmwares"
+#define P4_OTA_SD_MAX_BINS 24
+
+typedef struct {
+    char     filename[48];   /*!< Filename inside /sdcard/firmwares (e.g. "p4_mars8.bin") */
+    char     app_name[36];   /*!< ESP app project_name from esp_app_desc_t */
+    char     version[36];    /*!< App version string */
+    uint32_t size_bytes;     /*!< File size on SD card in bytes */
+    int8_t   cached_slot;    /*!< 0..2 if in ota_0..ota_2, 3 if in sd_slot (ota_3), else -1 */
+    bool     running;        /*!< True if this exact SHA-256 image is currently executing */
+} p4_ota_sd_entry_t;
+
+typedef void (*p4_ota_sd_progress_cb_t)(uint32_t bytes_done, uint32_t total_bytes, void *ctx);
+
+/**
+ * @brief Returns true if the hidden 4th partition (sd_slot / ota_3) exists in flash.
+ */
+bool p4_ota_sd_has_hidden_slot(void);
+
+/**
+ * @brief Scan /sdcard/firmwares for .bin files (reads 288-byte ESP32-P4 header per file).
+ * @return Number of valid ESP32-P4 firmware images found.
+ */
+size_t p4_ota_sd_list(p4_ota_sd_entry_t *out_entries, size_t max_entries);
+
+/**
+ * @brief Serialize /sdcard/firmwares .bin list into compact JSON for Web UI.
+ */
+size_t p4_ota_sd_serialize_json(char *out_buf, size_t out_size);
+
+/**
+ * @brief Load and boot a firmware from /sdcard/firmwares/<filename> using the
+ *        dedicated hidden sd_slot (ota_3) without ejecting ota_0..ota_2.
+ *        Uses SHA-256 cache-hit fast boot if already resident in flash, and
+ *        automatic NVS trampoline when switching directly from sd_slot -> sd_slot.
+ */
+esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_cb, void *ctx);
+
+/**
+ * @brief Internal early-boot hook called by p4_ota_init() to complete a pending
+ *        sd_slot -> sd_slot NVS trampoline switch before audio/UI starts.
+ */
+void p4_ota_sd_check_trampoline(void);
+
 #ifdef __cplusplus
 }
 #endif

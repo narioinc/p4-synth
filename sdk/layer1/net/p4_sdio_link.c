@@ -489,6 +489,16 @@ static esp_err_t init_sdio_host_once(void)
     return ESP_OK;
 }
 
+static volatile bool s_send_sd_fw = false;
+static char s_sd_boot_file[48] = {0};
+
+static void sd_fw_boot_worker(void *arg)
+{
+    (void)arg;
+    p4_ota_sd_boot(s_sd_boot_file, NULL, NULL);
+    vTaskDelete(NULL);
+}
+
 static void handle_rx_packet(const uint8_t *buf, size_t len)
 {
     if (len < sizeof(p4_link_hdr_t)) return;
@@ -590,6 +600,13 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         }
         p4_link_ota_ack_t ack = { .seq = oh.seq, .status = (err == ESP_OK) ? 0 : -1 };
         sdio_send_packet(P4_LINK_MSG_P4_OTA_ACK, &ack, sizeof(ack));
+    } else if (hdr->type == P4_LINK_MSG_SD_FW_REQ) {
+        s_send_sd_fw = true;
+    } else if (hdr->type == P4_LINK_MSG_SD_FW_BOOT && hdr->len > 0 && hdr->len < sizeof(s_sd_boot_file)) {
+        memcpy(s_sd_boot_file, payload, hdr->len);
+        s_sd_boot_file[hdr->len] = '\0';
+        ESP_LOGI(TAG, "Web UI requested SD firmware boot -> %s", s_sd_boot_file);
+        xTaskCreatePinnedToCore(sd_fw_boot_worker, "p4_sd_boot", 6144, NULL, 5, NULL, 0);
     } else if (hdr->type == P4_LINK_MSG_PING) {
         if (s_ws_client_count == 0) s_ws_client_count = 1;
         s_send_schema = true;
@@ -692,6 +709,16 @@ static void sdio_link_task(void *arg)
             size_t slot_len = p4_ota_serialize_slots_json(slot_buf, sizeof(slot_buf));
             if (slot_len > 0) {
                 sdio_send_packet(P4_LINK_MSG_SLOT_LIST, slot_buf, (uint16_t)slot_len);
+            }
+            s_send_sd_fw = true;
+        }
+
+        if (s_send_sd_fw) {
+            s_send_sd_fw = false;
+            static char sd_buf[P4_SDIO_BUF_SIZE - sizeof(p4_link_hdr_t)];
+            size_t sd_len = p4_ota_sd_serialize_json(sd_buf, sizeof(sd_buf));
+            if (sd_len > 0) {
+                sdio_send_packet(P4_LINK_MSG_SD_FW_LIST, sd_buf, (uint16_t)sd_len);
             }
         }
 

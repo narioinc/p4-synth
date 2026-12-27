@@ -36,14 +36,18 @@ esp_err_t p4_ota_init(void)
 
     p4_ota_slot_info_t slots[P4_OTA_MAX_SLOTS];
     size_t n = p4_ota_list_slots(slots, P4_OTA_MAX_SLOTS);
-    ESP_LOGI(TAG, "Mandatory Multi-Slot OTA active (%u slots, running='%s'):",
-             (unsigned)n, running ? running->label : "unknown");
+    ESP_LOGI(TAG, "Mandatory Multi-Slot OTA active (%u slots, hidden sd_slot=%s, running='%s'):",
+             (unsigned)n, p4_ota_sd_has_hidden_slot() ? "YES" : "NO",
+             running ? running->label : "unknown");
     for (size_t i = 0; i < n; i++) {
         ESP_LOGI(TAG, "  slot[%u] %s: %s (v%s)%s",
                  (unsigned)slots[i].index, slots[i].label,
                  slots[i].app_name, slots[i].valid ? slots[i].version : "-",
                  slots[i].running ? " [RUNNING]" : "");
     }
+
+    /* Complete any pending sd_slot -> sd_slot NVS trampoline before synth starts */
+    p4_ota_sd_check_trampoline();
     return ESP_OK;
 }
 

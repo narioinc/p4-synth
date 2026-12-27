@@ -68,10 +68,36 @@ Performs a clean software reset: turns off the 7" DSI backlight, asserts the ILI
 
 ---
 
+## microSD Card Firmware Loader (Hidden `sd_slot` / `ota_3`)
+
+**Source**: [`sdk/layer1/system/p4_ota_sd.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/system/p4_ota_sd.c)
+
+Alongside the 3 independent in-flash OTA slots (`ota_0`..`ota_2`), the 16 MB partition table includes a dedicated hidden 4th app partition (`sd_slot`, subtype `ota_3`, `1.875 MB` at `0xE20000`) carved out of previously unallocated flash. Dropping any compiled ESP32-P4 synth `.bin` into `/sdcard/firmwares/` lets users browse and boot unlimited synths **without ever ejecting or overwriting `ota_0`, `ota_1`, or `ota_2`**.
+
+### Zero-Code Integration for Any Layer 1 Synth
+Every synth built on Layer 1 SDK gets microSD firmware loading **automatically with zero extra application code**:
+1. `p4synth_init()` non-fatally mounts microSD Slot 0 (`p4_sd_init()`) and runs `p4_ota_init()`, which automatically handles the early-boot **NVS trampoline** when switching directly from one SD firmware to another.
+2. `p4_sdio_link_start()` automatically answers Web UI requests (`GET /api/sd/firmwares` and `POST /api/sd/boot`), so the browser **Synths** modal can scan `/sdcard/firmwares/` and load/boot any `.bin` regardless of which synth is currently running.
+
+### SD Firmware API (`p4_ota_sd_*`)
+```c
+bool      p4_ota_sd_has_hidden_slot(void);
+size_t    p4_ota_sd_list(p4_ota_sd_entry_t *out_entries, size_t max_entries);
+size_t    p4_ota_sd_serialize_json(char *out_buf, size_t out_size);
+esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_cb, void *ctx);
+```
+
+- **Fast 288-Byte Scan**: `p4_ota_sd_list()` reads only `esp_image_header_t` + `esp_app_desc_t` from each `.bin` (`< 2 ms` per file), rejecting non-ESP32-P4 binaries (such as `c6_radio.bin`) or oversized files (`> 1.875 MB`).
+- **Zero-Wear SHA-256 Cache Hit**: If the chosen `.bin`'s `app_elf_sha256` already matches `ota_0..ota_2` or `sd_slot`, `p4_ota_sd_boot()` switches instantly (~1 s, **0 flash writes**).
+- **Protected `sd_slot` + NVS Trampoline**: Cache misses stream at ~250–400 KB/s (~1.5–2 s for a 560 KB synth) into `sd_slot`. If already executing from `sd_slot`, the loader stores the target filename in NVS, hops briefly via `ota_0` where early `p4_ota_init()` completes the flash into `sd_slot` before audio/UI starts, and reboots into the new synth.
+
+---
+
 ## Memory, Compute & Real-Time Optimization Caveats
 
 | Function Group | Core / Context | Memory & Compute Caveat | Recommended Optimization |
 | :--- | :--- | :--- | :--- |
 | `p4_ota_list_slots()` / `serialize_slots_json()` | **Core 0 only** (SPI Flash read) | Reads partition headers from XIP Flash (`1–5 ms`); never call from Core 1. | Call once at boot (or when entering the `SET` page) and cache the `p4_ota_slot_info_t[3]` array rather than polling every UI frame. |
+| `p4_ota_sd_list()` / `p4_ota_sd_boot()` | **Core 0 only** (SDMMC + SPI Flash) | Scans 288 B per `.bin` on FAT32 (`~2 ms`/file); flashing streams 16 KB internal RAM chunks (`~1.5–2 s`) and stops Core 1 audio + SD tape automatically. | Never call from Core 1; pass a lightweight `progress_cb` to update the 7" DSI screen every 64 KB. |
 | `p4_ota_begin()` / `write()` / `end()` | **Core 0 only** (SPI Flash erase/program) | Erasing/writing SPI Flash temporarily pauses XIP cache access across the chip (`20–80 ms` per sector)! Audio playback will glitch during active wireless flashing. | Mute or stop `p4_audio_stop()` / `p4_sd_tape_stop()` while `p4_ota_is_active()` is `true`; keep firmware `.bin` size comfortably under the `3 MB` (`0x300000`) slot limit. |
 | `p4_ota_switch_slot()` / `p4_ota_reboot()` | **Core 0 only** | Calling raw `esp_restart()` instead of `p4_ota_reboot()` leaves the 7" DSI panel initialized and can cause a blue-screen lockup on warm boot. | Always call `p4_ota_reboot()` (or `p4_ota_switch_slot()`) and stop any active SD tape recording first so WAV headers aren't left unpatched. |

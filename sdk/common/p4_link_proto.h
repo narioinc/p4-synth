@@ -40,6 +40,9 @@ typedef enum {
     P4_LINK_MSG_CTRL_BATCH  = 0x0F, /* P4 -> C6: p4_link_ctrl_batch_hdr_t + N * p4_link_ctrl_item_t */
     P4_LINK_MSG_CLIENT_STATE= 0x10, /* C6 -> P4: uint8_t ws_client_count (0 = pause virtual FB) */
     P4_LINK_MSG_NET_MIDI    = 0x11, /* C6 -> P4: p4_link_net_midi_hdr_t + raw OSC / RTP-MIDI / BLE-MIDI */
+    P4_LINK_MSG_SD_FW_LIST  = 0x12, /* P4 -> C6: UTF-8 JSON list of .bin files in /sdcard/firmwares */
+    P4_LINK_MSG_SD_FW_REQ   = 0x13, /* C6 -> P4: empty payload requesting fresh SD firmware scan */
+    P4_LINK_MSG_SD_FW_BOOT  = 0x14, /* C6 -> P4: filename string inside /sdcard/firmwares to boot via sd_slot */
 } p4_link_msg_type_t;
 
 #define P4_FB_FLAG_FRAME_END  0x01  /* Set in p4_link_fb_rect_hdr_t.reserved on final stripe of frame */

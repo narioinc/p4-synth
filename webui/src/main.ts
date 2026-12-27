@@ -933,6 +933,7 @@ webMidiBtn.onclick = async () => {
 /* Multi-Slot Synth Launcher & Wireless P4 OTA Dialog */
 const slotsDialog = document.getElementById('slots-dialog') as HTMLDialogElement;
 const slotsList = document.getElementById('slots-list')!;
+const sdFwList = document.getElementById('sd-fw-list')!;
 const otaStatus = document.getElementById('ota-status')!;
 
 function waitForRebootAndReload(label: string) {
@@ -994,7 +995,62 @@ async function refreshSlots() {
   }
 }
 
-document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); };
+async function refreshSdFirmwares() {
+  sdFwList.textContent = 'Scanning /sdcard/firmwares...';
+  try {
+    const r = await fetch('/api/sd/firmwares', { cache: 'no-store' });
+    const j = await r.json();
+    sdFwList.innerHTML = '';
+    if (!j.mounted) {
+      sdFwList.innerHTML = '<div class="muted" style="font-size:0.78rem">No microSD card detected in Slot 0.</div>';
+      return;
+    }
+    const list = j.firmwares || [];
+    if (list.length === 0) {
+      sdFwList.innerHTML = '<div class="muted" style="font-size:0.78rem">No ESP32-P4 .bin files in /sdcard/firmwares/</div>';
+      return;
+    }
+    if (!j.has_sd_slot) {
+      const warn = document.createElement('div');
+      warn.className = 'muted';
+      warn.style.cssText = 'font-size:0.74rem;color:#f59e0b;margin-bottom:0.35rem';
+      warn.textContent = 'Hidden sd_slot (ota_3) not found — flash updated partition table once over USB.';
+      sdFwList.appendChild(warn);
+    }
+    for (const fw of list) {
+      const row = document.createElement('div');
+      row.className = 'slot-row' + (fw.running ? ' active' : '');
+      const kb = Math.round((fw.size || 0) / 1024);
+      const badge = fw.running ? 'RUNNING' : (fw.cached >= 0 ? 'CACHED (Instant)' : `${kb} KB · sd_slot`);
+      const meta = document.createElement('div');
+      meta.className = 'slot-meta';
+      meta.innerHTML = `<b>${fw.name}</b><span>${fw.file} &middot; ${badge}</span>`;
+      row.appendChild(meta);
+      if (!fw.running) {
+        const btn = document.createElement('button');
+        btn.className = 'btn-sm';
+        btn.textContent = fw.cached >= 0 ? 'Instant Boot' : 'Load & Boot';
+        btn.disabled = !j.has_sd_slot && fw.cached < 0;
+        btn.onclick = async () => {
+          btn.disabled = true;
+          btn.textContent = fw.cached >= 0 ? 'Booting...' : 'Staging...';
+          await fetch('/api/sd/boot', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ file: fw.file }),
+          });
+          waitForRebootAndReload(`Loading ${fw.name} from microSD`);
+        };
+        row.appendChild(btn);
+      }
+      sdFwList.appendChild(row);
+    }
+  } catch {
+    sdFwList.textContent = 'Could not scan microSD firmwares.';
+  }
+}
+
+document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); refreshSdFirmwares(); };
+document.getElementById('sd-refresh')!.onclick = () => { refreshSdFirmwares(); };
 document.getElementById('slots-close')!.onclick = () => slotsDialog.close();
 document.getElementById('reboot-btn')!.onclick = async () => {
   const btn = document.getElementById('reboot-btn') as HTMLButtonElement;

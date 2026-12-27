@@ -461,6 +461,27 @@ static void hd_draw_page_sd(const nova_ui_snapshot_t *snap, const p4_sd_status_t
 
 static p4_ota_slot_info_t s_ota_slots[P4_OTA_MAX_SLOTS];
 static size_t             s_ota_slot_cnt = 0;
+static p4_ota_sd_entry_t  s_sd_fws[P4_OTA_SD_MAX_BINS];
+static size_t             s_sd_fw_cnt = 0;
+static bool               s_sd_tab = false;
+static size_t             s_sd_page = 0;
+
+static void sd_flash_progress_cb(uint32_t done, uint32_t total, void *ctx)
+{
+    const char *name = (const char *)ctx;
+    int pct = (total > 0) ? (int)((done * 100u) / total) : 0;
+    p4_gfx_fill_rect(260, 260, 760, 200, C_PANEL);
+    p4_gfx_rect(260, 260, 760, 200, C_CYAN);
+    char hdr[64];
+    snprintf(hdr, sizeof(hdr), "LOADING %.24s -> SD_SLOT", name ? name : "SYNTH");
+    p4_gfx_text(290, 290, hdr, C_CYAN, C_PANEL, 2);
+    char sub[48];
+    snprintf(sub, sizeof(sub), "%3d%%  (%lu / %lu KB)", pct,
+             (unsigned long)(done / 1024u), (unsigned long)(total / 1024u));
+    p4_gfx_text(290, 330, sub, C_WHITE, C_PANEL, 2);
+    draw_bar(290, 376, 700, 48, (float)pct / 100.0f, C_GREEN, 20);
+    p4_display_present();
+}
 
 static void hd_draw_page_set(const nova_ui_snapshot_t *snap, const p4_audio_stats_t *ast,
                              const p4_usb_midi_status_t *mst)
@@ -508,25 +529,52 @@ static void hd_draw_page_set(const nova_ui_snapshot_t *snap, const p4_audio_stat
     draw_btn(964,  196, 140, 68, "PANIC",    2, C_AMBER, C_BG,    C_WHITE);
     draw_btn(1116, 196, 140, 68, "REBOOT",   2, C_RED,   C_WHITE, C_WHITE);
 
-    /* Multi-Slot OTA Synth Switcher */
+    /* Multi-Slot OTA + microSD Synth Switcher */
     p4_gfx_fill_rect(812, 278, 444, 214, C_PANEL);
     p4_gfx_rect(812, 278, 444, 214, C_BORDER);
-    p4_gfx_text(828, 290, "INSTALLED SYNTHS (TAP TO BOOT)", C_MUTED, C_PANEL, 2);
-    for (size_t i = 0; i < P4_OTA_MAX_SLOTS; i++) {
-        int by = 320 + (int)i * 54;
-        char lbl[36];
-        bool valid = (i < s_ota_slot_cnt && s_ota_slots[i].valid);
-        bool run   = (valid && s_ota_slots[i].running);
-        if (valid) {
-            snprintf(lbl, sizeof(lbl), "%s: %.16s%s", s_ota_slots[i].label,
-                     s_ota_slots[i].app_name, run ? " *" : "");
+    draw_btn(822, 284, 134, 30, "FLASH OTA", 1,
+             !s_sd_tab ? C_CYAN : C_PANEL2, !s_sd_tab ? C_BG : C_MUTED, C_BORDER);
+    draw_btn(962, 284, 154, 30, "SD FIRMWARES", 1,
+             s_sd_tab ? C_AMBER : C_PANEL2, s_sd_tab ? C_BG : C_MUTED, C_BORDER);
+    if (s_sd_tab) {
+        draw_btn(1124, 284, 56, 30, "PREV", 1, C_PANEL2, C_WHITE, C_BORDER);
+        draw_btn(1186, 284, 58, 30, "NEXT", 1, C_PANEL2, C_WHITE, C_BORDER);
+        if (s_sd_fw_cnt == 0) {
+            p4_gfx_text(828, 344, "NO .BIN IN /sdcard/firmwares", C_MUTED, C_PANEL, 2);
+            p4_gfx_text(828, 374, "DROP P4 .BIN FILES ON SD", C_MUTED, C_PANEL, 1);
         } else {
-            snprintf(lbl, sizeof(lbl), "ota_%u: (empty)", (unsigned)i);
+            for (size_t row = 0; row < 3; row++) {
+                size_t idx = s_sd_page * 3u + row;
+                int by = 322 + (int)row * 54;
+                if (idx >= s_sd_fw_cnt) break;
+                char lbl[40];
+                bool run = s_sd_fws[idx].running;
+                bool cached = (s_sd_fws[idx].cached_slot >= 0);
+                snprintf(lbl, sizeof(lbl), "%.16s %s", s_sd_fws[idx].app_name,
+                         run ? "[RUN]" : (cached ? "[FAST]" : "[SD]"));
+                draw_btn(824, by, 420, 44, lbl, 2,
+                         run ? C_CYAN : (cached ? C_GREEN : C_PANEL2),
+                         (run || cached) ? C_BG : C_WHITE,
+                         run ? C_WHITE : C_BORDER);
+            }
         }
-        draw_btn(824, by, 420, 44, lbl, 2,
-                 run ? C_CYAN : (valid ? C_PANEL2 : C_BG),
-                 run ? C_BG : (valid ? C_WHITE : C_MUTED),
-                 run ? C_WHITE : C_BORDER);
+    } else {
+        for (size_t i = 0; i < P4_OTA_MAX_SLOTS; i++) {
+            int by = 322 + (int)i * 54;
+            char lbl[36];
+            bool valid = (i < s_ota_slot_cnt && s_ota_slots[i].valid);
+            bool run   = (valid && s_ota_slots[i].running);
+            if (valid) {
+                snprintf(lbl, sizeof(lbl), "%s: %.16s%s", s_ota_slots[i].label,
+                         s_ota_slots[i].app_name, run ? " *" : "");
+            } else {
+                snprintf(lbl, sizeof(lbl), "ota_%u: (empty)", (unsigned)i);
+            }
+            draw_btn(824, by, 420, 44, lbl, 2,
+                     run ? C_CYAN : (valid ? C_PANEL2 : C_BG),
+                     run ? C_BG : (valid ? C_WHITE : C_MUTED),
+                     run ? C_WHITE : C_BORDER);
+        }
     }
 
     /* Live System Telemetry Card (powered by Layer 1 p4_profiler) */
@@ -1001,11 +1049,31 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 } else if (p4_touch_in_rect(ev, 1116, 196, 140, 68)) {
                     nova_engine_toast("REBOOTING P4...");
                     p4_ota_reboot();
-                } else if (ev->y >= 316 && ev->y < 484) {
-                    size_t idx = (size_t)((ev->y - 316) / 54);
-                    if (idx < s_ota_slot_cnt && s_ota_slots[idx].valid && !s_ota_slots[idx].running) {
+                } else if (p4_touch_in_rect(ev, 822, 282, 134, 34)) {
+                    s_sd_tab = false;
+                } else if (p4_touch_in_rect(ev, 962, 282, 154, 34)) {
+                    s_sd_tab = true;
+                    s_sd_fw_cnt = p4_ota_sd_list(s_sd_fws, P4_OTA_SD_MAX_BINS);
+                    s_sd_page = 0;
+                } else if (s_sd_tab && p4_touch_in_rect(ev, 1124, 282, 56, 34)) {
+                    if (s_sd_page > 0) s_sd_page--;
+                } else if (s_sd_tab && p4_touch_in_rect(ev, 1186, 282, 58, 34)) {
+                    if ((s_sd_page + 1u) * 3u < s_sd_fw_cnt) s_sd_page++;
+                } else if (ev->y >= 320 && ev->y < 486) {
+                    size_t row = (size_t)((ev->y - 320) / 54);
+                    if (s_sd_tab) {
+                        size_t idx = s_sd_page * 3u + row;
+                        if (idx < s_sd_fw_cnt && !s_sd_fws[idx].running) {
+                            esp_err_t err = p4_ota_sd_boot(s_sd_fws[idx].filename,
+                                                           sd_flash_progress_cb,
+                                                           (void *)s_sd_fws[idx].app_name);
+                            if (err != ESP_OK) {
+                                nova_engine_toast("SD LOAD FAILED (CHECK USB PT)");
+                            }
+                        }
+                    } else if (row < s_ota_slot_cnt && s_ota_slots[row].valid && !s_ota_slots[row].running) {
                         nova_engine_toast("SWITCHING SYNTH...");
-                        p4_ota_switch_slot((uint8_t)idx);
+                        p4_ota_switch_slot((uint8_t)row);
                     }
                 }
             }

@@ -1,5 +1,6 @@
 #include "p4synth/p4synth.h"
 #include "p4synth/p4_ota.h"
+#include "p4synth/p4_sdcard.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_fastmath.h"
 #include "esp_log.h"
@@ -32,7 +33,10 @@ esp_err_t p4synth_init(const p4synth_config_t *config)
     /* Apply mutually-exclusive display mode (AUTO / PHYSICAL / VIRTUAL) before display init */
     p4_display_set_mode(cfg.display_mode);
 
-    /* Mandatory, non-revocable Multi-Slot OTA initialization (always compiled & active) */
+    /* Non-fatally mount microSD Slot 0 early so every Layer 1 synth gets /sdcard/firmwares automatically */
+    p4_sd_init();
+
+    /* Mandatory, non-revocable Multi-Slot OTA + SD trampoline initialization (always compiled & active) */
     p4_ota_init();
 
     /* Quick sanity check that ESP-DSP PIE SIMD math links cleanly */

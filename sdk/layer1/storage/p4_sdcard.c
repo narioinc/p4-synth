@@ -194,6 +194,7 @@ bool p4_sd_tape_is_recording(void)
  * ============================================================================ */
 static void scaffold_directories(void)
 {
+    mkdir(P4_SD_MOUNT_POINT "/firmwares",  0775);
     mkdir(P4_SD_MOUNT_POINT "/samples",    0775);
     mkdir(P4_SD_MOUNT_POINT "/drums",      0775);
     mkdir(P4_SD_MOUNT_POINT "/projects",   0775);
@@ -207,6 +208,7 @@ static void scaffold_directories(void)
             fprintf(f,
                 "P4-1 SYNTH (P4-NOVA) microSD Card Directory Layout\n"
                 "==================================================\n"
+                "/firmwares/  - Drop ESP32-P4 synth .bin files here to boot via hidden sd_slot (ota_3)\n"
                 "/samples/    - Drop 16-bit PCM .WAV files here to play chromatically on Track 3 (SAMPLER)\n"
                 "/drums/      - Drop 16-bit PCM .WAV drum one-shots here (sorted alphabetically to pads 1..8)\n"
                 "/projects/   - Saved P4-NOVA 4-track song/preset slots (slot_1.p4p .. slot_8.p4p)\n"
