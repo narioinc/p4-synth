@@ -33,6 +33,7 @@ typedef enum {
     FM1_ADAPTER_FELUCCA_BSP = 0, /*!< Felucca, SLOOP v1/v2, X0X, Melodee, dxsloop */
     FM1_ADAPTER_SLOOP3_HAL,      /*!< SLOOP 3 & standalone HAL/PC-Twin firmwares */
     FM1_ADAPTER_FM1_OPEN,        /*!< Official m-vave/fm1_open & forks */
+    FM1_ADAPTER_FM1_BASE,        /*!< Portable fm1-base host-simulator adapter (LOOM-8, AMB-1, etc.) */
 } fm1_adapter_family_t;
 
 /**
