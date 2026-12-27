@@ -376,3 +376,105 @@ void p4_ota_sd_check_trampoline(void)
     }
     nvs_close(nvs);
 }
+
+/* ============================================================================
+ * Streaming WebUI -> microSD Firmware Upload (/sdcard/firmwares/<filename>)
+ * ============================================================================ */
+#define SD_UPLOAD_TMP_PATH P4_OTA_SD_DIR "/.upload.tmp"
+
+static FILE    *s_up_file = NULL;
+static char     s_up_target[48] = {0};
+static uint32_t s_up_written = 0;
+
+void p4_ota_sd_upload_abort(void)
+{
+    if (s_up_file) {
+        fclose(s_up_file);
+        s_up_file = NULL;
+    }
+    remove(SD_UPLOAD_TMP_PATH);
+    s_up_target[0] = '\0';
+    s_up_written = 0;
+}
+
+esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size)
+{
+    p4_ota_sd_upload_abort();
+    if (!is_safe_filename(filename)) {
+        ESP_LOGE(TAG, "SD upload rejected invalid filename: '%s'", filename ? filename : "(null)");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    p4_sd_status_t st;
+    p4_sd_get_status(&st);
+    if (!st.mounted && p4_sd_init() != ESP_OK) {
+        ESP_LOGE(TAG, "SD upload failed: no microSD card mounted");
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    const esp_partition_t *sd_slot = find_sd_slot_partition();
+    uint32_t max_sz = sd_slot ? sd_slot->size : 0x1E0000u;
+    if (total_size > max_sz) {
+        ESP_LOGE(TAG, "SD upload rejected: %lu B exceeds sd_slot capacity (%lu B)",
+                 (unsigned long)total_size, (unsigned long)max_sz);
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    mkdir(P4_OTA_SD_DIR, 0775);
+    s_up_file = fopen(SD_UPLOAD_TMP_PATH, "wb");
+    if (!s_up_file) {
+        ESP_LOGE(TAG, "Failed to create %s", SD_UPLOAD_TMP_PATH);
+        return ESP_FAIL;
+    }
+
+    snprintf(s_up_target, sizeof(s_up_target), "%.47s", filename);
+    s_up_written = 0;
+    ESP_LOGI(TAG, "SD firmware upload started -> %s (%lu bytes expected)", s_up_target, (unsigned long)total_size);
+    return ESP_OK;
+}
+
+esp_err_t p4_ota_sd_upload_write(const void *data, size_t len)
+{
+    if (!s_up_file || !data || len == 0) return ESP_ERR_INVALID_STATE;
+    size_t wr = fwrite(data, 1, len, s_up_file);
+    if (wr != len) {
+        ESP_LOGE(TAG, "SD upload write error at %lu bytes", (unsigned long)s_up_written);
+        p4_ota_sd_upload_abort();
+        return ESP_FAIL;
+    }
+    s_up_written += (uint32_t)wr;
+    return ESP_OK;
+}
+
+esp_err_t p4_ota_sd_upload_end(void)
+{
+    if (!s_up_file || s_up_target[0] == '\0') return ESP_ERR_INVALID_STATE;
+    fflush(s_up_file);
+    fclose(s_up_file);
+    s_up_file = NULL;
+
+    /* Validate that the uploaded file is a genuine ESP32-P4 firmware image */
+    esp_app_desc_t desc;
+    uint32_t fsz = 0;
+    if (!read_bin_header(SD_UPLOAD_TMP_PATH, &desc, &fsz)) {
+        ESP_LOGE(TAG, "Uploaded file '%s' failed ESP32-P4 image header check — discarding", s_up_target);
+        remove(SD_UPLOAD_TMP_PATH);
+        s_up_target[0] = '\0';
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    char final_path[128];
+    snprintf(final_path, sizeof(final_path), "%s/%.47s", P4_OTA_SD_DIR, s_up_target);
+    remove(final_path); /* FATFS rename() fails if destination already exists */
+    if (rename(SD_UPLOAD_TMP_PATH, final_path) != 0) {
+        ESP_LOGE(TAG, "Failed to rename %s -> %s", SD_UPLOAD_TMP_PATH, final_path);
+        remove(SD_UPLOAD_TMP_PATH);
+        s_up_target[0] = '\0';
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "Saved SD firmware '%s' (%s, %lu bytes) to %s",
+             s_up_target, desc.project_name, (unsigned long)fsz, final_path);
+    s_up_target[0] = '\0';
+    return ESP_OK;
+}

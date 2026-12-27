@@ -115,6 +115,16 @@ esp_err_t p4_ota_sd_boot(const char *filename, p4_ota_sd_progress_cb_t progress_
  */
 void p4_ota_sd_check_trampoline(void);
 
+/**
+ * @brief Streaming upload of a .bin firmware from WebUI -> /sdcard/firmwares/<filename>.
+ *        Stages into a temp file, validates ESP32-P4 image header & size on end,
+ *        then atomically renames into /sdcard/firmwares/.
+ */
+esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size);
+esp_err_t p4_ota_sd_upload_write(const void *data, size_t len);
+esp_err_t p4_ota_sd_upload_end(void);
+void      p4_ota_sd_upload_abort(void);
+
 #ifdef __cplusplus
 }
 #endif

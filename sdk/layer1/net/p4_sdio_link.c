@@ -607,6 +607,28 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         s_sd_boot_file[hdr->len] = '\0';
         ESP_LOGI(TAG, "Web UI requested SD firmware boot -> %s", s_sd_boot_file);
         xTaskCreatePinnedToCore(sd_fw_boot_worker, "p4_sd_boot", 6144, NULL, 5, NULL, 0);
+    } else if (hdr->type == P4_LINK_MSG_SD_FW_UPLOAD && hdr->len >= sizeof(p4_link_ota_hdr_t)) {
+        p4_link_ota_hdr_t oh;
+        memcpy(&oh, payload, sizeof(oh));
+        const uint8_t *chunk = payload + sizeof(p4_link_ota_hdr_t);
+        size_t chunk_len = hdr->len - sizeof(p4_link_ota_hdr_t);
+        esp_err_t err = ESP_OK;
+        if (oh.cmd == P4_OTA_CMD_BEGIN) {
+            char fname[48] = {0};
+            size_t flen = chunk_len < sizeof(fname) - 1 ? chunk_len : sizeof(fname) - 1;
+            memcpy(fname, chunk, flen);
+            fname[flen] = '\0';
+            err = p4_ota_sd_upload_begin(fname, oh.total_size);
+        } else if (oh.cmd == P4_OTA_CMD_DATA) {
+            err = p4_ota_sd_upload_write(chunk, chunk_len);
+        } else if (oh.cmd == P4_OTA_CMD_END_NO_BOOT || oh.cmd == P4_OTA_CMD_END_BOOT) {
+            err = p4_ota_sd_upload_end();
+            if (err == ESP_OK) s_send_sd_fw = true;
+        } else if (oh.cmd == P4_OTA_CMD_ABORT) {
+            p4_ota_sd_upload_abort();
+        }
+        p4_link_ota_ack_t ack = { .seq = oh.seq, .status = (err == ESP_OK) ? 0 : -1 };
+        sdio_send_packet(P4_LINK_MSG_P4_OTA_ACK, &ack, sizeof(ack));
     } else if (hdr->type == P4_LINK_MSG_PING) {
         if (s_ws_client_count == 0) s_ws_client_count = 1;
         s_send_schema = true;

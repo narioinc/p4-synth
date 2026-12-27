@@ -786,8 +786,8 @@ static esp_err_t sd_fw_boot_post_handler(httpd_req_t *req)
 
 #define P4_OTA_CHUNK_SIZE 3840 /* Fits inside 4096-byte SDIO DMA buffer (~2x fewer roundtrips) */
 
-static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
-                                 uint32_t total_size, const void *data, size_t len)
+static bool p4_ota_send_and_wait_type(p4_link_msg_type_t msg_type, uint8_t cmd, uint8_t slot, uint16_t seq,
+                                      uint32_t total_size, const void *data, size_t len)
 {
     static uint8_t pkt[sizeof(p4_link_ota_hdr_t) + P4_OTA_CHUNK_SIZE];
     if (len > P4_OTA_CHUNK_SIZE) return false;
@@ -797,11 +797,71 @@ static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
 
     /* Clear any stale semaphore token */
     xSemaphoreTake(s_p4_ota_ack_sem, 0);
-    sdio_send_frame(P4_LINK_MSG_P4_OTA, pkt, (uint16_t)(sizeof(oh) + len));
+    sdio_send_frame(msg_type, pkt, (uint16_t)(sizeof(oh) + len));
     if (xSemaphoreTake(s_p4_ota_ack_sem, pdMS_TO_TICKS(15000)) != pdTRUE) {
         return false;
     }
     return (s_p4_ota_ack_seq == seq && s_p4_ota_ack_status == 0);
+}
+
+static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
+                                 uint32_t total_size, const void *data, size_t len)
+{
+    return p4_ota_send_and_wait_type(P4_LINK_MSG_P4_OTA, cmd, slot, seq, total_size, data, len);
+}
+
+static esp_err_t sd_fw_upload_post_handler(httpd_req_t *req)
+{
+    if (req->content_len <= 288 || req->content_len > 2 * 1024 * 1024) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid P4 binary size for sd_slot");
+        return ESP_FAIL;
+    }
+    if (!s_p4_ota_ack_sem) {
+        s_p4_ota_ack_sem = xSemaphoreCreateBinary();
+    }
+    char query[96] = {0};
+    char fname[48] = {0};
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        httpd_query_key_value(query, "file", fname, sizeof(fname));
+    }
+    if (fname[0] == '\0' || strstr(fname, "..") || strchr(fname, '/')) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing or invalid ?file=name.bin");
+        return ESP_FAIL;
+    }
+
+    uint16_t seq = 1;
+    if (!p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_BEGIN, 0, seq++,
+                                   (uint32_t)req->content_len, fname, strlen(fname))) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "SD upload begin failed (check SD card)");
+        return ESP_FAIL;
+    }
+
+    static uint8_t rxbuf[P4_OTA_CHUNK_SIZE];
+    int rem = req->content_len;
+    while (rem > 0) {
+        int to_read = rem > (int)sizeof(rxbuf) ? (int)sizeof(rxbuf) : rem;
+        int r = httpd_req_recv(req, (char *)rxbuf, to_read);
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_ABORT, 0, seq++, 0, NULL, 0);
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "HTTP recv failed");
+            return ESP_FAIL;
+        }
+        if (!p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_DATA, 0, seq++, 0, rxbuf, (size_t)r)) {
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "SD write failed");
+            return ESP_FAIL;
+        }
+        rem -= r;
+    }
+
+    if (!p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_END_NO_BOOT, 0, seq++, 0, NULL, 0)) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Uploaded .bin is not a valid ESP32-P4 firmware");
+        return ESP_FAIL;
+    }
+
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"saved\":true}", HTTPD_RESP_USE_STRLEN);
+    return ESP_OK;
 }
 
 static esp_err_t ota_p4_post_handler(httpd_req_t *req)
@@ -967,6 +1027,7 @@ static void start_http_server(void)
     static const httpd_uri_t u_otap4  = { .uri = "/api/ota/p4",       .method = HTTP_POST, .handler = ota_p4_post_handler };
     static const httpd_uri_t u_sdfw   = { .uri = "/api/sd/firmwares", .method = HTTP_GET,  .handler = sd_fw_get_handler };
     static const httpd_uri_t u_sdboot = { .uri = "/api/sd/boot",      .method = HTTP_POST, .handler = sd_fw_boot_post_handler };
+    static const httpd_uri_t u_sdup   = { .uri = "/api/sd/upload",    .method = HTTP_POST, .handler = sd_fw_upload_post_handler };
 
     httpd_register_uri_handler(s_httpd, &u_idx);
     httpd_register_uri_handler(s_httpd, &u_stat);
@@ -979,6 +1040,7 @@ static void start_http_server(void)
     httpd_register_uri_handler(s_httpd, &u_otap4);
     httpd_register_uri_handler(s_httpd, &u_sdfw);
     httpd_register_uri_handler(s_httpd, &u_sdboot);
+    httpd_register_uri_handler(s_httpd, &u_sdup);
     httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_redirect_handler);
     xTaskCreate(udp_net_midi_task, "udp_midi", 3072, NULL, 5, NULL);
 }

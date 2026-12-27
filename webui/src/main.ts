@@ -1051,6 +1051,33 @@ async function refreshSdFirmwares() {
 
 document.getElementById('slots-btn')!.onclick = () => { slotsDialog.showModal(); refreshSlots(); refreshSdFirmwares(); };
 document.getElementById('sd-refresh')!.onclick = () => { refreshSdFirmwares(); };
+document.getElementById('sd-upload-btn')!.onclick = async () => {
+  const fileInp = document.getElementById('sd-upload-file') as HTMLInputElement;
+  const btn = document.getElementById('sd-upload-btn') as HTMLButtonElement;
+  const file = fileInp.files?.[0];
+  if (!file) { otaStatus.textContent = 'Select a .bin file to upload to microSD.'; return; }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  btn.disabled = true;
+  btn.textContent = 'Uploading...';
+  otaStatus.textContent = `Uploading ${safeName} (${(file.size / 1024).toFixed(0)} KB) to /sdcard/firmwares/...`;
+  try {
+    const res = await fetch(`/api/sd/upload?file=${encodeURIComponent(safeName)}`, {
+      method: 'POST', body: file,
+    });
+    if (res.ok) {
+      otaStatus.textContent = `Saved ${safeName} to /sdcard/firmwares/!`;
+      fileInp.value = '';
+      await refreshSdFirmwares();
+    } else {
+      otaStatus.textContent = `SD upload failed: ${await res.text()}`;
+    }
+  } catch (e) {
+    otaStatus.textContent = `SD upload error: ${e}`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Upload to SD';
+  }
+};
 document.getElementById('slots-close')!.onclick = () => slotsDialog.close();
 document.getElementById('reboot-btn')!.onclick = async () => {
   const btn = document.getElementById('reboot-btn') as HTMLButtonElement;
