@@ -18,6 +18,7 @@ idf_component_register(
         "dsp/p4_convolver.c"
         "dsp/p4_pitch.c"
         "dsp/p4_graph.c"
+        "dsp/p4_modular.c"
         "dsp/p4_granular.c"
         "dsp/p4_fm_ops.c"
         "dsp/p4_additive.c"
