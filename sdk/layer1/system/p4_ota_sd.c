@@ -379,20 +379,25 @@ void p4_ota_sd_check_trampoline(void)
 
 /* ============================================================================
  * Streaming WebUI -> microSD Firmware Upload (/sdcard/firmwares/<filename>)
+ *
+ * Buffers the entire incoming .bin in 32 MB PSRAM during the SDIO transfer so
+ * SDMMC Slot 1 (C6 SDIO) and SDMMC Slot 0 (microSD) NEVER contend mid-stream!
+ * Validates the ESP32-P4 image header in RAM before writing once to microSD.
  * ============================================================================ */
 #define SD_UPLOAD_TMP_PATH P4_OTA_SD_DIR "/.upload.tmp"
 
-static FILE    *s_up_file = NULL;
+static uint8_t *s_up_buf = NULL;
+static uint32_t s_up_cap = 0;
 static char     s_up_target[48] = {0};
 static uint32_t s_up_written = 0;
 
 void p4_ota_sd_upload_abort(void)
 {
-    if (s_up_file) {
-        fclose(s_up_file);
-        s_up_file = NULL;
+    if (s_up_buf) {
+        free(s_up_buf);
+        s_up_buf = NULL;
     }
-    remove(SD_UPLOAD_TMP_PATH);
+    s_up_cap = 0;
     s_up_target[0] = '\0';
     s_up_written = 0;
 }
@@ -414,53 +419,93 @@ esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size)
 
     const esp_partition_t *sd_slot = find_sd_slot_partition();
     uint32_t max_sz = sd_slot ? sd_slot->size : 0x1E0000u;
-    if (total_size > max_sz) {
-        ESP_LOGE(TAG, "SD upload rejected: %lu B exceeds sd_slot capacity (%lu B)",
+    if (total_size < 288u || total_size > max_sz) {
+        ESP_LOGE(TAG, "SD upload rejected: %lu B outside valid range (288..%lu B)",
                  (unsigned long)total_size, (unsigned long)max_sz);
         return ESP_ERR_INVALID_SIZE;
     }
 
-    mkdir(P4_OTA_SD_DIR, 0775);
-    s_up_file = fopen(SD_UPLOAD_TMP_PATH, "wb");
-    if (!s_up_file) {
-        ESP_LOGE(TAG, "Failed to create %s", SD_UPLOAD_TMP_PATH);
-        return ESP_FAIL;
+    s_up_buf = (uint8_t *)heap_caps_malloc(total_size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_up_buf) {
+        ESP_LOGE(TAG, "PSRAM alloc failed for %lu B SD upload", (unsigned long)total_size);
+        return ESP_ERR_NO_MEM;
     }
 
+    s_up_cap = total_size;
     snprintf(s_up_target, sizeof(s_up_target), "%.47s", filename);
     s_up_written = 0;
-    ESP_LOGI(TAG, "SD firmware upload started -> %s (%lu bytes expected)", s_up_target, (unsigned long)total_size);
+    ESP_LOGI(TAG, "SD firmware upload started -> PSRAM buffer for %s (%lu bytes)", s_up_target, (unsigned long)total_size);
     return ESP_OK;
 }
 
 esp_err_t p4_ota_sd_upload_write(const void *data, size_t len)
 {
-    if (!s_up_file || !data || len == 0) return ESP_ERR_INVALID_STATE;
-    size_t wr = fwrite(data, 1, len, s_up_file);
-    if (wr != len) {
-        ESP_LOGE(TAG, "SD upload write error at %lu bytes", (unsigned long)s_up_written);
+    if (!s_up_buf || !data || len == 0) return ESP_ERR_INVALID_STATE;
+    if (s_up_written + (uint32_t)len > s_up_cap) {
+        ESP_LOGE(TAG, "SD upload overflow (%lu + %u > %lu)",
+                 (unsigned long)s_up_written, (unsigned)len, (unsigned long)s_up_cap);
         p4_ota_sd_upload_abort();
-        return ESP_FAIL;
+        return ESP_ERR_INVALID_SIZE;
     }
-    s_up_written += (uint32_t)wr;
+    memcpy(s_up_buf + s_up_written, data, len);
+    s_up_written += (uint32_t)len;
     return ESP_OK;
 }
 
 esp_err_t p4_ota_sd_upload_end(void)
 {
-    if (!s_up_file || s_up_target[0] == '\0') return ESP_ERR_INVALID_STATE;
-    fflush(s_up_file);
-    fclose(s_up_file);
-    s_up_file = NULL;
+    if (!s_up_buf || s_up_target[0] == '\0' || s_up_written < 288u) {
+        p4_ota_sd_upload_abort();
+        return ESP_ERR_INVALID_STATE;
+    }
 
-    /* Validate that the uploaded file is a genuine ESP32-P4 firmware image */
+    /* Validate ESP32-P4 image header directly in PSRAM before touching SD card */
+    esp_image_header_t img_hdr;
+    memcpy(&img_hdr, s_up_buf, sizeof(img_hdr));
     esp_app_desc_t desc;
-    uint32_t fsz = 0;
-    if (!read_bin_header(SD_UPLOAD_TMP_PATH, &desc, &fsz)) {
+    memcpy(&desc, s_up_buf + sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t), sizeof(desc));
+    if (img_hdr.magic != ESP_IMAGE_HEADER_MAGIC ||
+        img_hdr.chip_id != ESP_CHIP_ID_ESP32P4 ||
+        desc.magic_word != ESP_APP_DESC_MAGIC_WORD) {
         ESP_LOGE(TAG, "Uploaded file '%s' failed ESP32-P4 image header check — discarding", s_up_target);
-        remove(SD_UPLOAD_TMP_PATH);
-        s_up_target[0] = '\0';
+        p4_ota_sd_upload_abort();
         return ESP_ERR_INVALID_ARG;
+    }
+
+    /* Single sequential flush from PSRAM -> /sdcard/firmwares/<filename> */
+    mkdir(P4_OTA_SD_DIR, 0775);
+    FILE *f = fopen(SD_UPLOAD_TMP_PATH, "wb");
+    if (!f) {
+        ESP_LOGE(TAG, "Failed to create %s", SD_UPLOAD_TMP_PATH);
+        p4_ota_sd_upload_abort();
+        return ESP_FAIL;
+    }
+
+    uint8_t *io_buf = (uint8_t *)heap_caps_malloc(16384u, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    uint32_t pos = 0;
+    bool ok = true;
+    while (pos < s_up_written) {
+        size_t chunk = (s_up_written - pos) > 16384u ? 16384u : (size_t)(s_up_written - pos);
+        const void *src = s_up_buf + pos;
+        if (io_buf) {
+            memcpy(io_buf, src, chunk);
+            src = io_buf;
+        }
+        if (fwrite(src, 1, chunk, f) != chunk) {
+            ESP_LOGE(TAG, "SD flush error at %lu / %lu bytes", (unsigned long)pos, (unsigned long)s_up_written);
+            ok = false;
+            break;
+        }
+        pos += (uint32_t)chunk;
+    }
+    if (io_buf) free(io_buf);
+    fflush(f);
+    fclose(f);
+
+    if (!ok) {
+        remove(SD_UPLOAD_TMP_PATH);
+        p4_ota_sd_upload_abort();
+        return ESP_FAIL;
     }
 
     char final_path[128];
@@ -469,12 +514,12 @@ esp_err_t p4_ota_sd_upload_end(void)
     if (rename(SD_UPLOAD_TMP_PATH, final_path) != 0) {
         ESP_LOGE(TAG, "Failed to rename %s -> %s", SD_UPLOAD_TMP_PATH, final_path);
         remove(SD_UPLOAD_TMP_PATH);
-        s_up_target[0] = '\0';
+        p4_ota_sd_upload_abort();
         return ESP_FAIL;
     }
 
     ESP_LOGI(TAG, "Saved SD firmware '%s' (%s, %lu bytes) to %s",
-             s_up_target, desc.project_name, (unsigned long)fsz, final_path);
-    s_up_target[0] = '\0';
+             s_up_target, desc.project_name, (unsigned long)s_up_written, final_path);
+    p4_ota_sd_upload_abort();
     return ESP_OK;
 }
