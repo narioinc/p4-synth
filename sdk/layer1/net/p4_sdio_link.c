@@ -733,7 +733,7 @@ static void sdio_link_task(void *arg)
         /* 2. Send authoritative live schema + LEDs + mandatory OTA slot list when requested */
         if (s_send_schema) {
             s_send_schema = false;
-            static char schema_buf[P4_SDIO_BUF_SIZE - sizeof(p4_link_hdr_t)];
+            static EXT_RAM_BSS_ATTR char schema_buf[P4_SDIO_BUF_SIZE - sizeof(p4_link_hdr_t)];
             size_t slen = p4_controls_serialize_schema(schema_buf, sizeof(schema_buf));
             if (slen > 0) {
                 sdio_send_packet(P4_LINK_MSG_SCHEMA, schema_buf, (uint16_t)slen);

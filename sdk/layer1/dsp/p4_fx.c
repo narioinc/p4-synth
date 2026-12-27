@@ -1,4 +1,5 @@
 #include "p4synth/p4_fx.h"
+#include "p4synth/p4_fastmath.h"
 
 #include <string.h>
 #include <math.h>
@@ -94,7 +95,7 @@ void p4_svf_set(p4_cytomic_svf_t *f, float cutoff_hz, float q)
     f->a3 = f->g * f->a2;
 }
 
-float p4_svf_process(p4_cytomic_svf_t *f, float x, p4_svf_mode_t mode)
+float IRAM_ATTR p4_svf_process(p4_cytomic_svf_t *f, float x, p4_svf_mode_t mode)
 {
     float v3 = x - f->ic2eq;
     float v1 = f->a1 * f->ic1eq + f->a2 * v3;
@@ -130,17 +131,18 @@ void p4_chorus_set(p4_chorus_t *c, float rate_hz, float depth_ms, float mix)
     c->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-static inline float read_delay_lin(const float *buf, uint32_t mask, uint32_t wr, float delay_samps)
+static inline IRAM_ATTR float read_delay_lin(const float *buf, uint32_t mask, uint32_t wr, float delay_samps)
 {
     float rpos = (float)wr - delay_samps;
-    while (rpos < 0.0f) rpos += (float)(mask + 1u);
-    uint32_t i0 = (uint32_t)rpos & mask;
+    if (rpos < 0.0f) rpos += (float)(mask + 1u);
+    uint32_t i0 = (uint32_t)rpos;
+    float frac = rpos - (float)i0;
+    i0 &= mask;
     uint32_t i1 = (i0 + 1u) & mask;
-    float frac = rpos - floorf(rpos);
     return buf[i0] + frac * (buf[i1] - buf[i0]);
 }
 
-void p4_chorus_process_block(p4_chorus_t *c, float *left, float *right, size_t n)
+void IRAM_ATTR p4_chorus_process_block(p4_chorus_t *c, float *left, float *right, size_t n)
 {
     const uint32_t mask = P4_CHORUS_BUF_LEN - 1u;
     const float inc = (2.0f * (float)M_PI * c->rate_hz) / c->sr;
@@ -153,8 +155,8 @@ void p4_chorus_process_block(p4_chorus_t *c, float *left, float *right, size_t n
         c->buf_l[c->wr] = left[i];
         c->buf_r[c->wr] = right[i];
 
-        float s1 = sinf(c->phase);
-        float s2 = cosf(c->phase);
+        float s1 = p4_fast_sin_rad(c->phase);
+        float s2 = p4_fast_cos_rad(c->phase);
         float l1 = read_delay_lin(c->buf_l, mask, c->wr, base + depth * s1);
         float l2 = read_delay_lin(c->buf_l, mask, c->wr, base - depth * s2);
         float r1 = read_delay_lin(c->buf_r, mask, c->wr, base - depth * s1);
@@ -197,24 +199,28 @@ void p4_tape_delay_set(p4_tape_delay_t *d, float delay_ms, float feedback, float
     d->flutter = fmaxf(0.0f, fminf(flutter, 1.0f));
 }
 
-void p4_tape_delay_process_block(p4_tape_delay_t *d, float *left, float *right, size_t n)
+void IRAM_ATTR p4_tape_delay_process_block(p4_tape_delay_t *d, float *left, float *right, size_t n)
 {
     if (!d->buf_l || !d->buf_r) return;
     const float wow_inc = (2.0f * (float)M_PI * 1.8f) / d->sr;
     const float base_samps = (d->delay_ms * 0.001f) * d->sr;
+    const uint32_t max_f = d->max_frames;
+    const float max_ff = (float)max_f;
 
     for (size_t i = 0; i < n; i++) {
-        float mod = sinf(d->wow_phase) * d->flutter * 18.0f;
+        float mod = p4_fast_sin_rad(d->wow_phase) * d->flutter * 18.0f;
         float rp_l = (float)d->wr - (base_samps + mod);
         float rp_r = (float)d->wr - (base_samps * 0.75f - mod); /* Ping-pong offset */
-        while (rp_l < 0.0f) rp_l += (float)d->max_frames;
-        while (rp_r < 0.0f) rp_r += (float)d->max_frames;
-        uint32_t il0 = (uint32_t)rp_l % d->max_frames;
-        uint32_t il1 = (il0 + 1u >= d->max_frames) ? 0u : (il0 + 1u);
-        float fl = rp_l - floorf(rp_l);
-        uint32_t ir0 = (uint32_t)rp_r % d->max_frames;
-        uint32_t ir1 = (ir0 + 1u >= d->max_frames) ? 0u : (ir0 + 1u);
-        float fr = rp_r - floorf(rp_r);
+        if (rp_l < 0.0f) rp_l += max_ff;
+        if (rp_r < 0.0f) rp_r += max_ff;
+        uint32_t il0 = (uint32_t)rp_l;
+        if (il0 >= max_f) il0 -= max_f;
+        uint32_t il1 = (il0 + 1u >= max_f) ? 0u : (il0 + 1u);
+        float fl = rp_l - (float)(uint32_t)rp_l;
+        uint32_t ir0 = (uint32_t)rp_r;
+        if (ir0 >= max_f) ir0 -= max_f;
+        uint32_t ir1 = (ir0 + 1u >= max_f) ? 0u : (ir0 + 1u);
+        float fr = rp_r - (float)(uint32_t)rp_r;
 
         /* Linear-interpolated delay read eliminates wow/flutter stepping crackles */
         float dl = d->buf_l[il0] + fl * (d->buf_l[il1] - d->buf_l[il0]);
@@ -262,7 +268,7 @@ void p4_fdn_reverb_set(p4_fdn_reverb_t *r, float decay, float damping, float mix
     r->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_fdn_reverb_process_block(p4_fdn_reverb_t *r, float *left, float *right, size_t n)
+void IRAM_ATTR p4_fdn_reverb_process_block(p4_fdn_reverb_t *r, float *left, float *right, size_t n)
 {
     if (!r->line[0]) return;
     const float g = r->decay * 0.5f; /* 0.5 normalizes 4x4 Hadamard unitary matrix */

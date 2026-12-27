@@ -32,11 +32,13 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_sdcard.h"
 #include "p4synth/p4_fx.h"
+#include "p4synth/p4_fastmath.h"
 #include "p4synth/p4_modular.h"
 
 static const char *TAG = "p4_patch26";
@@ -234,7 +236,7 @@ static inline float pitch_to_freq(float oct_cv)
 {
     if (oct_cv < -4.5f) oct_cv = -4.5f;
     if (oct_cv >  5.5f) oct_cv =  5.5f;
-    return 261.6256f * powf(2.0f, oct_cv);
+    return 261.6256f * p4_fast_exp2f(oct_cv);
 }
 
 static inline float eval_lfo_wave(float ph, float shape)
@@ -1101,39 +1103,49 @@ static void draw_thick_line(int x0, int y0, int x1, int y1, int thick, uint16_t 
     }
 }
 
+static p4_settings_theme_t p26_settings_theme(void)
+{
+    return (p4_settings_theme_t){
+        .synth_title    = "PATCH-26",
+        .bg             = COL_CREAM,
+        .panel          = COL_CREAM_DARK,
+        .panel2         = COL_SLIDER_BG,
+        .border         = COL_CREAM_LINE,
+        .accent         = COL_ORANGE,
+        .accent2        = p4_rgb565(36, 138, 152),
+        .text           = COL_INK,
+        .text_on_accent = COL_WHITE,
+        .muted          = COL_INK_MID,
+        .danger         = p4_rgb565(192, 42, 32),
+        .on_panic       = NULL,
+    };
+}
+
 static void draw_hanging_cable(int x0, int y0, int x1, int y1, uint16_t col, bool selected, bool ghost)
 {
     float dist = sqrtf((float)((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)));
     float droop = 42.0f + dist * 0.18f;
     if (droop > 125.0f) droop = 125.0f;
-    float cx = 0.5f * (float)(x0 + x1);
-    float cy = (float)(y0 > y1 ? y0 : y1) + droop;
-    if (cy > 642.0f) cy = 642.0f;
+    int cx = (x0 + x1) / 2;
+    int cy = (y0 > y1 ? y0 : y1) + (int)droop;
+    if (cy > 642) cy = 642;
 
-    const int SEGS = 14;
-    int px = x0, py = y0;
-    for (int s = 1; s <= SEGS; s++) {
-        float t = (float)s / (float)SEGS;
-        float it = 1.0f - t;
-        int nx = (int)(it * it * x0 + 2.0f * it * t * cx + t * t * x1);
-        int ny = (int)(it * it * y0 + 2.0f * it * t * cy + t * t * y1);
-        if (!ghost) {
-            draw_thick_line(px + 2, py + 3, nx + 2, ny + 3, 3, COL_INK, false);
-        }
-        draw_thick_line(px, py, nx, ny, selected ? 5 : 4, selected ? COL_WHITE : col, ghost);
-        if (selected && !ghost) {
-            draw_thick_line(px, py, nx, ny, 3, col, false);
-        }
-        px = nx; py = ny;
+    uint8_t alpha = ghost ? 96 : 255;
+    if (!ghost) {
+        p4_gfx_bezier_quad(x0 + 2, y0 + 3, cx + 2, cy + 3, x1 + 2, y1 + 3, 3, COL_INK, 140);
+    }
+    p4_gfx_bezier_quad(x0, y0, cx, cy, x1, y1, selected ? 5 : 4, selected ? COL_WHITE : col, alpha);
+    if (selected && !ghost) {
+        p4_gfx_bezier_quad(x0, y0, cx, cy, x1, y1, 3, col, 255);
     }
 
     /* Metallic 3.5mm plug caps */
-    draw_circle_filled(x0, y0, 8, COL_INK);
-    draw_circle_filled(x0, y0, 6, col);
-    draw_circle_filled(x0, y0, 2, COL_WHITE);
-    draw_circle_filled(x1, y1, 8, COL_INK);
-    draw_circle_filled(x1, y1, 6, col);
-    draw_circle_filled(x1, y1, 2, COL_WHITE);
+    p4_gfx_fill_circle(x0, y0, 8, COL_INK);
+    p4_gfx_fill_circle(x0, y0, 6, col);
+    p4_gfx_fill_circle(x0, y0, 2, COL_WHITE);
+    p4_gfx_fill_circle(x1, y1, 8, COL_INK);
+    p4_gfx_fill_circle(x1, y1, 6, col);
+    p4_gfx_fill_circle(x1, y1, 2, COL_WHITE);
 }
 
 static void draw_module(int m, const p4_mod_plan_t *plan)
@@ -1234,6 +1246,12 @@ static void draw_module(int m, const p4_mod_plan_t *plan)
 
 static void draw_patch26_ui(void)
 {
+    if (p4_settings_is_open()) {
+        p4_settings_theme_t th = p26_settings_theme();
+        p4_settings_draw(&th);
+        p4_display_present();
+        return;
+    }
     const p4_mod_plan_t *plan = p4_modular_get_active_plan(&s_graph);
     p4_gfx_clear(COL_CHASSIS);
 
@@ -1248,29 +1266,29 @@ static void draw_patch26_ui(void)
     p4_gfx_text(212, 12, "4-VOICE SEMI-MODULAR", COL_CREAM, COL_CHASSIS, 2);
     p4_gfx_text(212, 34, "TAP OUT -> TAP IN OR DRAG CORDS", COL_ORANGE_HI, COL_CHASSIS, 1);
 
-    /* Top Right Buttons (7 compact buttons, x=580..1254) */
+    /* Top Right Buttons (6 synth buttons + Gear SET button, x=582..1254) */
     const char *vis_lbl = (s_cable_vis == 0) ? "CORD:ON" : (s_cable_vis == 1 ? "CORD:DM" : "CORD:NO");
-    const char *top_btns[7] = {
+    const char *top_btns[6] = {
         s_poly_mode ? "POLY 4" : "MONO 1",
         vis_lbl,
         "CLEAR",
         s_audition_on ? "HLD:ON" : "HLD:NO",
         s_sd_bank ? "BNK:SD" : "BNK:FAC",
-        "SAVE SD",
-        "REBOOT"
+        "SAVE SD"
     };
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 6; i++) {
         int bx = 582 + i * 97;
         uint16_t bg = (i == 3 && s_audition_on) ? COL_ORANGE :
                       (i == 4 && s_sd_bank)     ? p4_rgb565(36, 138, 152) :
-                      (i == 5)                  ? p4_rgb565(74, 142, 68) :
-                      (i == 6)                  ? COL_ORANGE_DK : COL_CREAM_DARK;
-        uint16_t fg = ((i == 3 && s_audition_on) || (i == 4 && s_sd_bank) || i == 5 || i == 6)
+                      (i == 5)                  ? p4_rgb565(74, 142, 68) : COL_CREAM_DARK;
+        uint16_t fg = ((i == 3 && s_audition_on) || (i == 4 && s_sd_bank) || i == 5)
                       ? COL_WHITE : COL_INK;
         p4_gfx_fill_rect(bx, 10, 91, 32, bg);
         p4_gfx_rect(bx, 10, 91, 32, COL_ORANGE_HI);
         p4_gfx_text(bx + 8, 20, top_btns[i], fg, bg, 1);
     }
+    p4_settings_theme_t sth = p26_settings_theme();
+    p4_settings_draw_button(582 + 6 * 97, 10, 91, 32, &sth);
 
     /* 12 Semi-Modular Panels */
     for (int m = 0; m < P26_NUM_MODS; m++) {
@@ -1435,6 +1453,11 @@ static void toggle_audition(void)
 static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
+    p4_settings_theme_t sth = p26_settings_theme();
+    if (p4_settings_handle_touch(ev, &sth)) {
+        s_ui_dirty = true;
+        return;
+    }
     int tx = ev->x, ty = ev->y;
 
     if (ev->type == P4_TOUCH_DOWN) {
@@ -1450,7 +1473,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             else if (i == 3) toggle_audition();
             else if (i == 4) { s_sd_bank = !s_sd_bank; if (s_sd_bank) scan_sd_patches(); }
             else if (i == 5) save_sd_patch(s_cur_patch);
-            else if (i == 6) p4_ota_reboot();
+            else if (i == 6) p4_settings_open();
             s_ui_dirty = true;
             return;
         }
@@ -1692,6 +1715,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

@@ -274,11 +274,37 @@ void p4_display_flush(bool force_full)
     }
 }
 
+static inline void fill_span_fast(uint16_t *dst, size_t count, uint16_t color)
+{
+    if (count == 0) return;
+    /* Align to 8-byte boundary, then blast 64-bit (4x RGB565) words */
+    while (count > 0 && (((uintptr_t)dst) & 7u) != 0) {
+        *dst++ = color;
+        count--;
+    }
+    uint64_t c16 = (uint64_t)color;
+    uint64_t quad = c16 | (c16 << 16) | (c16 << 32) | (c16 << 48);
+    uint64_t *d64 = (uint64_t *)dst;
+    size_t n64 = count >> 2;
+    while (n64--) {
+        *d64++ = quad;
+    }
+    dst = (uint16_t *)d64;
+    size_t rem = count & 3u;
+    while (rem--) {
+        *dst++ = color;
+    }
+}
+
 void p4_gfx_clear(uint16_t color)
 {
     if (!s_fb) return;
     size_t n = (size_t)s_w * (size_t)s_h;
-    for (size_t i = 0; i < n; i++) s_fb[i] = color;
+    if ((color & 0xFFu) == (color >> 8)) {
+        memset(s_fb, (int)(color & 0xFFu), n * sizeof(uint16_t));
+    } else {
+        fill_span_fast(s_fb, n, color);
+    }
     mark_dirty(0, 0, s_w, s_h);
 }
 
@@ -291,12 +317,27 @@ void p4_gfx_pixel(int x, int y, uint16_t color)
 
 void p4_gfx_hline(int x, int y, int w, uint16_t color)
 {
-    p4_gfx_fill_rect(x, y, w, 1, color);
+    if (!s_fb || y < 0 || y >= (int)s_h || w <= 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int x1 = x + w; if (x1 > (int)s_w) x1 = s_w;
+    if (x0 >= x1) return;
+    fill_span_fast(&s_fb[(size_t)y * (size_t)s_w + (size_t)x0], (size_t)(x1 - x0), color);
+    mark_dirty(x0, y, x1 - x0, 1);
 }
 
 void p4_gfx_vline(int x, int y, int h, uint16_t color)
 {
-    p4_gfx_fill_rect(x, y, 1, h, color);
+    if (!s_fb || x < 0 || x >= (int)s_w || h <= 0) return;
+    int y0 = y < 0 ? 0 : y;
+    int y1 = y + h; if (y1 > (int)s_h) y1 = s_h;
+    if (y0 >= y1) return;
+    uint16_t *p = &s_fb[(size_t)y0 * (size_t)s_w + (size_t)x];
+    const size_t stride = (size_t)s_w;
+    for (int yy = y0; yy < y1; yy++) {
+        *p = color;
+        p += stride;
+    }
+    mark_dirty(x, y0, 1, y1 - y0);
 }
 
 void p4_gfx_line(int x0, int y0, int x1, int y1, uint16_t color)
@@ -311,7 +352,7 @@ void p4_gfx_line(int x0, int y0, int x1, int y1, uint16_t color)
     int miny = y0 < y1 ? y0 : y1, maxy = y0 > y1 ? y0 : y1;
     while (1) {
         if (x0 >= 0 && y0 >= 0 && x0 < (int)s_w && y0 < (int)s_h) {
-            s_fb[y0 * s_w + x0] = color;
+            s_fb[(size_t)y0 * (size_t)s_w + (size_t)x0] = color;
         }
         if (x0 == x1 && y0 == y1) break;
         int e2 = 2 * err;
@@ -323,24 +364,26 @@ void p4_gfx_line(int x0, int y0, int x1, int y1, uint16_t color)
 
 void p4_gfx_fill_rect(int x, int y, int w, int h, uint16_t color)
 {
-    if (!s_fb) return;
+    if (!s_fb || w <= 0 || h <= 0) return;
     int x0 = x < 0 ? 0 : x;
     int y0 = y < 0 ? 0 : y;
     int x1 = x + w; if (x1 > (int)s_w) x1 = s_w;
     int y1 = y + h; if (y1 > (int)s_h) y1 = s_h;
+    if (x0 >= x1 || y0 >= y1) return;
+    size_t span = (size_t)(x1 - x0);
     for (int yy = y0; yy < y1; yy++) {
-        uint16_t *row = &s_fb[yy * s_w];
-        for (int xx = x0; xx < x1; xx++) row[xx] = color;
+        fill_span_fast(&s_fb[(size_t)yy * (size_t)s_w + (size_t)x0], span, color);
     }
     mark_dirty(x0, y0, x1 - x0, y1 - y0);
 }
 
 void p4_gfx_rect(int x, int y, int w, int h, uint16_t color)
 {
-    p4_gfx_fill_rect(x, y, w, 1, color);
-    p4_gfx_fill_rect(x, y + h - 1, w, 1, color);
-    p4_gfx_fill_rect(x, y, 1, h, color);
-    p4_gfx_fill_rect(x + w - 1, y, 1, h, color);
+    if (!s_fb || w <= 0 || h <= 0) return;
+    p4_gfx_hline(x, y, w, color);
+    p4_gfx_hline(x, y + h - 1, w, color);
+    p4_gfx_vline(x, y, h, color);
+    p4_gfx_vline(x + w - 1, y, h, color);
 }
 
 /* Minimal 5x7 uppercase/digit/symbol bitmap font (ASCII 32..95) */
@@ -363,23 +406,228 @@ static const uint8_t s_font5x7[64][5] = {
     {0x02,0x04,0x08,0x10,0x20},{0x00,0x41,0x41,0x7F,0x00},{0x04,0x02,0x01,0x02,0x04},{0x40,0x40,0x40,0x40,0x40},
 };
 
-void p4_gfx_text(int x, int y, const char *str, uint16_t fg, uint16_t bg, int scale)
+static inline void put_px_raw(int x, int y, uint16_t col, uint8_t alpha)
+{
+    if (x < 0 || y < 0 || x >= (int)s_w || y >= (int)s_h) return;
+    size_t idx = (size_t)y * (size_t)s_w + (size_t)x;
+    if (alpha >= 250) {
+        s_fb[idx] = col;
+    } else if (alpha > 4) {
+        s_fb[idx] = p4_gfx_blend565(col, s_fb[idx], alpha);
+    }
+}
+
+static inline void hline_raw(int x, int y, int w, uint16_t col)
+{
+    if (y < 0 || y >= (int)s_h || w <= 0) return;
+    int x0 = x < 0 ? 0 : x;
+    int x1 = x + w; if (x1 > (int)s_w) x1 = s_w;
+    if (x0 < x1) fill_span_fast(&s_fb[(size_t)y * (size_t)s_w + (size_t)x0], (size_t)(x1 - x0), col);
+}
+
+static void draw_text_impl(int x, int y, const char *str, uint16_t fg, uint16_t bg, int scale, bool opaque)
 {
     if (!s_fb || !str || scale < 1) return;
     int cx = x;
+    const int w_max = (int)s_w;
+    const int h_max = (int)s_h;
     while (*str) {
         char ch = *str++;
         if (ch >= 'a' && ch <= 'z') ch -= 32;
         if (ch < 32 || ch > 95) ch = '?';
         const uint8_t *glyph = s_font5x7[ch - 32];
-        for (int col = 0; col < 5; col++) {
-            uint8_t bits = glyph[col];
+        if (cx + 6 * scale > 0 && cx < w_max) {
             for (int row = 0; row < 7; row++) {
-                uint16_t c = (bits & (1 << row)) ? fg : bg;
-                p4_gfx_fill_rect(cx + col * scale, y + row * scale, scale, scale, c);
+                uint8_t mask = (uint8_t)(1u << row);
+                int py0 = y + row * scale;
+                for (int sy = 0; sy < scale; sy++) {
+                    int py = py0 + sy;
+                    if (py < 0 || py >= h_max) continue;
+                    uint16_t *dst = &s_fb[(size_t)py * (size_t)s_w];
+                    for (int col = 0; col < 5; col++) {
+                        bool on = (glyph[col] & mask) != 0;
+                        if (!on && !opaque) continue;
+                        uint16_t c = on ? fg : bg;
+                        int px0 = cx + col * scale;
+                        for (int sx = 0; sx < scale; sx++) {
+                            int px = px0 + sx;
+                            if (px >= 0 && px < w_max) dst[px] = c;
+                        }
+                    }
+                    if (opaque) {
+                        int px0 = cx + 5 * scale;
+                        for (int sx = 0; sx < scale; sx++) {
+                            int px = px0 + sx;
+                            if (px >= 0 && px < w_max) dst[px] = bg;
+                        }
+                    }
+                }
             }
         }
-        p4_gfx_fill_rect(cx + 5 * scale, y, scale, 7 * scale, bg);
         cx += 6 * scale;
     }
+    if (cx > x) {
+        mark_dirty(x, y, cx - x, 7 * scale);
+    }
+}
+
+void p4_gfx_text(int x, int y, const char *str, uint16_t fg, uint16_t bg, int scale)
+{
+    draw_text_impl(x, y, str, fg, bg, scale, true);
+}
+
+void p4_gfx_text_trans(int x, int y, const char *str, uint16_t fg, int scale)
+{
+    draw_text_impl(x, y, str, fg, 0, scale, false);
+}
+
+void p4_gfx_circle(int cx, int cy, int r, uint16_t color)
+{
+    if (!s_fb || r < 0) return;
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        put_px_raw(cx + x, cy + y, color, 255);
+        put_px_raw(cx + y, cy + x, color, 255);
+        put_px_raw(cx - y, cy + x, color, 255);
+        put_px_raw(cx - x, cy + y, color, 255);
+        put_px_raw(cx - x, cy - y, color, 255);
+        put_px_raw(cx - y, cy - x, color, 255);
+        put_px_raw(cx + y, cy - x, color, 255);
+        put_px_raw(cx + x, cy - y, color, 255);
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
+    }
+    mark_dirty(cx - r, cy - r, 2 * r + 1, 2 * r + 1);
+}
+
+void p4_gfx_fill_circle(int cx, int cy, int r, uint16_t color)
+{
+    if (!s_fb || r < 0) return;
+    int x = r, y = 0, err = 1 - r;
+    while (x >= y) {
+        hline_raw(cx - x, cy + y, 2 * x + 1, color);
+        hline_raw(cx - x, cy - y, 2 * x + 1, color);
+        hline_raw(cx - y, cy + x, 2 * y + 1, color);
+        hline_raw(cx - y, cy - x, 2 * y + 1, color);
+        y++;
+        if (err < 0) {
+            err += 2 * y + 1;
+        } else {
+            x--;
+            err += 2 * (y - x) + 1;
+        }
+    }
+    mark_dirty(cx - r, cy - r, 2 * r + 1, 2 * r + 1);
+}
+
+void p4_gfx_round_rect(int x, int y, int w, int h, int r, uint16_t color)
+{
+    if (!s_fb || w <= 0 || h <= 0) return;
+    if (r < 0) r = 0;
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    hline_raw(x + r, y, w - 2 * r, color);
+    hline_raw(x + r, y + h - 1, w - 2 * r, color);
+    for (int yy = y + r; yy < y + h - r; yy++) {
+        put_px_raw(x, yy, color, 255);
+        put_px_raw(x + w - 1, yy, color, 255);
+    }
+    int px = r, py = 0, err = 1 - r;
+    int lx = x + r, rx = x + w - 1 - r;
+    int ty = y + r, by = y + h - 1 - r;
+    while (px >= py) {
+        put_px_raw(lx - px, ty - py, color, 255); put_px_raw(lx - py, ty - px, color, 255);
+        put_px_raw(rx + px, ty - py, color, 255); put_px_raw(rx + py, ty - px, color, 255);
+        put_px_raw(lx - px, by + py, color, 255); put_px_raw(lx - py, by + px, color, 255);
+        put_px_raw(rx + px, by + py, color, 255); put_px_raw(rx + py, by + px, color, 255);
+        py++;
+        if (err < 0) err += 2 * py + 1;
+        else { px--; err += 2 * (py - px) + 1; }
+    }
+    mark_dirty(x, y, w, h);
+}
+
+void p4_gfx_fill_round_rect(int x, int y, int w, int h, int r, uint16_t color)
+{
+    if (!s_fb || w <= 0 || h <= 0) return;
+    if (r <= 0) { p4_gfx_fill_rect(x, y, w, h, color); return; }
+    if (r * 2 > w) r = w / 2;
+    if (r * 2 > h) r = h / 2;
+    for (int yy = y + r; yy < y + h - r; yy++) {
+        hline_raw(x, yy, w, color);
+    }
+    int px = r, py = 0, err = 1 - r;
+    int lx = x + r, rx = x + w - 1 - r;
+    int ty = y + r, by = y + h - 1 - r;
+    while (px >= py) {
+        hline_raw(lx - px, ty - py, (rx + px) - (lx - px) + 1, color);
+        hline_raw(lx - px, by + py, (rx + px) - (lx - px) + 1, color);
+        hline_raw(lx - py, ty - px, (rx + py) - (lx - py) + 1, color);
+        hline_raw(lx - py, by + px, (rx + py) - (lx - py) + 1, color);
+        py++;
+        if (err < 0) err += 2 * py + 1;
+        else { px--; err += 2 * (py - px) + 1; }
+    }
+    mark_dirty(x, y, w, h);
+}
+
+static void thick_seg_raw(int x0, int y0, int x1, int y1, int r, uint16_t color, uint8_t alpha)
+{
+    int dx = x1 > x0 ? (x1 - x0) : (x0 - x1);
+    int sx = x0 < x1 ? 1 : -1;
+    int dy = -(y1 > y0 ? (y1 - y0) : (y0 - y1));
+    int sy = y0 < y1 ? 1 : -1;
+    int err = dx + dy;
+    int r2 = r * r + 1;
+    while (1) {
+        for (int oy = -r; oy <= r; oy++) {
+            for (int ox = -r; ox <= r; ox++) {
+                if (ox * ox + oy * oy <= r2) {
+                    put_px_raw(x0 + ox, y0 + oy, color, alpha);
+                }
+            }
+        }
+        if (x0 == x1 && y0 == y1) break;
+        int e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x0 += sx; }
+        if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+}
+
+void p4_gfx_thick_line(int x0, int y0, int x1, int y1, int thick, uint16_t color, uint8_t alpha)
+{
+    if (!s_fb || thick < 1) return;
+    int r = thick / 2;
+    thick_seg_raw(x0, y0, x1, y1, r, color, alpha);
+    int minx = (x0 < x1 ? x0 : x1) - r, maxx = (x0 > x1 ? x0 : x1) + r;
+    int miny = (y0 < y1 ? y0 : y1) - r, maxy = (y0 > y1 ? y0 : y1) + r;
+    mark_dirty(minx, miny, maxx - minx + 1, maxy - miny + 1);
+}
+
+void p4_gfx_bezier_quad(int x0, int y0, int cx, int cy, int x1, int y1,
+                        int thick, uint16_t color, uint8_t alpha)
+{
+    if (!s_fb || thick < 1) return;
+    int r = thick / 2;
+    const int SEGS = 14;
+    int px = x0, py = y0;
+    int minx = x0, maxx = x0, miny = y0, maxy = y0;
+    for (int s = 1; s <= SEGS; s++) {
+        float t = (float)s / (float)SEGS;
+        float it = 1.0f - t;
+        int nx = (int)(it * it * (float)x0 + 2.0f * it * t * (float)cx + t * t * (float)x1);
+        int ny = (int)(it * it * (float)y0 + 2.0f * it * t * (float)cy + t * t * (float)y1);
+        thick_seg_raw(px, py, nx, ny, r, color, alpha);
+        if (nx < minx) minx = nx;
+        if (nx > maxx) maxx = nx;
+        if (ny < miny) miny = ny;
+        if (ny > maxy) maxy = ny;
+        px = nx; py = ny;
+    }
+    mark_dirty(minx - r, miny - r, (maxx - minx) + 2 * r + 1, (maxy - miny) + 2 * r + 1);
 }

@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <unistd.h>
 #include "esp_log.h"
+#include "esp_attr.h"
 
 static const char *TAG = "p4_storage";
 
@@ -38,12 +39,12 @@ esp_err_t p4_preset_save(const char *bank, const char *name)
     p4_sd_get_status(&st);
     if (!st.mounted) return ESP_ERR_INVALID_STATE;
 
-    /* Enumerate all registered control IDs from the Layer 1 JSON schema (zero external deps) */
-    static char schema_buf[4096];
+    /* Enumerate all registered control IDs from the Layer 1 JSON schema (staged in PSRAM) */
+    static EXT_RAM_BSS_ATTR char schema_buf[4096];
     size_t slen = p4_controls_serialize_schema(schema_buf, sizeof(schema_buf));
     if (slen == 0) return ESP_FAIL;
 
-    static char out_json[3072];
+    static EXT_RAM_BSS_ATTR char out_json[3072];
     int pos = snprintf(out_json, sizeof(out_json), "{\"name\":\"%.31s\",\"params\":{", name);
     int written_params = 0;
 

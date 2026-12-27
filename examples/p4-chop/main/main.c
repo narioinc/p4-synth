@@ -23,6 +23,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_usb_midi.h"
 #include "p4synth/p4_midi_surface.h"
@@ -554,6 +555,13 @@ static void render_ui(const p4_audio_stats_t *ast, const p4_usb_midi_status_t *m
     }
 
     /* Native 1280x720 HD Layout */
+    p4_settings_theme_t sth = {
+        .synth_title = "P4-CHOP", .bg = C_BG, .panel = C_PANEL, .panel2 = C_PANEL2,
+        .border = C_BRD, .accent = C_CYAN, .accent2 = C_AMBER,
+        .text = C_WHITE, .text_on_accent = C_BG, .muted = C_GREEN, .danger = C_RED, .on_panic = NULL,
+    };
+    if (p4_settings_is_open()) { p4_settings_draw(&sth); return; }
+
     p4_gfx_clear(C_BG);
     p4_gfx_fill_rect(0, 0, 1280, 62, C_PANEL);
     p4_gfx_fill_rect(0, 61, 1280, 2, C_CYAN);
@@ -567,13 +575,14 @@ static void render_ui(const p4_audio_stats_t *ast, const p4_usb_midi_status_t *m
     draw_btn(698, 8, 160, 46, r_act ? "RESAMP REC" : "RESAMPLE",
              r_act ? C_RED : C_PANEL2, C_WHITE, r_act ? C_WHITE : C_RED);
 
-    char stat[48];
+    char stat[40];
     if (mst && mst->connected) {
-        snprintf(stat, sizeof(stat), "PAD: %.14s | %4.1f%%", p4_surface_active_profile_name(), ast->cpu_load_pct);
+        snprintf(stat, sizeof(stat), "PAD:%.10s %3.0f%%", p4_surface_active_profile_name(), ast->cpu_load_pct);
     } else {
-        snprintf(stat, sizeof(stat), "CPU %4.1f%%  XR %lu", ast->cpu_load_pct, (unsigned long)ast->xruns);
+        snprintf(stat, sizeof(stat), "CPU %4.1f%% XR %lu", ast->cpu_load_pct, (unsigned long)ast->xruns);
     }
-    p4_gfx_text(880, 22, stat, mst && mst->connected ? C_AMBER : C_GREEN, C_PANEL, 2);
+    p4_gfx_text(874, 24, stat, mst && mst->connected ? C_AMBER : C_GREEN, C_PANEL, 2);
+    p4_settings_draw_button(1164, 8, 96, 46, &sth);
 
     /* Waveform Display (x=24..1256, y=76..258) — touch-scrubbable! */
     uint32_t sl_starts[P4_SLICER_MAX_SLICES];
@@ -656,6 +665,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 1000) return;
+    if (p4_settings_handle_touch(ev, NULL)) return;
 
     /* Waveform touch scrubbing (DOWN / MOVE / UP) */
     if (ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) {
@@ -674,6 +684,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
         if (p4_touch_in_rect(ev, 384, 8, 156, 46)) { p4_ctrl_set_value(CTRL_AUTO_SLICE, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
         if (p4_touch_in_rect(ev, 554, 8, 130, 46)) { p4_ctrl_set_value(CTRL_GRID_16, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
         if (p4_touch_in_rect(ev, 698, 8, 160, 46)) { p4_ctrl_set_value(CTRL_RESAMPLE, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+        if (p4_touch_in_rect(ev, 1164, 8, 96, 46)) { p4_settings_open(); return; }
 
         /* 4x4 MPC Slice Pads */
         p4_ui_rect_t pr = { 24, 274, 700, 422 };
@@ -789,6 +800,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&audio_cfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     /* Optional Universal MIDI Pad Surface (auto-detects M-VAVE SMC-PAD, Akai MPK4, MiniLab 3, Launchkey) */
     ESP_ERROR_CHECK(p4_surface_init(on_surface_event, NULL));

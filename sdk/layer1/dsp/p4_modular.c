@@ -1,7 +1,27 @@
 #include "p4synth/p4_modular.h"
+#include "p4synth/p4_fastmath.h"
 
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
+#include "esp_heap_caps.h"
+#include "esp_attr.h"
+
+p4_mod_graph_t *p4_modular_create(uint8_t num_voices)
+{
+    size_t sz = (sizeof(p4_mod_graph_t) + 63u) & ~63u;
+    p4_mod_graph_t *g = (p4_mod_graph_t *)heap_caps_aligned_calloc(64, 1, sz, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!g) {
+        g = (p4_mod_graph_t *)heap_caps_aligned_calloc(64, 1, sz, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    if (g) p4_modular_init(g, num_voices);
+    return g;
+}
+
+void p4_modular_destroy(p4_mod_graph_t *g)
+{
+    if (g) heap_caps_free(g);
+}
 
 void p4_modular_init(p4_mod_graph_t *g, uint8_t num_voices)
 {
@@ -188,7 +208,7 @@ void p4_modular_set_num_voices(p4_mod_graph_t *g, uint8_t num_voices)
     g->num_voices = num_voices;
 }
 
-static void gather_inputs(p4_mod_graph_t *g, const p4_mod_plan_t *plan,
+static void IRAM_ATTR gather_inputs(p4_mod_graph_t *g, const p4_mod_plan_t *plan,
                           uint8_t mod_id, int voice, bool dst_is_poly,
                           bool in_connected[P4_MOD_MAX_IN], size_t n)
 {
@@ -206,30 +226,28 @@ static void gather_inputs(p4_mod_graph_t *g, const p4_mod_plan_t *plan,
 
         in_connected[cb->dst_port] = true;
         float gain = g->cable_gain_cur[c];
+        if (fabsf(gain) < 1e-5f) continue;
         float *dst = g->in_scratch[cb->dst_port];
         bool src_poly = g->mods[cb->src_mod].is_poly;
 
         if (dst_is_poly) {
             int sv = src_poly ? voice : 0;
-            const float *src = g->out_buf[cb->src_mod][cb->src_port][sv];
-            for (size_t k = 0; k < n; k++) dst[k] += src[k] * gain;
+            p4_dsp_mac_f32(dst, g->out_buf[cb->src_mod][cb->src_port][sv], gain, n);
         } else {
             if (src_poly) {
                 /* Sum all active polyphonic voices into this global module input */
                 for (int v = 0; v < nv; v++) {
                     if (!g->voice_active[v]) continue;
-                    const float *src = g->out_buf[cb->src_mod][cb->src_port][v];
-                    for (size_t k = 0; k < n; k++) dst[k] += src[k] * gain;
+                    p4_dsp_mac_f32(dst, g->out_buf[cb->src_mod][cb->src_port][v], gain, n);
                 }
             } else {
-                const float *src = g->out_buf[cb->src_mod][cb->src_port][0];
-                for (size_t k = 0; k < n; k++) dst[k] += src[k] * gain;
+                p4_dsp_mac_f32(dst, g->out_buf[cb->src_mod][cb->src_port][0], gain, n);
             }
         }
     }
 }
 
-void p4_modular_process(p4_mod_graph_t *g, size_t n)
+void IRAM_ATTR p4_modular_process(p4_mod_graph_t *g, size_t n)
 {
     if (!g || n == 0 || n > P4_AUDIO_MAX_BLOCK_FRAMES) return;
     const p4_mod_plan_t *plan = &g->plans[g->active_plan];

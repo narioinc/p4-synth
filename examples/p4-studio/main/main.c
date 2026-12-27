@@ -23,6 +23,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -278,6 +279,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
     if (!ev) return;
 
     if (p4_display_width() >= 1000) {
+        if (p4_settings_handle_touch(ev, NULL)) return;
         static const uint16_t hd_sl_ids[8] = {
             CTRL_MORPH, CTRL_WARP, CTRL_CUTOFF, CTRL_RESO,
             CTRL_CHORUS, CTRL_DELAY, CTRL_REVERB, CTRL_VOLUME
@@ -292,7 +294,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
                 }
             }
             if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
-                p4_ota_reboot();
+                p4_settings_open();
                 return;
             }
             /* Bottom-Left Looper Row (y=440..552) */
@@ -473,6 +475,13 @@ static void draw_ui(void)
     uint16_t white = p4_rgb565(241, 245, 249);
 
     if (p4_display_width() >= 1000) {
+        p4_settings_theme_t sth = {
+            .synth_title = "P4-STUDIO", .bg = bg, .panel = hdr, .panel2 = pan2,
+            .border = brd, .accent = cyan, .accent2 = green,
+            .text = white, .text_on_accent = bg, .muted = amber, .danger = red, .on_panic = NULL,
+        };
+        if (p4_settings_is_open()) { p4_settings_draw(&sth); return; }
+
         p4_gfx_clear(bg);
         p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
         p4_gfx_fill_rect(0, 61, 1280, 2, green);
@@ -483,7 +492,7 @@ static void draw_ui(void)
             draw_hd_btn(250 + e * 210, 8, 198, 46, eng_names[e],
                         act ? amber : pan2, act ? bg : white, act ? white : brd);
         }
-        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+        p4_settings_draw_button(1110, 8, 146, 46, &sth);
 
         /* Top-Left: Giant 746x348 Real-Time 64-Band PIE FFT Spectrum + XY Mod Pad */
         p4_spectrum_compute(&s_spectrum);
@@ -646,6 +655,7 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     p4_audio_set_gain(2.60f); /* Calibrated live: ~0.65 peak on 1 key, ~0.85 soft-limited on 4-key chords */
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.forward_to_audio = false; /* Route through p4_surface + p4_midi_perf first */

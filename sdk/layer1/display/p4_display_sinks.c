@@ -168,8 +168,12 @@ static void waveshare_7dsi_flush_rect(void *vctx, int x, int y, int w, int h, co
     if (fb_w == WS_7DSI_V_RES && fb_h == WS_7DSI_H_RES) {
         /* Hardware ESP32-P4 PPA-SRM 270-deg CCW (=90-deg CW) DMA offload for large dirty rects */
         if (s_ppa_srm && ((x1 - x0) * (y1 - y0) >= 4096)) {
-            size_t in_bytes = (size_t)fb_w * (size_t)fb_h * sizeof(uint16_t);
-            esp_cache_msync((void *)rgb565, (in_bytes + 63u) & ~63u, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
+            /* Sync ONLY the dirty row span [y0..y1) instead of the entire 1.84 MB framebuffer! */
+            uintptr_t src_addr = (uintptr_t)&rgb565[(size_t)y0 * (size_t)fb_w];
+            size_t src_len = (size_t)(y1 - y0) * (size_t)fb_w * sizeof(uint16_t);
+            uintptr_t src_aligned = src_addr & ~63u;
+            size_t src_aligned_len = ((src_addr - src_aligned) + src_len + 63u) & ~63u;
+            esp_cache_msync((void *)src_aligned, src_aligned_len, ESP_CACHE_MSYNC_FLAG_DIR_C2M);
             ppa_srm_oper_config_t srm = {
                 .in = {
                     .buffer = rgb565,

@@ -27,6 +27,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -274,6 +275,18 @@ static void draw_orion_panel(void)
         return;
     }
 
+    if (p4_settings_is_open()) {
+        p4_settings_theme_t th = {
+            .synth_title = "ORION-XA", .bg = C_BLACK, .panel = C_STEEL, .panel2 = C_BLACK,
+            .border = C_IVORY, .accent = C_OB_BLUE, .accent2 = C_WOOD2,
+            .text = C_IVORY, .text_on_accent = C_IVORY, .muted = p4_rgb565(150, 160, 174),
+            .danger = p4_rgb565(168, 38, 32), .on_panic = NULL,
+        };
+        p4_settings_draw(&th);
+        p4_display_present();
+        return;
+    }
+
     p4_gfx_fill_rect(0, 0, 1280, 720, C_BLACK);
     /* Walnut Wood Side Cheeks */
     p4_gfx_fill_rect(0, 0, 24, 720, C_WOOD1);
@@ -297,18 +310,24 @@ static void draw_orion_panel(void)
     snprintf(pbuf, sizeof(pbuf), "A%d %s", s_cur_patch + 1, s_patches[s_cur_patch].name);
     p4_gfx_text(434, 28, pbuf, C_RED_LED, C_BLACK, 2);
 
-    /* Hardware Toggle Switches */
-    const char *sw_lbl[5] = { s_pole24 ? "24DB 4P" : "12DB 2P", s_sync ? "SYNC ON" : "SYNC OFF",
-                              s_unison ? "UNISON" : "POLY 8", s_drift ? "DRIFT ON" : "DRIFT 0", "REBOOT" };
-    const bool  sw_on[5]  = { s_pole24, s_sync, s_unison, s_drift, false };
-    for (int i = 0; i < 5; i++) {
+    /* Hardware Toggle Switches + Settings */
+    const char *sw_lbl[4] = { s_pole24 ? "24DB 4P" : "12DB 2P", s_sync ? "SYNC ON" : "SYNC OFF",
+                              s_unison ? "UNISON" : "POLY 8", s_drift ? "DRIFT ON" : "DRIFT 0" };
+    const bool  sw_on[4]  = { s_pole24, s_sync, s_unison, s_drift };
+    for (int i = 0; i < 4; i++) {
         int bx = 724 + i * 104;
-        uint16_t bg = (i == 4) ? p4_rgb565(120, 32, 28) : C_STEEL;
-        p4_gfx_fill_rect(bx, 14, 98, 48, bg);
+        p4_gfx_fill_rect(bx, 14, 98, 48, C_STEEL);
         p4_gfx_rect(bx, 14, 98, 48, sw_on[i] ? C_OB_BLUE : C_IVORY);
-        if (i < 4) p4_gfx_fill_rect(bx + 8, 20, 8, 8, sw_on[i] ? C_RED_LED : C_BLACK);
-        p4_gfx_text(bx + 10, 36, sw_lbl[i], C_IVORY, bg, 1);
+        p4_gfx_fill_rect(bx + 8, 20, 8, 8, sw_on[i] ? C_RED_LED : C_BLACK);
+        p4_gfx_text(bx + 10, 36, sw_lbl[i], C_IVORY, C_STEEL, 1);
     }
+    p4_settings_theme_t sth = {
+        .synth_title = "ORION-XA", .bg = C_BLACK, .panel = C_STEEL, .panel2 = C_BLACK,
+        .border = C_IVORY, .accent = C_OB_BLUE, .accent2 = C_WOOD2,
+        .text = C_IVORY, .text_on_accent = C_IVORY, .muted = p4_rgb565(150, 160, 174),
+        .danger = p4_rgb565(168, 38, 32), .on_panic = NULL,
+    };
+    p4_settings_draw_button(724 + 4 * 104, 14, 98, 48, &sth);
 
     /* 2 Rows x 5 Full-Size Vintage Rotary-Style Parameter Modules framed by Blue Rules */
     for (int i = 0; i < 10; i++) {
@@ -358,6 +377,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 800) return;
+    if (p4_settings_handle_touch(ev, NULL)) { s_ui_dirty = true; return; }
 
     if (ev->type == P4_TOUCH_DOWN) {
         if (ev->y < 72 && ev->x >= 724) {
@@ -366,7 +386,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             else if (i == 1) p4_ctrl_set_value(CTRL_SYNC, s_sync ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 2) p4_ctrl_set_value(CTRL_UNISON, s_unison ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 3) p4_ctrl_set_value(CTRL_DRIFT, s_drift ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
-            else if (i == 4) p4_ota_reboot();
+            else if (i == 4) p4_settings_open();
             s_ui_dirty = true;
             return;
         }
@@ -456,6 +476,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

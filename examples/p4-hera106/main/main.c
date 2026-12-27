@@ -28,6 +28,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -284,6 +285,18 @@ static void draw_j106_panel(void)
         return;
     }
 
+    if (p4_settings_is_open()) {
+        p4_settings_theme_t th = {
+            .synth_title = "HERA-106", .bg = C_SLATE, .panel = C_DARK, .panel2 = C_SLATE2,
+            .border = C_CREAM, .accent = C_CRIMSON, .accent2 = C_SKY,
+            .text = C_CREAM, .text_on_accent = C_CREAM, .muted = C_YELLOW,
+            .danger = p4_rgb565(175, 38, 38), .on_panic = NULL,
+        };
+        p4_settings_draw(&th);
+        p4_display_present();
+        return;
+    }
+
     p4_gfx_fill_rect(0, 0, 1280, 720, C_SLATE);
     p4_gfx_fill_rect(0, 0, 16, 720, C_DARK);
     p4_gfx_fill_rect(1264, 0, 16, 720, C_DARK);
@@ -302,20 +315,27 @@ static void draw_j106_panel(void)
     snprintf(pbuf, sizeof(pbuf), "1%d  %s", s_cur_patch + 1, s_patches[s_cur_patch].name);
     p4_gfx_text(402, 28, pbuf, C_RED_LED, p4_rgb565(32, 10, 10), 2);
 
-    /* Waveform & Iconic Bright-Yellow CHORUS I / II Buttons */
-    const char *sw_lbl[5] = { s_saw ? "SAW ON" : "SAW OFF", s_pulse ? "PLS ON" : "PLS OFF",
-                              "CHORUS I", "CHORUS II", "REBOOT" };
-    const bool  sw_on[5]  = { s_saw, s_pulse, s_ch1, s_ch2, false };
-    for (int i = 0; i < 5; i++) {
+    /* Waveform & Iconic Bright-Yellow CHORUS I / II Buttons + SETTINGS */
+    const char *sw_lbl[4] = { s_saw ? "SAW ON" : "SAW OFF", s_pulse ? "PLS ON" : "PLS OFF",
+                              "CHORUS I", "CHORUS II" };
+    const bool  sw_on[4]  = { s_saw, s_pulse, s_ch1, s_ch2 };
+    for (int i = 0; i < 4; i++) {
         int bx = 690 + i * 112;
         bool is_ch = (i == 2 || i == 3);
-        uint16_t bg = (i == 4) ? p4_rgb565(132, 34, 34) : (is_ch ? C_YELLOW : (sw_on[i] ? C_SKY : C_SLATE2));
+        uint16_t bg = is_ch ? C_YELLOW : (sw_on[i] ? C_SKY : C_SLATE2);
         uint16_t fg = (is_ch || sw_on[i]) ? C_DARK : C_CREAM;
         p4_gfx_fill_rect(bx, 12, 104, 48, bg);
         p4_gfx_rect(bx, 12, 104, 48, C_CREAM);
-        if (i < 4) p4_gfx_fill_rect(bx + 8, 18, 10, 10, sw_on[i] ? C_RED_LED : C_DARK);
+        p4_gfx_fill_rect(bx + 8, 18, 10, 10, sw_on[i] ? C_RED_LED : C_DARK);
         p4_gfx_text(bx + 10, 36, sw_lbl[i], fg, bg, 1);
     }
+    p4_settings_theme_t sth = {
+        .synth_title = "HERA-106", .bg = C_SLATE, .panel = C_DARK, .panel2 = C_SLATE2,
+        .border = C_CREAM, .accent = C_CRIMSON, .accent2 = C_SKY,
+        .text = C_CREAM, .text_on_accent = C_CREAM, .muted = C_YELLOW,
+        .danger = p4_rgb565(175, 38, 38), .on_panic = NULL,
+    };
+    p4_settings_draw_button(690 + 4 * 112, 12, 104, 48, &sth);
 
     /* Section Color Headers (LFO | DCO | HPF | VCF | ENV) */
     p4_gfx_fill_rect(28, 88, 484, 26, C_CRIMSON);
@@ -376,6 +396,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 800) return;
+    if (p4_settings_handle_touch(ev, NULL)) { s_ui_dirty = true; return; }
 
     if (ev->type == P4_TOUCH_DOWN) {
         if (ev->y < 72 && ev->x >= 690) {
@@ -384,7 +405,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             else if (i == 1) p4_ctrl_set_value(CTRL_PULSE, s_pulse ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 2) p4_ctrl_set_value(CTRL_CHORUS_1, s_ch1 ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 3) p4_ctrl_set_value(CTRL_CHORUS_2, s_ch2 ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
-            else if (i == 4) p4_ota_reboot();
+            else if (i == 4) p4_settings_open();
             s_ui_dirty = true;
             return;
         }
@@ -472,6 +493,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

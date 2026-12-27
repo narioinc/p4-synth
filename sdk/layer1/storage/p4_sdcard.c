@@ -10,6 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_vfs_fat.h"
 #include "driver/sdmmc_host.h"
@@ -75,7 +76,8 @@ static void write_wav_header(FILE *f, uint32_t sample_rate, uint32_t data_bytes)
 static void tape_writer_task(void *arg)
 {
     (void)arg;
-    static int16_t chunk[4096 * 2]; /* 16 KB write block */
+    static EXT_RAM_BSS_ATTR int16_t chunk[4096 * 2]; /* 16 KB staging in PSRAM (frees 16 KB internal DRAM) */
+    uint8_t *dma_sec = (uint8_t *)heap_caps_aligned_alloc(64, 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
 
     while (1) {
         if (!atomic_load_explicit(&s_tape_active, memory_order_acquire)) {
@@ -98,6 +100,7 @@ static void tape_writer_task(void *arg)
             atomic_store_explicit(&s_tape_active, false, memory_order_release);
             continue;
         }
+        if (dma_sec) setvbuf(f, NULL, _IONBF, 0);
 
         s_tape_bytes = 0;
         write_wav_header(f, s_tape_sr, 0);
@@ -117,8 +120,22 @@ static void tape_writer_task(void *arg)
                     chunk[i * 2u + 1] = s_tape_ring[idx * 2u + 1];
                 }
                 atomic_store_explicit(&s_tape_r, r + take, memory_order_release);
-                size_t wr = fwrite(chunk, sizeof(int16_t) * 2u, take, f);
-                s_tape_bytes += (uint32_t)(wr * 4u);
+                const uint8_t *src = (const uint8_t *)chunk;
+                size_t total_b = (size_t)take * 4u;
+                size_t written_b = 0;
+                if (dma_sec) {
+                    while (written_b < total_b) {
+                        size_t step = total_b - written_b;
+                        if (step > 512u) step = 512u;
+                        memcpy(dma_sec, src + written_b, step);
+                        size_t wr = fwrite(dma_sec, 1, step, f);
+                        if (wr == 0) break;
+                        written_b += wr;
+                    }
+                } else {
+                    written_b = fwrite(src, 1, total_b, f);
+                }
+                s_tape_bytes += (uint32_t)written_b;
             } else if (stopping) {
                 break;
             } else {

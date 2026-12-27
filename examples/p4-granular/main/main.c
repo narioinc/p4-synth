@@ -24,6 +24,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -261,13 +262,14 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
     if (!ev) return;
 
     if (p4_display_width() >= 1000) {
+        if (p4_settings_handle_touch(ev, NULL)) return;
         if (ev->type == P4_TOUCH_DOWN) {
             if (p4_touch_in_rect(ev, 870, 8, 220, 46)) {
                 p4_ctrl_set_value(CTRL_HOLD, s_hold ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
                 return;
             }
             if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
-                p4_ota_reboot();
+                p4_settings_open();
                 return;
             }
         }
@@ -335,6 +337,13 @@ static void draw_ui(void)
     uint16_t white = p4_rgb565(241, 245, 249);
 
     if (p4_display_width() >= 1000) {
+        p4_settings_theme_t sth = {
+            .synth_title = "P4-GRANULAR", .bg = bg, .panel = hdr, .panel2 = pan2,
+            .border = brd, .accent = violet, .accent2 = amber,
+            .text = white, .text_on_accent = bg, .muted = cyan, .danger = red, .on_panic = NULL,
+        };
+        if (p4_settings_is_open()) { p4_settings_draw(&sth); return; }
+
         p4_gfx_clear(bg);
         p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
         p4_gfx_fill_rect(0, 61, 1280, 2, violet);
@@ -349,7 +358,7 @@ static void draw_ui(void)
 
         draw_hd_btn(870, 8, 220, 46, s_hold ? "HOLD: DRONE ON" : "HOLD: OFF",
                     s_hold ? amber : pan2, s_hold ? bg : white, s_hold ? white : amber);
-        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+        p4_settings_draw_button(1110, 8, 146, 46, &sth);
 
         /* Left: Giant 746x620 Grain Cloud XY Scrubber Canvas */
         const int cx = 24, cy = 76, cw = 746, ch = 620;
@@ -495,6 +504,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

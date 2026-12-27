@@ -26,6 +26,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -196,6 +197,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 1000) return;
+    if (p4_settings_handle_touch(ev, NULL)) return;
 
     static const uint16_t sl_ids[8] = {
         CTRL_BPM, CTRL_SWING, CTRL_EUCLID, CTRL_WAVEFOLD,
@@ -218,7 +220,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             return;
         }
         if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
-            p4_ota_reboot();
+            p4_settings_open();
             return;
         }
         /* 4-Track x 16-Step Touch Grid (x=96..1256, y=82..466) */
@@ -270,6 +272,13 @@ static void draw_ui(void)
     uint16_t dim = p4_rgb565(30, 41, 59);
 
     if (p4_display_width() >= 1000) {
+        p4_settings_theme_t sth = {
+            .synth_title = "P4-GROOVEBOX", .bg = bg, .panel = hdr, .panel2 = pan2,
+            .border = brd, .accent = amber, .accent2 = cyan,
+            .text = white, .text_on_accent = bg, .muted = green, .danger = red, .on_panic = NULL,
+        };
+        if (p4_settings_is_open()) { p4_settings_draw(&sth); return; }
+
         p4_gfx_clear(bg);
         p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
         p4_gfx_fill_rect(0, 61, 1280, 2, amber);
@@ -285,7 +294,7 @@ static void draw_ui(void)
         char ttxt[32];
         snprintf(ttxt, sizeof(ttxt), "TUNE: %.14s", s_tuning.name);
         draw_hd_btn(752, 8, 340, 46, ttxt, pan2, amber, brd);
-        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+        p4_settings_draw_button(1110, 8, 146, 46, &sth);
 
         /* 4-Track x 16-Step Giant Interactive Euclidean Grid (y=82..466) */
         static const char *tlabels[4] = { "BD", "SD", "HH", "EP" };
@@ -443,6 +452,7 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     p4_audio_set_gain(2.2f);
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.forward_to_audio = false;

@@ -24,6 +24,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -226,8 +227,9 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
     if (!ev) return;
 
     if (p4_display_width() >= 1000) {
+        if (p4_settings_handle_touch(ev, NULL)) return;
         if (ev->type == P4_TOUCH_DOWN) {
-            /* Top bar: 4 Algo buttons + REBOOT */
+            /* Top bar: 4 Algo buttons + SETTINGS */
             for (int a = 0; a < 4; a++) {
                 if (p4_touch_in_rect(ev, 210 + a * 218, 8, 206, 46)) {
                     p4_ctrl_set_value(CTRL_ALGO, (float)a / 3.0f, P4_CTRL_SRC_HARDWARE);
@@ -235,7 +237,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
                 }
             }
             if (p4_touch_in_rect(ev, 1110, 8, 146, 46)) {
-                p4_ota_reboot();
+                p4_settings_open();
                 return;
             }
         }
@@ -303,6 +305,13 @@ static void draw_ui(void)
     uint16_t white = p4_rgb565(241, 245, 249);
 
     if (p4_display_width() >= 1000) {
+        p4_settings_theme_t sth = {
+            .synth_title = "P4-FM8", .bg = bg, .panel = hdr, .panel2 = pan2,
+            .border = brd, .accent = green, .accent2 = amber,
+            .text = white, .text_on_accent = bg, .muted = cyan, .danger = red, .on_panic = NULL,
+        };
+        if (p4_settings_is_open()) { p4_settings_draw(&sth); return; }
+
         p4_gfx_clear(bg);
         p4_gfx_fill_rect(0, 0, 1280, 62, hdr);
         p4_gfx_fill_rect(0, 61, 1280, 2, green);
@@ -313,7 +322,7 @@ static void draw_ui(void)
             draw_hd_btn(210 + a * 218, 8, 206, 46, algo_names[a],
                         act ? amber : pan2, act ? bg : white, act ? white : brd);
         }
-        draw_hd_btn(1110, 8, 146, 46, "REBOOT", red, white, white);
+        p4_settings_draw_button(1110, 8, 146, 46, &sth);
 
         /* Left: 8-Operator Block Diagram + XY Performance Pad (x=24..724, y=76..696) */
         const int gx = 24, gy = 76, gw = 700, gh = 620;
@@ -434,6 +443,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

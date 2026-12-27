@@ -1,5 +1,6 @@
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4synth.h"
+#include "p4synth/p4_fastmath.h"
 #include "es8311_codec.h"
 
 #include <string.h>
@@ -100,16 +101,17 @@ static void IRAM_ATTR audio_core1_task(void *arg)
         float pk_l = 0.0f;
         float pk_r = 0.0f;
         const float tgt_gain = s_master_gain;
+        const bool gain_moving = (fabsf(tgt_gain - sm_gain) > 1e-5f);
         for (size_t i = 0; i < frames; i++) {
-            sm_gain += 0.002f * (tgt_gain - sm_gain); /* ~10 ms zipper-free gain ramp */
-            float xl = isfinite(s_left[i])  ? s_left[i]  : 0.0f;
-            float xr = isfinite(s_right[i]) ? s_right[i] : 0.0f;
+            if (gain_moving) sm_gain += 0.002f * (tgt_gain - sm_gain); /* ~10 ms zipper-free gain ramp */
+            float xl = p4_fast_scrub(s_left[i]);
+            float xr = p4_fast_scrub(s_right[i]);
 
             /* 1st-order DC blocker removes asymmetric saturation / voice-steal DC steps */
             float yl = xl - dc_x_l + dc_r * dc_y_l;
             float yr = xr - dc_x_r + dc_r * dc_y_r;
-            dc_x_l = xl; dc_y_l = (fabsf(yl) < 1e-20f) ? 0.0f : yl;
-            dc_x_r = xr; dc_y_r = (fabsf(yr) < 1e-20f) ? 0.0f : yr;
+            dc_x_l = xl; dc_y_l = p4_fast_scrub(yl);
+            dc_x_r = xr; dc_y_r = p4_fast_scrub(yr);
 
             /* Continuous smooth soft-limiter (no step transition at gain=1.01, zero hard clip) */
             float l = fast_tanhf(yl * sm_gain);

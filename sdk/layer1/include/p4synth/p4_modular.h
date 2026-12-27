@@ -80,11 +80,17 @@ typedef struct {
     uint8_t        num_voices;          /*!< Active voice budget (1..P4_MOD_MAX_VOICES) */
     bool           voice_active[P4_MOD_MAX_VOICES];
     float          cable_gain_cur[P4_MOD_MAX_CABLES]; /*!< Click-free slewed gains on Core 1 */
-    /* Per-module, per-port, per-voice output buffers (persist 1 block for feedback) */
-    float          out_buf[P4_MOD_MAX_MODULES][P4_MOD_MAX_OUT][P4_MOD_MAX_VOICES][P4_AUDIO_MAX_BLOCK_FRAMES];
-    /* Scratch input accumulation buffers (Core 1 only) */
-    float          in_scratch[P4_MOD_MAX_IN][P4_AUDIO_MAX_BLOCK_FRAMES];
+    /* Per-module, per-port, per-voice output buffers (16-byte aligned for SIMD) */
+    float          out_buf[P4_MOD_MAX_MODULES][P4_MOD_MAX_OUT][P4_MOD_MAX_VOICES][P4_AUDIO_MAX_BLOCK_FRAMES] __attribute__((aligned(16)));
+    /* Scratch input accumulation buffers (Core 1 only, 16-byte aligned) */
+    float          in_scratch[P4_MOD_MAX_IN][P4_AUDIO_MAX_BLOCK_FRAMES] __attribute__((aligned(16)));
 } p4_mod_graph_t;
+
+/** @brief Allocate a 64-byte aligned modular graph in PSRAM (safe default — avoids filling internal DRAM). */
+p4_mod_graph_t *p4_modular_create(uint8_t num_voices);
+
+/** @brief Free a graph allocated with p4_modular_create(). */
+void p4_modular_destroy(p4_mod_graph_t *g);
 
 /** @brief Initialize a modular patchbay graph (call once before adding modules). */
 void p4_modular_init(p4_mod_graph_t *g, uint8_t num_voices);

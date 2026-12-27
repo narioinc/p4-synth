@@ -27,6 +27,7 @@
 #include "p4synth/p4_controls.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
+#include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -310,6 +311,18 @@ static void draw_mars8_panel(void)
         return;
     }
 
+    if (p4_settings_is_open()) {
+        p4_settings_theme_t th = {
+            .synth_title = "MARS-8", .bg = C_CHASSIS, .panel = C_DARK, .panel2 = C_PANEL,
+            .border = C_SILVER, .accent = C_ORANGE, .accent2 = C_AMBER,
+            .text = C_CREAM, .text_on_accent = C_DARK, .muted = C_SILK,
+            .danger = p4_rgb565(172, 42, 34), .on_panic = NULL,
+        };
+        p4_settings_draw(&th);
+        p4_display_present();
+        return;
+    }
+
     /* Outer aluminum end-cheeks + charcoal faceplate */
     p4_gfx_fill_rect(0, 0, 1280, 720, C_CHASSIS);
     p4_gfx_fill_rect(0, 0, 18, 720, C_SILVER);
@@ -329,21 +342,27 @@ static void draw_mars8_panel(void)
     snprintf(pbuf, sizeof(pbuf), "%d  %s", s_cur_patch + 1, s_patches[s_cur_patch].name);
     p4_gfx_text(448, 28, pbuf, C_RED_LED, p4_rgb565(24, 10, 10), 2);
 
-    /* Hardware Toggle Switches in Header: SYNC, 24dB/12dB, CHORUS, REBOOT */
-    const char *sw_lbl[4] = { s_sync ? "SYNC ON" : "SYNC OFF",
+    /* Hardware Toggle Switches in Header: SYNC, 24dB/12dB, CHORUS, SETTINGS */
+    const char *sw_lbl[3] = { s_sync ? "SYNC ON" : "SYNC OFF",
                               s_slope24 ? "VCF 24DB" : "VCF 12DB",
-                              s_chorus_on ? "CHORUS ON" : "CHORUS OFF",
-                              "REBOOT" };
-    const bool  sw_on[4]  = { s_sync, s_slope24, s_chorus_on, false };
-    for (int i = 0; i < 4; i++) {
+                              s_chorus_on ? "CHORUS ON" : "CHORUS OFF" };
+    const bool  sw_on[3]  = { s_sync, s_slope24, s_chorus_on };
+    for (int i = 0; i < 3; i++) {
         int bx = 760 + i * 122;
-        uint16_t bg = (i == 3) ? p4_rgb565(120, 36, 30) : (sw_on[i] ? C_ORANGE : C_PANEL);
+        uint16_t bg = sw_on[i] ? C_ORANGE : C_PANEL;
         uint16_t fg = sw_on[i] ? C_DARK : C_CREAM;
         p4_gfx_fill_rect(bx, 14, 114, 46, bg);
         p4_gfx_rect(bx, 14, 114, 46, C_SILVER);
-        if (i < 3) p4_gfx_fill_rect(bx + 8, 20, 8, 8, sw_on[i] ? C_RED_LED : C_DARK);
+        p4_gfx_fill_rect(bx + 8, 20, 8, 8, sw_on[i] ? C_RED_LED : C_DARK);
         p4_gfx_text(bx + 10, 34, sw_lbl[i], fg, bg, 1);
     }
+    p4_settings_theme_t sth = {
+        .synth_title = "MARS-8", .bg = C_CHASSIS, .panel = C_DARK, .panel2 = C_PANEL,
+        .border = C_SILVER, .accent = C_ORANGE, .accent2 = C_AMBER,
+        .text = C_CREAM, .text_on_accent = C_DARK, .muted = C_SILK,
+        .danger = p4_rgb565(172, 42, 34), .on_panic = NULL,
+    };
+    p4_settings_draw_button(760 + 3 * 122, 14, 114, 46, &sth);
 
     /* Section Frames (VCO MOD | VCO | VCF | ENV) with Vintage Silkscreen Lines */
     p4_gfx_rect(28, 92, 488, 486, C_SILK);
@@ -411,6 +430,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 800) return;
+    if (p4_settings_handle_touch(ev, NULL)) { s_ui_dirty = true; return; }
 
     if (ev->type == P4_TOUCH_DOWN) {
         if (ev->y < 72 && ev->x >= 760) {
@@ -418,7 +438,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             if (i == 0) p4_ctrl_set_value(CTRL_SYNC, s_sync ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 1) p4_ctrl_set_value(CTRL_SLOPE_24, s_slope24 ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
             else if (i == 2) p4_ctrl_set_value(CTRL_CHORUS, s_chorus_on ? 0.0f : 1.0f, P4_CTRL_SRC_HARDWARE);
-            else if (i == 3) p4_ota_reboot();
+            else if (i == 3) p4_settings_open();
             s_ui_dirty = true;
             return;
         }
@@ -511,6 +531,7 @@ void app_main(void)
     };
     ESP_ERROR_CHECK(p4_audio_init(&acfg));
     ESP_ERROR_CHECK(p4_audio_start());
+    p4_settings_init();
 
     p4_usb_midi_config_t mcfg = P4_USB_MIDI_CONFIG_DEFAULT();
     mcfg.event_cb = on_midi;

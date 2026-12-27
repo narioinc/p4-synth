@@ -91,6 +91,26 @@ void p4_gfx_fill_rect(int x, int y, int w, int h, uint16_t color);
 void p4_gfx_rect(int x, int y, int w, int h, uint16_t color);
 void p4_gfx_text(int x, int y, const char *str, uint16_t fg, uint16_t bg, int scale);
 
+/* High-performance vector & alpha RGB565 primitives (single mark_dirty per shape) */
+static inline uint16_t p4_gfx_blend565(uint16_t fg, uint16_t bg, uint8_t alpha)
+{
+    /* Fast 5-bit RGB565 alpha blend (alpha 0..255 -> 0..32) */
+    uint32_t a = ((uint32_t)alpha + 4u) >> 3;
+    uint32_t f = (fg | ((uint32_t)fg << 16)) & 0x07E0F81Fu;
+    uint32_t b = (bg | ((uint32_t)bg << 16)) & 0x07E0F81Fu;
+    uint32_t r = ((((f - b) * a) >> 5) + b) & 0x07E0F81Fu;
+    return (uint16_t)(r | (r >> 16));
+}
+
+void p4_gfx_text_trans(int x, int y, const char *str, uint16_t fg, int scale);
+void p4_gfx_circle(int cx, int cy, int r, uint16_t color);
+void p4_gfx_fill_circle(int cx, int cy, int r, uint16_t color);
+void p4_gfx_round_rect(int x, int y, int w, int h, int r, uint16_t color);
+void p4_gfx_fill_round_rect(int x, int y, int w, int h, int r, uint16_t color);
+void p4_gfx_thick_line(int x0, int y0, int x1, int y1, int thick, uint16_t color, uint8_t alpha);
+void p4_gfx_bezier_quad(int x0, int y0, int cx, int cy, int x1, int y1,
+                        int thick, uint16_t color, uint8_t alpha);
+
 #ifdef __cplusplus
 }
 #endif
