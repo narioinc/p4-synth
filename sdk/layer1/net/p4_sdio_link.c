@@ -622,7 +622,13 @@ static void handle_rx_packet(const uint8_t *buf, size_t len)
         } else if (oh.cmd == P4_OTA_CMD_DATA) {
             err = p4_ota_sd_upload_write(chunk, chunk_len);
         } else if (oh.cmd == P4_OTA_CMD_END_NO_BOOT || oh.cmd == P4_OTA_CMD_END_BOOT) {
-            err = p4_ota_sd_upload_end();
+            /* Hold s_tx_mux during Slot 0 SD write so no other task touches shared SDMMC Slot 1 */
+            if (xSemaphoreTake(s_tx_mux, portMAX_DELAY) == pdTRUE) {
+                err = p4_ota_sd_upload_end();
+                xSemaphoreGive(s_tx_mux);
+            } else {
+                err = ESP_ERR_TIMEOUT;
+            }
             if (err == ESP_OK) s_send_sd_fw = true;
         } else if (oh.cmd == P4_OTA_CMD_ABORT) {
             p4_ota_sd_upload_abort();
@@ -738,14 +744,18 @@ static void sdio_link_task(void *arg)
         if (s_send_sd_fw) {
             s_send_sd_fw = false;
             static char sd_buf[P4_SDIO_BUF_SIZE - sizeof(p4_link_hdr_t)];
-            size_t sd_len = p4_ota_sd_serialize_json(sd_buf, sizeof(sd_buf));
+            size_t sd_len = 0;
+            if (xSemaphoreTake(s_tx_mux, pdMS_TO_TICKS(500)) == pdTRUE) {
+                sd_len = p4_ota_sd_serialize_json(sd_buf, sizeof(sd_buf));
+                xSemaphoreGive(s_tx_mux);
+            }
             if (sd_len > 0) {
                 sdio_send_packet(P4_LINK_MSG_SD_FW_LIST, sd_buf, (uint16_t)sd_len);
             }
         }
 
-        /* While wireless P4 OTA is streaming, skip display/telemetry traffic to maximize flash speed */
-        if (p4_ota_is_active()) {
+        /* While wireless P4 OTA or SD upload is streaming, skip display/telemetry traffic to maximize speed */
+        if (p4_ota_is_active() || p4_ota_sd_upload_is_active()) {
             vTaskDelay(pdMS_TO_TICKS(1));
             continue;
         }

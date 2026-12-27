@@ -124,6 +124,7 @@ esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size);
 esp_err_t p4_ota_sd_upload_write(const void *data, size_t len);
 esp_err_t p4_ota_sd_upload_end(void);
 void      p4_ota_sd_upload_abort(void);
+bool      p4_ota_sd_upload_is_active(void);
 
 #ifdef __cplusplus
 }

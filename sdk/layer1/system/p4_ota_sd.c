@@ -402,6 +402,11 @@ void p4_ota_sd_upload_abort(void)
     s_up_written = 0;
 }
 
+bool p4_ota_sd_upload_is_active(void)
+{
+    return (s_up_buf != NULL);
+}
+
 esp_err_t p4_ota_sd_upload_begin(const char *filename, uint32_t total_size)
 {
     p4_ota_sd_upload_abort();
