@@ -310,61 +310,46 @@ static void draw_orion_panel(void)
         p4_gfx_text(bx + 10, 36, sw_lbl[i], C_IVORY, bg, 1);
     }
 
-    /* 2 Rows x 5 Vintage Rotary-Style Parameter Modules framed by Blue Rules */
+    /* 2 Rows x 5 Full-Size Vintage Rotary-Style Parameter Modules framed by Blue Rules */
     for (int i = 0; i < 10; i++) {
         int col = i % 5;
         int row = i / 5;
         int x = 38 + col * 242;
-        int y = 92 + row * 190;
-        p4_gfx_fill_rect(x, y, 230, 176, C_STEEL);
-        p4_gfx_rect(x, y, 230, 176, C_OB_BLUE);
-        p4_gfx_fill_rect(x, y, 230, 26, C_OB_BLUE);
-        p4_gfx_text(x + 12, y + 6, s_lbl[i], C_IVORY, C_OB_BLUE, 2);
+        int y = 92 + row * 246;
+        p4_gfx_fill_rect(x, y, 230, 232, C_STEEL);
+        p4_gfx_rect(x, y, 230, 232, C_OB_BLUE);
+        p4_gfx_fill_rect(x, y, 230, 30, C_OB_BLUE);
+        p4_gfx_text(x + 12, y + 7, s_lbl[i], C_IVORY, C_OB_BLUE, 2);
+        char vbuf[8];
+        snprintf(vbuf, sizeof(vbuf), "%3d", (int)(s_p[i] * 100.0f));
+        p4_gfx_text(x + 178, y + 7, vbuf, C_IVORY, C_OB_BLUE, 2);
 
-        /* Vintage Black Knob Dial Representation + Touch Slider Bar */
-        int cx = x + 115, cy = y + 86;
-        p4_gfx_fill_rect(cx - 34, cy - 34, 68, 68, C_BLACK);
-        p4_gfx_rect(cx - 34, cy - 34, 68, 68, C_IVORY);
+        /* Large Vintage Black Knob Dial Representation */
+        int cx = x + 115, cy = y + 104;
+        p4_gfx_fill_rect(cx - 46, cy - 46, 92, 92, C_BLACK);
+        p4_gfx_rect(cx - 46, cy - 46, 92, 92, C_IVORY);
         float ang = (-2.356f) + s_p[i] * 4.712f; /* -135 to +135 deg */
-        int px = cx + (int)(sinf(ang) * 28.0f);
-        int py = cy - (int)(cosf(ang) * 28.0f);
+        int px = cx + (int)(sinf(ang) * 38.0f);
+        int py = cy - (int)(cosf(ang) * 38.0f);
         p4_gfx_line(cx, cy, px, py, C_IVORY);
         p4_gfx_line(cx + 1, cy, px + 1, py, C_IVORY);
 
-        /* Horizontal Value Scale Bar for Smooth Touch Dragging */
-        p4_gfx_fill_rect(x + 16, y + 136, 198, 22, C_BLACK);
-        p4_gfx_rect(x + 16, y + 136, 198, 22, C_IVORY);
-        p4_gfx_fill_rect(x + 18, y + 138, (int)(s_p[i] * 194.0f), 18, C_OB_BLUE);
+        /* Wide Touch Value Bar for Smooth Finger Dragging */
+        p4_gfx_fill_rect(x + 14, y + 176, 202, 36, C_BLACK);
+        p4_gfx_rect(x + 14, y + 176, 202, 36, C_IVORY);
+        p4_gfx_fill_rect(x + 16, y + 178, (int)(s_p[i] * 198.0f), 32, C_OB_BLUE);
     }
 
-    /* 8 Blue-Framed Program Buttons (y = 480 .. 544) */
+    /* 8 Blue-Framed Program Buttons (y = 594 .. 698) */
     for (int i = 0; i < 8; i++) {
         int px = 38 + i * 151;
         bool act = (i == s_cur_patch);
-        p4_gfx_fill_rect(px, 480, 142, 62, act ? C_OB_BLUE : C_STEEL);
-        p4_gfx_rect(px, 480, 142, 62, C_IVORY);
-        p4_gfx_fill_rect(px + 8, 488, 10, 10, act ? C_RED_LED : C_BLACK);
+        p4_gfx_fill_rect(px, 594, 142, 104, act ? C_OB_BLUE : C_STEEL);
+        p4_gfx_rect(px, 594, 142, 104, C_IVORY);
+        p4_gfx_fill_rect(px + 10, 608, 12, 12, act ? C_RED_LED : C_BLACK);
         char num[4]; snprintf(num, sizeof(num), "A%d", i + 1);
-        p4_gfx_text(px + 26, 486, num, C_IVORY, act ? C_OB_BLUE : C_STEEL, 2);
-        p4_gfx_text(px + 8, 518, s_patches[i].name, C_IVORY, act ? C_OB_BLUE : C_STEEL, 1);
-    }
-
-    /* Playable Touch Keyboard (y = 560 .. 708) */
-    static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-    int kw = 86;
-    for (int k = 0; k < 14; k++) {
-        int kx = 38 + k * kw;
-        bool down = (s_touch_note == white_notes[k]);
-        p4_gfx_fill_rect(kx, 560, kw - 4, 146, down ? C_OB_BLUE : C_IVORY);
-        p4_gfx_rect(kx, 560, kw - 4, 146, C_BLACK);
-    }
-    static const int black_pos[10]   = { 0, 1, 3, 4, 5, 7, 8, 10, 11, 12 };
-    static const int black_notes[10] = { 49, 51, 54, 56, 58, 61, 63, 66, 68, 70 };
-    for (int b = 0; b < 10; b++) {
-        int bx = 38 + black_pos[b] * kw + kw - 24;
-        bool down = (s_touch_note == black_notes[b]);
-        p4_gfx_fill_rect(bx, 560, 44, 86, down ? C_RED_LED : C_BLACK);
-        p4_gfx_rect(bx, 560, 44, 86, C_OB_BLUE);
+        p4_gfx_text(px + 30, 604, num, C_IVORY, act ? C_OB_BLUE : C_STEEL, 3);
+        p4_gfx_text(px + 10, 658, s_patches[i].name, C_IVORY, act ? C_OB_BLUE : C_STEEL, 1);
     }
     p4_display_present();
 }
@@ -385,7 +370,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             s_ui_dirty = true;
             return;
         }
-        if (ev->y >= 478 && ev->y <= 546) {
+        if (ev->y >= 590 && ev->y <= 704) {
             int idx = (ev->x - 38) / 151;
             if (idx >= 0 && idx < OB_PATCHES) {
                 load_patch(idx);
@@ -393,38 +378,17 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             }
             return;
         }
-        if (ev->y >= 558) {
-            static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-            int k = (ev->x - 38) / 86;
-            if (k >= 0 && k < 14) {
-                if (s_touch_note >= 0) {
-                    p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-                    p4_audio_post_event(&off);
-                }
-                s_touch_note = white_notes[k];
-                p4_event_t on = { .type = P4_EVT_NOTE_ON, .id = (uint16_t)s_touch_note, .value = 0.85f };
-                p4_audio_post_event(&on);
-                s_ui_dirty = true;
-            }
-            return;
-        }
     }
-    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 92 && ev->y <= 462) {
+    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 92 && ev->y <= 576) {
         int col = (ev->x - 38) / 242;
-        int row = (ev->y - 92) / 190;
+        int row = (ev->y - 92) / 246;
         if (col >= 0 && col < 5 && row >= 0 && row < 2) {
             int idx = row * 5 + col;
-            int x0 = 38 + col * 242 + 16;
-            float v = p4_touch_slider_norm(ev->x, (int16_t)x0, 198);
+            int x0 = 38 + col * 242 + 14;
+            float v = p4_touch_slider_norm(ev->x, (int16_t)x0, 202);
             p4_ctrl_set_value((uint16_t)(CTRL_DETUNE + idx), v, P4_CTRL_SRC_HARDWARE);
             s_ui_dirty = true;
         }
-    }
-    if ((ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) && s_touch_note >= 0) {
-        p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-        p4_audio_post_event(&off);
-        s_touch_note = -1;
-        s_ui_dirty = true;
     }
 }
 

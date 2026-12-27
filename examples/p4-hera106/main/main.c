@@ -318,70 +318,56 @@ static void draw_j106_panel(void)
     }
 
     /* Section Color Headers (LFO | DCO | HPF | VCF | ENV) */
-    p4_gfx_fill_rect(28, 88, 484, 24, C_CRIMSON);
+    p4_gfx_fill_rect(28, 88, 484, 26, C_CRIMSON);
     p4_gfx_text(40, 94, "LFO / DCO OSCILLATOR", C_CREAM, C_CRIMSON, 2);
-    p4_gfx_rect(28, 88, 484, 376, C_CREAM);
+    p4_gfx_rect(28, 88, 484, 488, C_CREAM);
 
-    p4_gfx_fill_rect(522, 88, 484, 24, C_SKY);
-    p4_gfx_text(534, 94, "HPF / IR3109 VCF FILTER", C_DARK, C_SKY, 2);
-    p4_gfx_rect(522, 88, 484, 376, C_CREAM);
+    p4_gfx_fill_rect(522, 88, 484, 26, C_SKY);
+    p4_gfx_text(534, 94, "HPF / 24DB OTA VCF FILTER", C_DARK, C_SKY, 2);
+    p4_gfx_rect(522, 88, 484, 488, C_CREAM);
 
-    p4_gfx_fill_rect(1016, 88, 236, 24, C_SLATE2);
+    p4_gfx_fill_rect(1016, 88, 236, 26, C_SLATE2);
     p4_gfx_text(1028, 94, "ENV / VCA", C_CREAM, C_SLATE2, 2);
-    p4_gfx_rect(1016, 88, 236, 376, C_CREAM);
+    p4_gfx_rect(1016, 88, 236, 488, C_CREAM);
 
-    /* 10 Vertical White-Tipped Sliders (y = 130 .. 416) */
+    /* 10 Full-Height Vertical White-Tipped Sliders (y = 142 .. 522) */
     for (int i = 0; i < 10; i++) {
         int sx = 44 + i * 119 + (i >= 4 ? 10 : 0) + (i >= 8 ? 10 : 0);
         int track_x = sx + 38;
-        int track_y = 132;
-        int track_h = 278;
+        int track_y = 144;
+        int track_h = 376;
+
+        char vbuf[8];
+        snprintf(vbuf, sizeof(vbuf), "%3d", (int)(s_p[i] * 100.0f));
+        p4_gfx_text(sx + 20, 120, vbuf, (i < 4) ? C_CRIMSON : (i < 8 ? C_SKY : C_CREAM), C_SLATE, 2);
 
         for (int t = 0; t <= 10; t++) {
             int ty = track_y + (t * track_h) / 10;
-            int tw = (t % 5 == 0) ? 14 : 7;
+            int tw = (t % 5 == 0) ? 16 : 8;
             p4_gfx_hline(track_x - tw - 6, ty, tw, C_CREAM);
             p4_gfx_hline(track_x + 14,     ty, tw, C_CREAM);
         }
         p4_gfx_fill_rect(track_x, track_y, 8, track_h, C_DARK);
-        int cap_y = track_y + track_h - 14 - (int)(s_p[i] * (float)(track_h - 28));
-        p4_gfx_fill_rect(track_x - 16, cap_y - 12, 40, 24, C_DARK);
-        p4_gfx_rect(track_x - 16, cap_y - 12, 40, 24, C_CREAM);
-        p4_gfx_fill_rect(track_x - 14, cap_y - 2, 36, 5, C_CREAM);
+        int cap_y = track_y + track_h - 18 - (int)(s_p[i] * (float)(track_h - 36));
+        p4_gfx_fill_rect(track_x - 18, cap_y - 15, 44, 30, C_DARK);
+        p4_gfx_rect(track_x - 18, cap_y - 15, 44, 30, C_CREAM);
+        p4_gfx_fill_rect(track_x - 16, cap_y - 2, 40, 5, C_CREAM);
 
-        p4_gfx_text(sx + 10, 430, s_lbl[i], C_CREAM, C_SLATE, 2);
+        p4_gfx_text(sx + 10, 540, s_lbl[i], C_CREAM, C_SLATE, 2);
     }
 
-    /* 8 Ivory/Cream Patch Memory Buttons (y = 480 .. 544) */
+    /* 8 Ivory/Cream Patch Memory Buttons (y = 596 .. 698) */
     for (int i = 0; i < 8; i++) {
         int px = 30 + i * 152;
         bool act = (i == s_cur_patch);
         uint16_t bg = act ? C_CRIMSON : C_CREAM;
         uint16_t fg = act ? C_CREAM : C_DARK;
-        p4_gfx_fill_rect(px, 480, 142, 62, bg);
-        p4_gfx_rect(px, 480, 142, 62, C_DARK);
-        p4_gfx_fill_rect(px + 8, 488, 10, 10, act ? C_YELLOW : C_SLATE);
+        p4_gfx_fill_rect(px, 596, 142, 102, bg);
+        p4_gfx_rect(px, 596, 142, 102, C_DARK);
+        p4_gfx_fill_rect(px + 10, 608, 12, 12, act ? C_YELLOW : C_SLATE);
         char num[4]; snprintf(num, sizeof(num), "1%d", i + 1);
-        p4_gfx_text(px + 26, 486, num, fg, bg, 2);
-        p4_gfx_text(px + 8, 518, s_patches[i].name, fg, bg, 1);
-    }
-
-    /* Playable Touch Keyboard (y = 560 .. 708) */
-    static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-    int kw = 86;
-    for (int k = 0; k < 14; k++) {
-        int kx = 38 + k * kw;
-        bool down = (s_touch_note == white_notes[k]);
-        p4_gfx_fill_rect(kx, 560, kw - 4, 146, down ? C_SKY : C_CREAM);
-        p4_gfx_rect(kx, 560, kw - 4, 146, C_DARK);
-    }
-    static const int black_pos[10]   = { 0, 1, 3, 4, 5, 7, 8, 10, 11, 12 };
-    static const int black_notes[10] = { 49, 51, 54, 56, 58, 61, 63, 66, 68, 70 };
-    for (int b = 0; b < 10; b++) {
-        int bx = 38 + black_pos[b] * kw + kw - 24;
-        bool down = (s_touch_note == black_notes[b]);
-        p4_gfx_fill_rect(bx, 560, 44, 86, down ? C_CRIMSON : C_DARK);
-        p4_gfx_rect(bx, 560, 44, 86, C_SLATE2);
+        p4_gfx_text(px + 30, 604, num, fg, bg, 3);
+        p4_gfx_text(px + 10, 656, s_patches[i].name, fg, bg, 1);
     }
     p4_display_present();
 }
@@ -402,7 +388,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             s_ui_dirty = true;
             return;
         }
-        if (ev->y >= 478 && ev->y <= 546) {
+        if (ev->y >= 592 && ev->y <= 704) {
             int idx = (ev->x - 30) / 152;
             if (idx >= 0 && idx < J106_PATCHES) {
                 load_patch(idx);
@@ -410,23 +396,8 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             }
             return;
         }
-        if (ev->y >= 558) {
-            static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-            int k = (ev->x - 38) / 86;
-            if (k >= 0 && k < 14) {
-                if (s_touch_note >= 0) {
-                    p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-                    p4_audio_post_event(&off);
-                }
-                s_touch_note = white_notes[k];
-                p4_event_t on = { .type = P4_EVT_NOTE_ON, .id = (uint16_t)s_touch_note, .value = 0.85f };
-                p4_audio_post_event(&on);
-                s_ui_dirty = true;
-            }
-            return;
-        }
     }
-    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 120 && ev->y <= 440) {
+    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 116 && ev->y <= 566) {
         int best = -1, best_d = 999;
         for (int i = 0; i < 10; i++) {
             int cx = 44 + i * 119 + (i >= 4 ? 10 : 0) + (i >= 8 ? 10 : 0) + 42;
@@ -434,18 +405,12 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             if (d < 56 && d < best_d) { best_d = d; best = i; }
         }
         if (best >= 0) {
-            float v = 1.0f - (float)(ev->y - 132) / 278.0f;
+            float v = 1.0f - (float)(ev->y - 144) / 376.0f;
             if (v < 0.0f) v = 0.0f;
             if (v > 1.0f) v = 1.0f;
             p4_ctrl_set_value((uint16_t)(CTRL_LFO_RATE + best), v, P4_CTRL_SRC_HARDWARE);
             s_ui_dirty = true;
         }
-    }
-    if ((ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) && s_touch_note >= 0) {
-        p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-        p4_audio_post_event(&off);
-        s_touch_note = -1;
-        s_ui_dirty = true;
     }
 }
 

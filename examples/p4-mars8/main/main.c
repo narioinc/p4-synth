@@ -336,29 +336,33 @@ static void draw_mars8_panel(void)
     }
 
     /* Section Frames (VCO MOD | VCO | VCF | ENV) with Vintage Silkscreen Lines */
-    p4_gfx_rect(28, 92, 488, 374, C_SILK);
+    p4_gfx_rect(28, 92, 488, 486, C_SILK);
     p4_gfx_fill_rect(36, 86, 170, 14, C_CHASSIS);
     p4_gfx_text(42, 88, "VCO-1 / VCO-2", C_ORANGE, C_CHASSIS, 1);
 
-    p4_gfx_rect(526, 92, 488, 374, C_SILK);
+    p4_gfx_rect(526, 92, 488, 486, C_SILK);
     p4_gfx_fill_rect(534, 86, 170, 14, C_CHASSIS);
     p4_gfx_text(540, 88, "HPF / VCF FILTER", C_AMBER, C_CHASSIS, 1);
 
-    p4_gfx_rect(1024, 92, 228, 374, C_SILK);
+    p4_gfx_rect(1024, 92, 228, 486, C_SILK);
     p4_gfx_fill_rect(1032, 86, 120, 14, C_CHASSIS);
     p4_gfx_text(1038, 88, "ENV-1 / VCA", C_CREAM, C_CHASSIS, 1);
 
-    /* 10 Vertical Hardware Sliders (y = 122 .. 422) */
+    /* 10 Full-Height Vertical Hardware Sliders (y = 132 .. 520) */
     for (int i = 0; i < 10; i++) {
         int sx = 46 + i * 119 + (i >= 4 ? 10 : 0) + (i >= 8 ? 10 : 0);
         int track_x = sx + 38;
-        int track_y = 126;
-        int track_h = 286;
+        int track_y = 134;
+        int track_h = 386;
+
+        char vbuf[8];
+        snprintf(vbuf, sizeof(vbuf), "%3d", (int)(s_p[i] * 100.0f));
+        p4_gfx_text(sx + 22, 108, vbuf, (i < 4) ? C_ORANGE : (i < 8 ? C_AMBER : C_CREAM), C_CHASSIS, 2);
 
         /* Silkscreen scale ticks */
         for (int t = 0; t <= 10; t++) {
             int ty = track_y + (t * track_h) / 10;
-            int tw = (t % 5 == 0) ? 14 : 7;
+            int tw = (t % 5 == 0) ? 16 : 8;
             p4_gfx_hline(track_x - tw - 6, ty, tw, C_SILK);
             p4_gfx_hline(track_x + 14,     ty, tw, C_SILK);
         }
@@ -366,46 +370,28 @@ static void draw_mars8_panel(void)
         p4_gfx_fill_rect(track_x, track_y, 8, track_h, C_DARK);
         p4_gfx_rect(track_x, track_y, 8, track_h, C_PANEL);
 
-        /* Vintage black fader cap with silver center stripe */
-        int cap_y = track_y + track_h - 14 - (int)(s_p[i] * (float)(track_h - 28));
-        p4_gfx_fill_rect(track_x - 18, cap_y - 12, 44, 26, p4_rgb565(22, 24, 28));
-        p4_gfx_rect(track_x - 18, cap_y - 12, 44, 26, C_SILVER);
-        p4_gfx_fill_rect(track_x - 16, cap_y - 1, 40, 4, (i < 4) ? C_ORANGE : (i < 8 ? C_AMBER : C_CREAM));
+        /* Vintage black fader cap with silver trim & accent center stripe */
+        int cap_y = track_y + track_h - 18 - (int)(s_p[i] * (float)(track_h - 36));
+        p4_gfx_fill_rect(track_x - 20, cap_y - 16, 48, 32, p4_rgb565(22, 24, 28));
+        p4_gfx_rect(track_x - 20, cap_y - 16, 48, 32, C_SILVER);
+        p4_gfx_fill_rect(track_x - 18, cap_y - 2, 44, 5, (i < 4) ? C_ORANGE : (i < 8 ? C_AMBER : C_CREAM));
 
-        p4_gfx_text(sx + 8, 434, s_lbl[i], C_SILK, C_CHASSIS, 2);
+        p4_gfx_text(sx + 8, 540, s_lbl[i], C_SILK, C_CHASSIS, 2);
     }
 
-    /* Iconic MARS-8 Colored Patch Preset Buttons (y = 480 .. 546) */
+    /* Iconic MARS-8 Colored Patch Preset Buttons (y = 598 .. 698) */
     const uint16_t p_cols[8] = { C_ORANGE, C_ORANGE, C_AMBER, C_AMBER, C_CREAM, C_CREAM, C_BLUE, C_BLUE };
     for (int i = 0; i < 8; i++) {
         int px = 30 + i * 152;
         bool act = (i == s_cur_patch);
         uint16_t col = p_cols[i];
-        p4_gfx_fill_rect(px, 480, 142, 64, col);
-        p4_gfx_rect(px, 480, 142, 64, act ? C_RED_LED : C_DARK);
-        if (act) p4_gfx_rect(px + 2, 482, 138, 60, C_DARK);
-        p4_gfx_fill_rect(px + 8, 488, 12, 12, act ? C_RED_LED : C_DARK);
+        p4_gfx_fill_rect(px, 598, 142, 100, col);
+        p4_gfx_rect(px, 598, 142, 100, act ? C_RED_LED : C_DARK);
+        if (act) p4_gfx_rect(px + 2, 600, 138, 96, C_DARK);
+        p4_gfx_fill_rect(px + 10, 610, 14, 14, act ? C_RED_LED : C_DARK);
         char num[4]; snprintf(num, sizeof(num), "%d", i + 1);
-        p4_gfx_text(px + 28, 486, num, C_DARK, col, 2);
-        p4_gfx_text(px + 8, 520, s_patches[i].name, C_DARK, col, 1);
-    }
-
-    /* Playable 2-Octave Classic Ivory/Ebony Touch Keyboard (y = 562 .. 708) */
-    static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-    int kw = 86;
-    for (int k = 0; k < 14; k++) {
-        int kx = 38 + k * kw;
-        bool down = (s_touch_note == white_notes[k]);
-        p4_gfx_fill_rect(kx, 562, kw - 4, 144, down ? C_AMBER : C_CREAM);
-        p4_gfx_rect(kx, 562, kw - 4, 144, C_DARK);
-    }
-    static const int black_pos[10]   = { 0, 1, 3, 4, 5, 7, 8, 10, 11, 12 };
-    static const int black_notes[10] = { 49, 51, 54, 56, 58, 61, 63, 66, 68, 70 };
-    for (int b = 0; b < 10; b++) {
-        int bx = 38 + black_pos[b] * kw + kw - 24;
-        bool down = (s_touch_note == black_notes[b]);
-        p4_gfx_fill_rect(bx, 562, 44, 84, down ? C_ORANGE : p4_rgb565(22, 22, 24));
-        p4_gfx_rect(bx, 562, 44, 84, C_SILVER);
+        p4_gfx_text(px + 34, 608, num, C_DARK, col, 3);
+        p4_gfx_text(px + 10, 658, s_patches[i].name, C_DARK, col, 1);
     }
 
     p4_display_present();
@@ -426,7 +412,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             s_ui_dirty = true;
             return;
         }
-        if (ev->y >= 478 && ev->y <= 548) {
+        if (ev->y >= 594 && ev->y <= 704) {
             int idx = (ev->x - 30) / 152;
             if (idx >= 0 && idx < JP8_PATCHES) {
                 load_patch(idx);
@@ -434,23 +420,8 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             }
             return;
         }
-        if (ev->y >= 560) {
-            static const int white_notes[14] = { 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71 };
-            int k = (ev->x - 38) / 86;
-            if (k >= 0 && k < 14) {
-                if (s_touch_note >= 0) {
-                    p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-                    p4_audio_post_event(&off);
-                }
-                s_touch_note = white_notes[k];
-                p4_event_t on = { .type = P4_EVT_NOTE_ON, .id = (uint16_t)s_touch_note, .value = 0.85f };
-                p4_audio_post_event(&on);
-                s_ui_dirty = true;
-            }
-            return;
-        }
     }
-    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 110 && ev->y <= 440) {
+    if ((ev->type == P4_TOUCH_DOWN || ev->type == P4_TOUCH_MOVE) && ev->y >= 104 && ev->y <= 566) {
         int best = -1, best_d = 999;
         for (int i = 0; i < 10; i++) {
             int cx = 46 + i * 119 + (i >= 4 ? 10 : 0) + (i >= 8 ? 10 : 0) + 42;
@@ -458,18 +429,12 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             if (d < 56 && d < best_d) { best_d = d; best = i; }
         }
         if (best >= 0) {
-            float v = 1.0f - (float)(ev->y - 126) / 286.0f;
+            float v = 1.0f - (float)(ev->y - 134) / 386.0f;
             if (v < 0.0f) v = 0.0f;
             if (v > 1.0f) v = 1.0f;
             p4_ctrl_set_value((uint16_t)(CTRL_XMOD + best), v, P4_CTRL_SRC_HARDWARE);
             s_ui_dirty = true;
         }
-    }
-    if ((ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) && s_touch_note >= 0) {
-        p4_event_t off = { .type = P4_EVT_NOTE_OFF, .id = (uint16_t)s_touch_note, .value = 0.0f };
-        p4_audio_post_event(&off);
-        s_touch_note = -1;
-        s_ui_dirty = true;
     }
 }
 
