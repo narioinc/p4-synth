@@ -85,7 +85,9 @@ def discover_custom_sections(scan_dirs: list[pathlib.Path]) -> tuple[list[str], 
                 continue
             for m in sec_re.finditer(content):
                 sec = m.group(1).strip()
-                if not sec or any(sec == p or sec.startswith(p + ".") for p in std_prefixes):
+                if not sec or not re.fullmatch(r"[A-Za-z0-9_.\-]+", sec):
+                    continue
+                if any(sec == p or sec.startswith(p + ".") for p in std_prefixes):
                     continue
                 low = sec.lower()
                 if any(k in low for k in ("text", "xt", "code", "rodata", "hot", "fast", "isr")):
@@ -624,6 +626,37 @@ void app_main(void)
     xTaskCreatePinnedToCore(fm1_base_app_task, "fm1_base", 32768, NULL, 5, NULL, 0);
 }}
 """, encoding="utf-8")
+
+    # On 32-bit RISC-V newlib, uint32_t is 'unsigned long' (not 'unsigned int'), so C++
+    # files that take 'unsigned &' and pass 'uint32_t' fail to bind. Stage an out-of-tree
+    # copy in main/ with 'unsigned &' -> 'uint32_t &' (zero upstream repo edits!).
+    resolved_o2 = []
+    for s in o2_srcs:
+        if s.suffix.lower() in (".cpp", ".cc", ".cxx"):
+            txt = s.read_text(encoding="utf-8", errors="ignore")
+            if re.search(r"static\s+(?:inline\s+)?\w+\s+\w+\s*\(\s*unsigned\s*&", txt):
+                patched = re.sub(
+                    r"(static\s+(?:inline\s+)?\w+\s+\w+\s*)\(\s*unsigned\s*&\s*(\w+)\s*\)",
+                    r"template<typename _P4U32> \1(_P4U32 &\2)",
+                    txt,
+                )
+                dst = main_dir / s.name
+                dst.write_text(patched, encoding="utf-8")
+                resolved_o2.append(dst)
+                extra_incs.append(str(s.parent))
+                continue
+        resolved_o2.append(s)
+    o2_srcs = resolved_o2
+    inc_dirs = [
+        ".",
+        str(base_dir / "device"),
+        str(base_dir / "include"),
+        str(base_dir / "lib"),
+        str(base_dir / "host"),
+        str(app_dir),
+        str(gen_dir),
+        *extra_incs,
+    ]
 
     src_lines = ['        "fm1_base_p4_wrap.c"'] + [f'        "{s}"' for s in o2_srcs]
     inc_lines = [f'        "{d}"' for d in inc_dirs]
