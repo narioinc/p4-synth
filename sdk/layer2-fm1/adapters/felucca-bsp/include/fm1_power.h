@@ -9,5 +9,5 @@ static inline void fm1_power_off(void) { }
 static inline void fm1_power_sleep(void) { }
 static inline int  fm1_power_btn_held(void) { return 0; }
 static inline int  fm1_power_usb_present(void) { return 1; }
-static inline void fm1_vdc14_raise(void) { }
-static inline void fm1_sysvdd_raise(void) { }
+#define fm1_vdc14_raise(...)  ((void)0)
+#define fm1_sysvdd_raise(...) ((void)0)

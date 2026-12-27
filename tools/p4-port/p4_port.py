@@ -302,6 +302,11 @@ def generate_felucca_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, app
     gen_dir.mkdir(parents=True, exist_ok=True)
     virt_dir.mkdir(parents=True, exist_ok=True)
 
+    # Initialize any git submodules (e.g. firmware/engines Felucca-Engines in fmini-1)
+    if (repo_dir / ".gitmodules").exists():
+        subprocess.run(["git", "submodule", "update", "--init", "--depth", "1"],
+                       cwd=str(repo_dir), check=False)
+
     # Dynamically invoke upstream tools/build.py:generate() out-of-tree (zero upstream edits!)
     venv_pythons = sorted(glob.glob(os.path.expanduser("~/.espressif/tools/python/*/venv/bin/python")))
     gen_py = venv_pythons[-1] if venv_pythons else sys.executable
@@ -321,6 +326,13 @@ def generate_felucca_project(repo_dir: pathlib.Path, proj_dir: pathlib.Path, app
     if hal_link.is_symlink() or hal_link.exists():
         hal_link.unlink()
     hal_link.symlink_to(ROOT / "sdk" / "layer2-fm1" / "adapters" / "felucca-bsp" / "include")
+    # Also symlink any sibling firmware/ subdirs (e.g. engines/, assets/) so ../engines/... resolves
+    for sib in (repo_dir / "firmware").iterdir():
+        if sib.is_dir() and sib.name not in ("src", "hal"):
+            sib_link = virt_dir / sib.name
+            if sib_link.is_symlink() or sib_link.exists():
+                sib_link.unlink()
+            sib_link.symlink_to(sib)
 
     # Auto-discover unity entry .c file in firmware/src/:
     # 1. Prefer a unity wrapper that #includes "main.c" (e.g. tonitor.c, felucca.c)
@@ -419,7 +431,11 @@ void fm1_p4_run(void)
                 unit_txt += cf.read_text(encoding="utf-8", errors="ignore") + "\n"
     except OSError:
         pass
-    for eng_dir in (repo_dir / "firmware" / "src" / "engine", repo_dir / "firmware" / "engine"):
+    for eng_dir in (
+        repo_dir / "firmware" / "src" / "engine",
+        repo_dir / "firmware" / "src" / "dsp",
+        repo_dir / "firmware" / "engine",
+    ):
         if eng_dir.exists():
             for ef in sorted(eng_dir.glob("*.c")):
                 if ef.name not in unit_txt:
@@ -451,7 +467,7 @@ void fm1_p4_run(void)
 
 set_source_files_properties(
     {' '.join(felucca_props_files)}
-    PROPERTIES COMPILE_OPTIONS "-DFELUCCA_CPU1=0;-DFELUCCA_DUAL_CORE=0;-DFELUCCA_HOTRAM=0;-DFELUCCA_OTA=0;-DFELUCCA_UAC=0;-DFELUCCA_UART=0;-DFELUCCA_CDC=0;-Wno-error;-w"
+    PROPERTIES COMPILE_OPTIONS "-DFELUCCA_CPU1=0;-DFELUCCA_DUAL_CORE=0;-DFELUCCA_HOTRAM=0;-DFELUCCA_OTA=0;-DFELUCCA_UAC=0;-DFELUCCA_UART=0;-DFELUCCA_CDC=0;-DOM_BUILD_ID=1u;-Wno-error;-w"
 )
 """, encoding="utf-8")
 

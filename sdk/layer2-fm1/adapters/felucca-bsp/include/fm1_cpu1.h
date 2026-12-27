@@ -4,13 +4,13 @@
 #define FM1_CPU1_MISREAD      1u
 #define FM1_CPU1_USTACK_BYTES 2048u
 
-static struct { uint32_t bad; } fm1_c1_mb;
-static struct { uint32_t bad; } fm1_cpu1_mb;
+static struct { uint32_t bad, jobs, rejected; } fm1_c1_mb;
+static struct { uint32_t bad, jobs, rejected; } fm1_cpu1_mb;
+static struct { uint32_t count; } fm1_cpu1_fault;
 static uint8_t  fm1_c1_on = 0;
 static uint8_t  fm1_c1_gave_up = 0;
 static uint8_t  fm1_cpu1_on = 0;
 static uint8_t  fm1_cpu1_gave_up = 0;
-static uint32_t fm1_cpu1_fault = 0;
 static uint32_t fm1_cpu1_t_run = 0;
 
 static inline void fm1_cpu1_bar(void) { }
