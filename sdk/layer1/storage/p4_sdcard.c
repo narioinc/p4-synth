@@ -231,7 +231,8 @@ esp_err_t p4_sd_init(void)
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = SDMMC_HOST_SLOT_0;
-    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
+    host.max_freq_khz = SDMMC_FREQ_DEFAULT; /* 20 MHz: rock-solid coexistence with Slot 1 C6 SDIO */
     host.pwr_ctrl_handle = s_ldo_handle;
 
     sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();

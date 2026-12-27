@@ -480,8 +480,9 @@ esp_err_t p4_ota_sd_upload_end(void)
         p4_ota_sd_upload_abort();
         return ESP_FAIL;
     }
+    setvbuf(f, NULL, _IONBF, 0);
 
-    uint8_t *io_buf = (uint8_t *)heap_caps_malloc(16384u, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    uint8_t *io_buf = (uint8_t *)heap_caps_aligned_alloc(64, 16384u, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     uint32_t pos = 0;
     bool ok = true;
     while (pos < s_up_written) {
@@ -497,6 +498,7 @@ esp_err_t p4_ota_sd_upload_end(void)
             break;
         }
         pos += (uint32_t)chunk;
+        if ((pos & 0xFFFFu) == 0) vTaskDelay(1);
     }
     if (io_buf) free(io_buf);
     fflush(f);
