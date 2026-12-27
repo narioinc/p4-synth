@@ -438,7 +438,7 @@ static esp_err_t init_sdio_host_once(void)
         sdmmc_host_t host = SDMMC_HOST_DEFAULT();
         host.slot = SDMMC_HOST_SLOT_1;
         host.flags = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
-        host.max_freq_khz = 40000; /* 40 MHz High-Speed 4-bit SDIO (160 Mbps raw!) */
+        host.max_freq_khz = 20000; /* 20 MHz 4-bit SDIO (matches Slot 0 microSD clock!) */
         ESP_ERROR_CHECK(sdmmc_host_init());
 
         sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
@@ -454,8 +454,8 @@ static esp_err_t init_sdio_host_once(void)
         host_ready = true;
     }
 
-    /* Try 40 MHz High-Speed first, falling back gracefully to 20 MHz / 10 MHz if needed */
-    static const int k_freqs[] = { 40000, 20000, 10000 };
+    /* Match Slot 0 microSD 20 MHz clock to avoid shared-SDMMC divider/phase mismatch */
+    static const int k_freqs[] = { 20000, 10000 };
     esp_err_t err = ESP_FAIL;
     for (size_t i = 0; i < sizeof(k_freqs) / sizeof(k_freqs[0]); i++) {
         sdmmc_host_t host = SDMMC_HOST_DEFAULT();
