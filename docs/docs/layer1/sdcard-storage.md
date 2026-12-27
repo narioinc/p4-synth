@@ -96,3 +96,14 @@ esp_err_t p4_preset_delete(const char *bank, const char *name);
 | `name` | `const char *` (max 31 chars, without `.json`) | Patch filename; `p4_preset_save()` writes `{"synth":"...","name":"...","params":{"<id>":<val>,...}}` and `p4_preset_load()` replays every parameter through `p4_ctrl_set_value(..., P4_CTRL_SRC_HARDWARE)` so both Core 1 DSP and the browser Web UI update simultaneously. |
 | `out_list` / `max_entries` | `p4_preset_entry_t *`, `size_t` | Enumerates `.json` preset files in `bank` with stripped base names and byte sizes for preset browser menus. |
 
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_sd_init()` & `p4_sd_get_status()` | **Core 0 only** (SDMMC Slot 0 + LDO4) | `p4_sd_init()` blocks for `50–200 ms` during card mount/FATFS init; `p4_sd_get_status()` is fast once cached. | Call `p4_sd_init()` once at startup before `p4_audio_start()`. Never reuse `GPIO 39–44` (SDMMC Slot 0). |
+| `p4_sd_scan_wav_dir()` | **Core 0 only** (**PSRAM**) | Converts 16-bit WAVs to `float32` (`2×` larger than int16 on disk!). Scanning an entire card without a tight `max_bytes_per_file` cap will exhaust `32 MB` PSRAM and break DSI framebuffers or OTA! | Always set `max_out` (`<= 16`) and `max_bytes_per_file` (`<= 1–2 MB` per sample); free old `pcm` pointers before rescanning. |
+| `p4_sd_save_blob()` / `load_blob()` & `p4_preset_save/load/list/delete()` | **Core 0 only** (FATFS) | Synchronous FATFS writes can stall Core 0 for `20–200 ms` depending on SD card wear-leveling. Never call from Core 1 or inside a touch callback! | Trigger save/load from the Core 0 main loop (set a flag in touch/button callbacks) and show a UI toast (`"SAVED"`) once complete. |
+| `p4_sd_tape_start()` / `stop()` vs `p4_sd_tape_push()` | `push` = **Core 1**; `start/stop` = **Core 0** (**512 KB PSRAM**) | `p4_sd_tape_push()` is lock-free & IRAM-safe, writing into a `512 KB` PSRAM ring (`2.67 s` jitter buffer). Never run heavy `p4_sd_scan_wav_dir()` or `p4_preset_save()` concurrently while tape recording is active, as SDMMC bus contention can overflow the 512 KB ring. | Use Class 10 / U1 FAT32 cards; always call `p4_sd_tape_stop()` before power-off or `p4_ota_reboot()` so the WAV header is finalized. |
+

@@ -155,3 +155,18 @@ const float *p4_audio_in_left(void);
 const float *p4_audio_in_right(void);
 ```
 Returns pointers to the current block's 16-byte aligned ES8311 ADC stereo float32 input buffers (`[-1.0, +1.0]`, scaled by `1 / 2^31` from 32-bit I2S RX words). Valid inside Core 1 `render_cb` when `enable_audio_in == true`.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_audio_init()` | Core 0 startup only | Allocates I2S DMA descriptors and static SRAM audio buffers; setting `enable_audio_in = true` doubles DMA descriptor SRAM and bus bandwidth even if line-in is unused. | Keep `enable_audio_in = false` unless building a sampler/vocoder; use `block_frames = 64` (`1.33 ms`, `533k` cycles) as the sweet spot between latency and PIE SIMD amortization (`32` frames doubles per-block overhead). |
+| `p4_audio_start()` / `stop()` | Core 0 only | Spawns an `8 KB` Core 1 stack at `configMAX_PRIORITIES - 1`. Large local arrays inside `render_cb` (e.g. `float tmp[1024]` = `4 KB`) will blow the `8 KB` stack and trigger a panic. | Keep all scratch/state buffers in `static DRAM_ATTR` (hot) or PSRAM (large), never on the `render_cb` stack. |
+| `render_cb` | **Core 1 Hard-RT** | Must complete strictly under `1.333 ms` (`533,333` cycles @ 48 kHz / 64 frames). Calling `malloc`, `free`, `ESP_LOGI`, `printf`, FreeRTOS mutexes, I2C, or SD/Flash reads inside `render_cb` causes immediate DMA xruns (crackles/pops). | Target `< 70%` `cpu_load_pct` (leaving `30%` headroom for voice peaks). Hoist all `sinf`/`cosf`/`tanf`/`powf` coefficient math to once-per-block or on-event updates, and use `p4_fastmath.h` inside per-sample loops. |
+| `p4_audio_set_volume()` / `set_speaker_pa()` | Core 0 only | Performs blocking I2C0 transactions (`GPIO 7/8`) shared with GT9271 touch and MCP23017s. Calling every UI frame (30 Hz) stalls touch & encoder scans. | Rate-limit or only call when the quantized integer `volume_pct` (`0..100`) actually changes. |
+| `p4_audio_set_gain()` / `get_gain()` | Core 0 or 1 | When `gain > 1.01`, Core 1 runs `tanhf()` on every output sample (`128` calls/block). | Keep `gain <= 1.0` if your synth already has its own master limiter (`p4_comp_process_block`), avoiding double soft-clipping CPU cost. |
+| `p4_audio_post_event()` | Core 0 (single producer) | Non-blocking, `255`-item cap. Flooding it from a tight loop (e.g. raw unthrottled touch `MOVE` or continuous CC spam) can drop `NOTE_ON`/`NOTE_OFF` events. | Deduplicate unchanged parameter values on Core 0 before posting; coalesce rapid knob/slider drags to one event per `5–10 ms`. |
+| `p4_audio_get_stats()` | Core 0 telemetry | Lightweight atomic/struct read; safe at `5–30 Hz`. | Watch `xruns` and `cpu_peak_pct` during 8-voice chord stress tests — any `xruns > 0` means a Core 1 deadline slip or PSRAM cache thrash. |
+| `p4_audio_in_left()` / `right()` | Core 1 `render_cb` only | Pointers are only valid when `enable_audio_in == true` and only for the duration of the current `render_cb` call. | Copy into your own PSRAM ring buffer if you need history (e.g. granular/looper); never cache the returned pointer across blocks. |

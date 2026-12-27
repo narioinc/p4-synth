@@ -176,3 +176,15 @@ When `cfg == NULL`, `p4_touch_init()` auto-detects the active display dimensions
 - `p4_touch_active_count()` & `p4_touch_get_active_points(out_pts, max_pts)`: Thread-safe live count and full multi-touch point snapshot.
 - `p4_touch_in_rect(ev, x, y, w, h)` & `p4_touch_gesture_in_rect(g, x, y, w, h)`: Half-open hit-test helpers.
 - `p4_touch_slider_norm(touch_x, bar_x, bar_w)`: Maps horizontal touch coordinate to `[0.0, 1.0]`.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_touch_init()` / `start_poller()` | Core 0 (`8 KB` poller task stack) | Runs adaptive I2C0 polling (`125 Hz` active / `~31 Hz` idle) on `GPIO 7/8` shared with ES8311 & MCP23017s. Polling faster than `8 ms` (`125 Hz`) wastes I2C bandwidth without improving GT9271's `60 Hz` hardware scan rate. | Leave default `poll_ms = 15` (auto-adapts to `8 ms` / `32 ms`); call `p4_touch_init(NULL)` **after** `p4_display_init_native()` so HD (`1280×720`) slop and gesture thresholds auto-scale. |
+| `p4_touch_add_listener()` / `add_gesture_listener()` / `bind_gestures()` | Core 0 (`p4_touch_poll` task) | Listeners execute **synchronously inside `p4_touch_poll`**. Heavy drawing (`p4_gfx_*`), SD I/O, or blocking waits inside a touch callback will stall touch polling and drop lift-up (`P4_TOUCH_UP`) events! | Keep touch/gesture callbacks tiny (`< 100 µs`): only call `p4_ctrl_set_value()`, post a Core 1 event, or set a UI dirty flag — do all rendering in the main UI loop. |
+| `p4_touch_poll_event()` / `poll_gesture()` | Core 0 UI loop | Ring buffers hold `32` touch events and `16` gesture events. If polled slower than `15 Hz` during rapid multi-finger sweeps, older `MOVE` events may be dropped. | Drain the entire queue with `while (p4_touch_poll_event(&ev))` every UI frame (`25–30 Hz`). |
+| `p4_touch_inject_raw()` / `inject_point()` | Core 0 (takes internal mutex) | Never call from an ISR or from Core 1! | Defer hardware INT-pin wakeups to a Core 0 task notification before calling `p4_touch_inject_raw()`. |
+| `p4_touch_get_active_points()` / `active_count()` | Core 0 (mutex-locked) | Safe for polyphonic touch-pad loops; avoid calling from Core 1. | Stack-allocate `p4_touch_point_t pts[P4_TOUCH_MAX_POINTS]` (`160 B`) on Core 0 only when rendering/scanning polyphonic pads. |

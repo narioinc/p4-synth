@@ -139,3 +139,16 @@ void p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_
 | `drive`, `symmetry` | `float` (`1..8`), `float` (`-0.5..+0.5`) | West-Coast sine wavefolding `sin((x + symmetry) * drive)`; non-zero `symmetry` introduces even-order harmonics alongside odd folds. |
 | `bits`, `downsample` | `float` (`2..16`), `uint16_t` (`1..32`) | Quantizes amplitude to `2^(bits-1)` discrete steps and holds each sample for `downsample` frames for authentic 8-bit/12-bit aliasing grit. |
 | `rate_hz`, `depth`, `feedback` | `float` | Drives quadrature L/R LFOs across 6 cascaded first-order all-pass notch stages (`a = (g-1)/(g+1)`) in `p4_phaser`, or sub-6 ms comb delay lines in `p4_flanger`. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Memory Placement | Compute / RT Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_moog_init/set/process` & `p4_svf_init/set/process` | Internal SRAM (`< 64 B` per instance) | `p4_moog_set()` and `p4_svf_set()` call `tanf()` — calling them **per sample** across 16 voices burns ~`20%` CPU! | Call `*_set()` **once per 64-frame block** (control rate = `750 Hz`) or only when cutoff/resonance changes; bypass filter processing when a voice is idle. |
+| `p4_chorus_*` & `p4_flanger_*` | Internal SRAM (`~4–8 KB` delay ring) | Runs 4 interpolated taps + `sinf`/`cosf` LFO per block. Negligible cost (`~2%` Core 1), but allocating many per-voice instances wastes SRAM. | Use as a **shared stereo send/master bus effect** rather than per-voice; short-circuit (`if (mix < 0.001f) return;`) when dry. |
+| `p4_tape_delay_init/set/process_block` | **PSRAM** (`heap_caps_malloc(..., MALLOC_CAP_SPIRAM)`) | `p4_tape_delay_init()` allocates `8 * Fs * max_ms / 1000` bytes (`4000 ms` = `1.5 MB` PSRAM) and MUST only be called once on Core 0 at startup. Never re-init on tempo change! | Size `max_ms` to what you actually need (`1500–2000 ms` = `~600 KB`). Sequential PSRAM reads/writes are cache-friendly, so process the full `64`-frame block at once. |
+| `p4_fdn_reverb_init/set/process_block` | **PSRAM** (`~39 KB` for 4 prime lines) | `p4_fdn_reverb_init()` allocates from PSRAM — Core 0 startup only. Costs `~4–6%` Core 1 @ 48 kHz. | Run **one shared master reverb bus** fed by per-track send gains instead of instantiating per-track reverbs; skip `process_block` when `mix <= 0.001f` and tail energy has decayed. |
+| `p4_comp_init/set/process_block` | Internal SRAM (`~48 B`) | `p4_comp_set()` calls `expf()`; `process_block` calls `powf()` when `env > threshold` and `tanhf()` at the output. | Call `p4_comp_set()` only on UI/CC parameter change, not every block. Use `1` instance on the master bus. |
+| `p4_wavefolder_*`, `p4_bitcrusher_*`, `p4_phaser_*` | Internal SRAM (`< 128 B` each) | `p4_wavefolder_process_block()` runs `sinf()` per sample (`2×` for stereo); `p4_phaser_process_block()` runs 6 cascaded all-pass stages per channel (`~3–4%` Core 1). | Bypass completely when `mix == 0.0f` (or `drive <= 1.0f` / `bits >= 16.0f && downsample == 1`). |

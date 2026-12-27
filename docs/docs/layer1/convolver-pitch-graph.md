@@ -71,3 +71,15 @@ void p4_graph_process(p4_graph_t *g, float *out_l, float *out_r, size_t n);
 | `src_node`, `dst_node` | `uint8_t` (`0..11`) | Patch cable endpoints. Cables where `src_node >= dst_node` naturally form 1-block (1.33 ms) feedback loops. |
 | `mode` | `p4_graph_conn_mode_t` | `P4_CONN_ADD` (mix), `P4_CONN_RING_MOD` (audio-rate AM/ring-mod), or `P4_CONN_FM_MOD` (routes into `dst.mod_in`). |
 | `gain` | `float` | Signed cable attenuation / modulation depth. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_convolver_init()` / `load_preset()` / `load_ir()` / `load_wav()` | Core 0 only (**PSRAM**) | Allocates `64` complex FFT partitions + FDL (`~130 KB` PSRAM); `load_wav()` performs blocking SD I/O + forward FFTs. Never call from Core 1. | Load/switch IRs on Core 0 with `mix = 0` (or audio muted) to avoid mid-block FDL pointer races. Keep IR length trimmed to actual audible tail (`<= 2048` samples = `32` partitions halves MAC cost!). |
+| `p4_convolver_set_mix()` & `process_block()` | Core 1 `render_cb` | Full 64-partition complex FDL multiply-accumulate + 128-pt PIE FFT/IFFT takes `~14–18%` Core 1 @ 48 kHz. | Run **at most 1** stereo convolver on the master bus; always set `mix = 0.0f` when unused (triggers zero-CPU automatic bypass). |
+| `p4_pitch_init/set/process_block` | Core 1 (`~16 KB` SRAM) | `p4_pitch_set()` calls `powf(2.0f, semitones/12)`. `process_block()` runs dual linearly interpolated delay taps + `tanhf` shimmer feedback (`~3–5%` Core 1). | Call `p4_pitch_set()` only when `semitones`/`mix`/`shimmer_fb` changes; bypass when `mix <= 0.001f`. |
+| `p4_graph_init/add_node/connect/disconnect/set_output` | Core 0 (or between blocks) | Mutating the node/cable tables while `p4_graph_process()` iterates on Core 1 causes race conditions. | Build the graph on Core 0 before `p4_audio_start()`, or apply cable connect/disconnect mutations inside Core 1's event switch (`P4_EVT_CTRL_VALUE`). |
+| `p4_graph_process()` | Core 1 `render_cb` | Allocates per-node stereo scratch buffers (`12 × 3 × 64 × 4 B = ~9 KB`). Always place `p4_graph_t` in `static` DRAM, **never** on the `8 KB` Core 1 stack! | Keep `n == 64` (matches `P4_AUDIO_MAX_BLOCK_FRAMES`); disconnect unused nodes so dead branches don't burn Core 1 cycles. |

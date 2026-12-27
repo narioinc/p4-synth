@@ -85,3 +85,16 @@ Parses standard RIFF/`sfbk` SoundFont 2 files from SD card directly into ESP32-P
 
 ### `void p4_sf2_render_add(p4_sf2_player_t *sf, float *out_l, float *out_r, uint32_t frames)`
 Evaluates each active voice's fractional PSRAM index using a 4-point Catmull-Rom/Hermite polynomial to suppress resampling aliasing, wrapping seamlessly across `[loop_start .. loop_end]` while sustained.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_granular_init()` / `load_pcm()` | Core 0 only (**PSRAM**) | Allocates `96 KB/s` (`int16_t` @ 48 kHz) in PSRAM (`10 s` = `960 KB`). Never call from Core 1. | Choose `max_seconds` between `2.0` and `6.0 s` (`192–576 KB`) for live cloud FX; always check `ESP_OK` return. |
+| `p4_granular_set_params()` & `p4_granular_process()` | Core 1 `render_cb` | CPU scales directly with active overlapping grains (`density_hz * grain_ms / 1000`, capped at `16`). `16` simultaneous grains with `HANN` window + PSRAM reads ≈ `12–16%` Core 1. | Use `P4_GRAIN_WIN_TRIANGLE` when running alongside other heavy engines; bypass `p4_granular_process()` when `mix <= 0.001f` and not recording into the live buffer. |
+| `p4_fm_voice_init()` / `patch_preset()` / `note_on()` / `render_add()` | Core 1 (`< 320 B` SRAM per voice) | `6` operators × `8` voices = `48` simultaneous IRAM sine-LUT operators (`~15–20%` Core 1 @ 48 kHz). `p4_fm_voice_note_on()` computes `powf()` once per note. | Disable unused operators (`level == 0`) in custom patches; cap FM polyphony at `6–8` voices when sharing Core 1 with reverb + delay + other tracks. |
+| `p4_additive_set_params()` / `set_custom_partials()` / render | Core 1 (`< 512 B` SRAM per voice) | `p4_additive_set_params()` runs `32× (powf + 3× expf)` for tilt & formants — **expensive if called every block!** Per-sample cost scales linearly with `num_partials` (`32` partials × `6` voices = `192` sines ≈ `25%` Core 1). | Call `p4_additive_set_params()` **only when a knob/vowel changes** (never per sample); use `12–16` partials for polyphonic pads and reserve `32` partials for mono/duophonic leads. |
+| `p4_sf2_load_file()` | Core 0 only (**PSRAM**) | Blocking SD read + PSRAM allocation up to `max_pool_bytes`. An uncapped GM SoundFont (`> 24 MB`) will starve the DSI framebuffer (`1.8 MB`) and OTA/Wi-Fi buffers. | Always pass a strict `max_pool_bytes` (e.g. `8 * 1024 * 1024` = `8 MB`) and silence active SF2 voices before loading a new `.sf2` file. |
+| `p4_sf2_render_add()` | Core 1 `render_cb` | `16` simultaneous voices reading 4-point Hermite PSRAM windows can hit PSRAM bandwidth limits if a `1280×720` DSI display is refreshing simultaneously. | Keep active SF2 polyphony `<= 10–12` voices when the 7" DSI display is attached, and use quick voice-stealing on quiet release tails. |

@@ -92,3 +92,15 @@ float p4_tuning_note_to_hz(const p4_tuning_t *t, uint8_t midi_note, float bend_s
 | `scl_path` | `const char *` | Loads any standard Scala `.scl` file from microSD (parses both decimal cents like `111.73` and exact ratios like `3/2`). |
 | `drift_cents` | `float` (`0.0..25.0`) | Per-voice slow organic VCO thermal drift amplitude (distinct irrational LFO rates `0.07..0.23 Hz` per voice). |
 | `voice_idx` | `uint8_t` (`0..15`) | Selects that voice's independent thermal drift phase so chords shimmer like vintage discrete analog polysynths. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_sampler_init()` / `load_builtin_epiano()` / `load_sfz()` / `add_zone()` | Core 0 only (**PSRAM**) | `load_sfz()` performs blocking microSD FATFS reads and allocates `float32` PCM (`192 KB/s` mono) in PSRAM. Calling while `p4_sampler_process_block()` runs on Core 1 risks dangling zone pointers. | Load kits/SFZ instruments at startup or pause/mute the sampler track before reloading; keep total loaded SFZ PCM under `16 MB` to leave PSRAM headroom for DSI double-buffers and FX. |
+| `p4_sampler_note_on/off()` & `process_block()` | Core 1 `render_cb` | 4-point Hermite reads 4 consecutive PSRAM floats per active voice per sample (`12` voices ≈ `10–14%` Core 1). Wide upward transpositions (`+24 st`) stride faster across PSRAM cache lines. | Release tails promptly and prefer `<= 8` simultaneous sampler voices when sharing Core 1 with heavy convolution/granular FX. |
+| `p4_drums_init/trigger/set_params/process_block` | Core 1 (`< 1 KB` SRAM) | Zero PSRAM usage, very fast (`~3–5%` Core 1 for all 8 voices active). `p4_drums_set_params()` computes exponential decay constants — avoid calling per sample. | Call `p4_drums_set_params()` only on UI/CC change; idle drum voices automatically skip synthesis. |
+| `p4_tuning_load_preset()` / `load_scl()` | Core 0 only | `load_scl()` reads microSD via `fopen()`/`fgets()` — strictly Core 0. | Preload `.scl` scales on Core 0 and swap into the engine between blocks. |
+| `p4_tuning_tick_drift()` & `note_to_hz()` | Core 1 (control rate) | `p4_tuning_note_to_hz()` calls `powf(2.0f, cents / 1200.0f)`. Calling per sample for 16 voices wastes CPU. | Call `p4_tuning_tick_drift(t, 64.0f / Fs)` and `p4_tuning_note_to_hz()` **once per 64-frame block** (or on `NOTE_ON` / pitch-bend change). |

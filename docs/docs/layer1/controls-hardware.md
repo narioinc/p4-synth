@@ -82,3 +82,13 @@ static void on_ctrl_changed(uint16_t id, float value, p4_ctrl_source_t src, void
     }
 }
 ```
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Hardware Binding | Caveat | Recommended Optimization |
+| :--- | :--- | :--- |
+| `P4_HW_ADC` / `P4_HW_ADC_MUX` / `P4_HW_FSR_PAD` | Unfiltered 12-bit ADC LSB noise triggers continuous `p4_ctrl_set_value()` calls at `500 Hz`, flooding the Core 0 → Core 1 queue and WebUI SDIO link. | Add a `0.1 µF` ceramic cap from each wiper/FSR pin to `GND`, and keep the SDK's `0.008` deadband (`0.8%`) enabled. Never use `GPIO 16–19` (reserved for ESP32-C6 SDIO). |
+| `P4_HW_CUSTOM` (MCP23017 / I2C expanders) | `p4_hw_io` calls `custom_read` at `500 Hz`; performing 10 separate I2C transactions per tick saturates the shared `400 kHz` I2C0 bus (`GPIO 7/8`). | Batch-read all `16` pins of an MCP23017 in **one 2-byte I2C burst** (`GPIOA+GPIOB`) and cache the snapshot for all bound controls, or trigger reads via `INT` (`GPIO 2/3`). |
+| `on_ctrl_changed()` mirroring | Calling `p4_sdio_link_send_ctrl()` unconditionally when `src == P4_CTRL_SRC_WEBUI` creates an infinite WebSocket feedback loop. | Always guard with `if (src != P4_CTRL_SRC_WEBUI)` and never perform blocking SD/NVS writes directly inside `on_ctrl_changed()`. |

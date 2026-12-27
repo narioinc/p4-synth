@@ -106,3 +106,14 @@ esp_err_t p4_display_attach_esp_lcd_panel(
 | `panel` | `esp_lcd_panel_handle_t` | Any already-initialized ESP-IDF `esp_lcd` panel (MIPI-DSI, RGB, SPI, or I80). |
 | `panel_w`, `panel_h` | `uint16_t` | Physical resolution of the attached panel (e.g. `800×480` or `1024×600`) used for bounds checking. |
 | `offset_x`, `offset_y` | `int` | Top-left pixel offset to center or position the 240×240 synth viewport on larger MIPI-DSI screens. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_display_init()` / `init_native()` | Core 0 startup (**PSRAM**) | Native `1280×720` RGB565 uses **`1.84 MB` PSRAM per framebuffer** (plus DSI DMA double-buffer). On `240×240` virtual display, it uses `115 KB` PSRAM. | Call `p4_display_init_native()` once at boot; never allocate a second full-screen `1280×720` scratch copy in internal SRAM (will immediately OOM). |
+| `p4_gfx_clear()` / `fill_rect()` / `text()` / `line()` | **Core 0 UI only** | Writing `1.84 MB` to PSRAM on every frame at `60 Hz` (`110 MB/s`) competes with Core 1 PSRAM sample reads and DSI refresh DMA! | **Never call `p4_gfx_clear()` every frame!** Use retained dirty-widget redrawing (only clear on page switch, repaint static pages when values change, refresh oscilloscopes/meters at `20–30 Hz`). Keep `p4_gfx_text()` strings within ASCII `32..95` (avoid `|`). |
+| `p4_display_flush()` / `present()` | Core 0 UI only | Triggers `esp_cache_msync()` + DSI/SPI transfer (or PackBits RLE diffing on Virtual Display). Calling `force_full = true` repeatedly saturates Wi-Fi/SDIO. | Always pass `force_full = false` during normal rendering; cap UI loop to `30 Hz` (`vTaskDelay(pdMS_TO_TICKS(33))`). |
+| `p4_display_attach_st7789()` / `attach_esp_lcd_panel()` | Core 0 startup | SPI transfers share DMA channels; `p4_display_prepare_reboot()` MUST be called before `esp_restart()` (handled automatically by `p4_ota_reboot()`) to prevent ILI9881C blue-screen lockups on soft reboot. | Always reboot via `p4_ota_reboot()`, never raw `esp_restart()`. |

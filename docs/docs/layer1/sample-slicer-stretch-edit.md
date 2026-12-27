@@ -48,3 +48,17 @@ Six Layer 1 SDK modules turning the ESP32-P4's 32 MB PSRAM and 7" DSI touchscree
 
 ## 6. Internal Bus Resampler (`p4_resample.h`)
 - **`p4_resample_start(r, threshold)`** + Core 1 IRAM-safe **`p4_resample_push(r, left, right, frames)`**: Captures any live synth/FX bus directly into PSRAM (immediately or threshold-armed) for instant re-slicing.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Module & Functions | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_sample_edit_*` (`remove_dc`, `normalize_peak`, `reverse`, `fade_*`, `crossfade_loop`, `resample`) | **Core 0 offline only** | All `p4_sample_edit` functions scan the entire PSRAM PCM buffer (`1–30 ms` for multi-second loops) and mutate samples in place. Calling them on Core 1 causes severe xruns; mutating a buffer while Core 1 reads it causes clicks. | Mute or stop playback of the target buffer, run destructive edits on Core 0, then call `p4_wav_peaks_build()` before resuming playback. |
+| `p4_slicer_slice_grid()` / `slice_transients()` | **Core 0 only** | `slice_transients()` scans the full PCM buffer with dual-window RMS + flux onset detection (`5–25 ms`). | Run only on user action (`AUTO SLICE` / sample load), never inside the render loop. |
+| `p4_slicer_trigger()` / `render_add()` | Core 1 `render_cb` | `8` simultaneous voices reading PSRAM with pitch resampling ≈ `6–10%` Core 1. | Assign overlapping drum chops to the same `choke_grp` (e.g. `1`) so old voices cut off immediately instead of piling up CPU. |
+| `p4_timestretch_set()` / `process()` | Core 1 (`~12 KB` SRAM work window) | WSOLA cross-correlation search runs once per `512`-sample hop (`~8–14%` Core 1 when active). | Bypass `p4_timestretch` completely when `stretch_ratio == 1.0f && pitch_semi == 0.0f`; run at most `1–2` concurrent WSOLA engines. |
+| `p4_wav_peaks_build()` / `draw()` | **Core 0 only** (`1 KB` peak cache) | `build()` scans the full PCM buffer once (`< 2 ms`); `draw()` writes directly to RGB565 framebuffer. | Rebuild peaks **only** after loading/editing/resampling a sample — never every UI frame. |
+| `p4_loop_fx_*` (`stutter`, `tape_stop`, `scrub`, `ping_pong`) | `init` = Core 0 (**PSRAM**); `process` = Core 1 | `p4_loop_fx_init()` allocates a stereo PSRAM ring (`~384 KB` for 1 s @ 48 kHz). | Short-circuit when `stutter == OFF && !tape_stop && !scrub`; share one master `p4_loop_fx_t` on the output bus. |
+| `p4_resample_start()` / `push()` | `init` = Core 0 (**PSRAM**); `push` = Core 1 | `p4_resample_init()` allocates `4 B/frame × max_frames` in PSRAM (`4 s` = `768 KB`). | Keep `max_frames` to `2–6 s` (`384 KB–1.15 MB`) so PSRAM remains available for samples and framebuffers; disarm recording immediately once full. |

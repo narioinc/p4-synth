@@ -65,3 +65,14 @@ Evaluates bilinear interpolation across corners `A(0,0), B(1,0), C(0,1), D(1,1)`
 
 ### `void p4_mpe_process_midi(p4_mpe_t *mpe, uint8_t status, uint8_t d1, uint8_t d2)`
 Routes Note On/Off (including release velocity), per-note Pitch Bend (`0xE0`), Timbre/Slide (`CC 74`), and Channel Pressure (`0xD0`) to the voice owning that member channel and fires `p4_mpe_cb_t`. `p4_mpe_voice_freq_hz()` computes exact Hz combining base note + per-note PB + master PB.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_auto_add_lane()` / `eval()` / `record_live()` | Core 1 (`~8.5 KB` SRAM for 16 lanes × 64 steps × 2 undo) | Never allocate `p4_automation_t` on a task stack (`> 8 KB` overflows Core 1 stack!). `p4_auto_eval()` scans locked steps on smooth lanes. | Allocate `static p4_automation_t`; evaluate active lanes **once per 64-frame block** (`750 Hz`) rather than per sample. |
+| `p4_morph_set_param_rule()` / `eval_xy()` | Core 1 or Core 0 (`~1.5 KB` SRAM) | Evaluating all `64` parameters with `SMOOTHSTEP`/`EXP` curves on every sample wastes CPU. | Call `p4_morph_eval_xy()` only when `(x, y)` changes (or once per 64-frame block) and set `locked = true` for static parameters. |
+| `p4_gen_euclidean()` & `p4_turing_init/step()` | Core 0 or Core 1 (`< 64 B` SRAM) | O(steps) integer loop — negligible cost (`< 1 µs`), safe on either core. | Cache the returned `uint64_t` bitmask and recompute `p4_gen_euclidean()` only when `pulses`/`steps`/`rotation` changes. |
+| `p4_mpe_configure_zone()` / `process_midi()` / `voice_freq_hz()` | Core 0/1 (`< 1 KB` SRAM) | `p4_mpe_voice_freq_hz()` invokes `powf(2.0f, ...)`! Calling per sample across 16 MPE voices burns `~5%` Core 1. | Call `p4_mpe_voice_freq_hz()` **once per 64-frame block** (or inside the pitch-bend/note-on callback) and cache the voice phase increment `dphi`. |

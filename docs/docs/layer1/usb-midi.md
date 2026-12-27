@@ -64,3 +64,13 @@ esp_err_t p4_uart_midi_start(const p4_uart_midi_config_t *cfg);
 ### UART MIDI Transmit Helpers
 - `p4_uart_midi_send_bytes(const uint8_t *data, size_t len)`: Transmits raw bytes over the configured UART TX pin.
 - `p4_uart_midi_send_note_on(ch, note, vel)` / `send_note_off(ch, note, vel)` / `send_cc(ch, cc, val)` / `send_clock()`: Zero-allocation 1-to-3-byte MIDI 1.0 transmitters.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_usb_midi_start()` & `event_cb` | Core 0 USB Host task | Runs in the USB Host client context (`4 KB` stack). Blocking operations (`fopen`, heavy drawing, or `vTaskDelay`) inside `event_cb` stall Bulk IN polling and drop incoming MIDI notes! | Keep `event_cb` fast (`< 100 µs`): forward CCs via `p4_controls_handle_midi_cc()` or `p4_surface_process_midi()` and let `forward_to_audio = true` post notes lock-free to Core 1. |
+| `p4_usb_midi_send_*()` / `send_sysex()` | **Core 0 only** (blocks on `s_out_mux` + 100 ms USB OUT semaphore) | **Never call from Core 1 `render_cb`!** Rapid SysEx OLED/RGB updates (e.g. every frame) can block Core 0 UI for up to `100 ms` if a controller disconnects mid-transfer. | Gate pad LED / OLED updates to only send when state actually changes, and skip TX if `p4_usb_midi_get_status()` reports `!connected \|\| !has_out_ep`. |
+| `p4_uart_midi_start()` & `p4_uart_midi_send_*()` | Core 0 (`UART_NUM_1/2`) | At `31,250` baud (`~3.1 KB/s`), sending `> 30` 3-byte messages in one burst fills the UART TX FIFO and blocks. Never use `UART_NUM_0` (USB console). | Keep `p4_uart_midi_send_*()` on Core 0 and avoid spamming dense CC sweeps over DIN MIDI (`<= 50 Hz` per CC). |

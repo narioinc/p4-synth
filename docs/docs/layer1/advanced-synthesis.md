@@ -132,3 +132,17 @@ void p4_looper_process_block(p4_looper_t *lp, const float *in_l, const float *in
 | `max_seconds` | `uint32_t` (`1..20 s`) | Allocates 4 stereo 16-bit tracks + 4 Undo snapshots in **32 MB PSRAM** (`6 s` @ 48 kHz = `~9.2 MB` total). First recorded track sets `master_length` to beat-sync tracks 2–4. |
 | `track_idx` | `uint8_t` (`0..3`) | Selects looper track; `p4_looper_rec_toggle()` snapshots `buf -> undo_buf` before entering overdub (`tanhf(old + in)`). |
 | `reverse`, `half_speed`, `volume` | `bool`, `bool`, `0..1` | Sets fractional playhead increment `step = (half_speed ? 0.5 : 1.0) * (reverse ? -1.0 : +1.0)` with clean modulo wrap. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_wt_bank_init_builtin()` / `load_sd()` / `free()` | Core 0 only (**PSRAM**) | Each 256-frame wavetable = `256 × 2048 × 4 B = 2.0 MB` PSRAM. Calling `load_sd()` or `free()` while Core 1 voices reference `bank` causes use-after-free crashes. | Load banks at startup or stop/mute voices before swapping banks; share **one** `p4_wavetable_bank_t` across all polyphonic `p4_wt_osc_t` voices (`~48 B` each in SRAM). |
+| `p4_wt_osc_process()` | Core 1 `render_cb` | Bilinear interpolation reads 4 PSRAM floats per sample (`2` adjacent frames). High polyphony (`> 12` voices) with random morph positions increases PSRAM cache misses. | Keep all voices on a track using the same morph frame (temporal cache locality) and avoid `FOLD` warp (`sinf()`) unless `warp > 0.01f`. |
+| `p4_ks_init/pluck/process` & `p4_modal_init/tune/process` | Core 1 (`p4_karplus_t` = `4 KB` SRAM) | `p4_modal_tune()` runs `16× cosf()` + `powf()` — calling it every block burns CPU. Each `p4_modal_process()` runs `16` 2-pole resonators (`~4–5%` Core 1 per voice). | Call `p4_modal_tune()` **only on `NOTE_ON` or knob change**; cap modal polyphony to `4–6` voices (`8–12` voices for Karplus-Strong) and place `p4_karplus_t` arrays in `static` memory, never on the `8 KB` Core 1 stack. |
+| `p4_vocoder_init/set/process_block` | Core 1 (`~1.2 KB` SRAM) | Runs `32` Cytomic SVF filters (16 modulator + 16 carrier) per sample (`~12–15%` Core 1 @ 48 kHz). | Call `p4_vocoder_set()` only on UI change; bypass `process_block()` when vocoder mix is `0%`. |
+| `p4_spectrum_push_block()` / `compute()` / `draw()` | `push` = Core 1, `compute/draw` = **Core 0** | **Never** call `p4_spectrum_compute()` (256-pt FFT + `log10f`) or `p4_spectrum_draw()` on Core 1! | Call `p4_spectrum_push_block()` in `render_cb` (O(n) memcpy), and run `compute()` + `draw()` at `15–30 Hz` inside the Core 0 UI loop. |
+| `p4_mod_*` & `p4_mpe_*` | Core 1 (`< 1 KB` SRAM) | `p4_mpe_voice_freq_hz()` calls `powf(2.0f, ...)`! Calling it per sample across 16 voices wastes ~`5%` CPU. | Call `p4_mod_process()` and `p4_mpe_voice_freq_hz()` **once per 64-frame block** (`750 Hz` control rate) rather than per sample. |
+| `p4_looper_init()` / `rec_toggle()` / `undo()` / `process_block()` | `init` = Core 0 (**PSRAM**); `process` = Core 1 | `p4_looper_init()` allocates `4 × 2 × 2 B × Fs × max_seconds × 2` (with undo) = **`1.54 MB/sec` of PSRAM** (`10 s` = `15.4 MB`!). `p4_looper_rec_toggle()` `memcpy`s the full track into `undo_buf` — calling it on Core 1 causes a multi-millisecond xrun! | Cap `max_seconds` to `4–8 s` (`6–12 MB` PSRAM) so room remains for DSI framebuffers (`1.8 MB`) and samples; trigger `rec_toggle()`/`undo()` from Core 0 or defer the undo snapshot copy to a Core 0 helper task. |

@@ -101,3 +101,14 @@ Matches `p4_audio_render_cb_t` directly so it can be passed straight into `p4_au
 | `num_frames` | `size_t` (`32..128`) | Number of stereo frames to render for the current DMA block. |
 | `events` / `num_events` | `const p4_event_t *`, `size_t` | Block event batch processed before sample synthesis (triggers voice allocation/stealing on `NOTE_ON`, release on `NOTE_OFF`, pitch bend, and parameter updates on `P4_EVT_CTRL_VALUE`). |
 | `user_ctx` | `void *` | Pointer to `p4_poly_synth_t *` (falls back to `p4_poly_synth_default()` if `NULL`). |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_poly_synth_init()` | Core 0 startup (or audio stopped) | Zeroes all 16 voices and the stereo delay buffer. Calling while `p4_poly_synth_render()` is running on Core 1 causes race conditions and loud pops. | Call once before `p4_audio_start()`. Allocate custom `p4_poly_synth_t` structs in `static` DRAM or PSRAM — never as a local variable on a task stack. |
+| `p4_poly_synth_default()` | Core 0 / Core 1 | Shares one static SRAM singleton across the whole app. | Use only when running a single VA synth instance; for multi-track synths (e.g. `P4-NOVA`), allocate dedicated per-track state structs so tracks don't overwrite each other. |
+| `p4_poly_synth_register_controls()` | Core 0 startup only | Registers `15` control slots (`IDs 100..114`) in `p4_controls` (max 64 total). | Avoid colliding custom synth control IDs with `100..114` if you use the built-in poly synth alongside custom engines. |
+| `p4_poly_synth_render()` | Core 1 `render_cb` | CPU scales linearly with active voices (`16` voices × PolyBLEP + SVF + ADSR ≈ `18–25%` Core 1 @ 48 kHz). Long `RELEASE` times keep silent voices alive and burning CPU. | Gate/deactivate voices as soon as `env < 1e-4f`; if stacking multiple poly synths + heavy FX (convolution/granular), cap active voice count to `6–8` per track to stay safely under `70%` Core 1 load. |

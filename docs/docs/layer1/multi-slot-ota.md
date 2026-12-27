@@ -59,3 +59,19 @@ bool      p4_ota_is_active(void);
 | `total_size` | `uint32_t` (`0` or exact `.bin` bytes) | Passed to `esp_ota_begin()` to pre-erase the exact sector range (or sequential erase when `0`). |
 | `data`, `len` | `const void *`, `size_t` (up to `2048` bytes/chunk) | Sequential binary firmware chunk written to SPI Flash; acknowledged per-chunk via `P4_LINK_MSG_P4_OTA_ACK` (`0x0E`) so C6 never overruns flash program latency. |
 | `set_boot_and_reboot` | `bool` | After `esp_ota_end()` verifies the image checksum/header, `true` activates the newly flashed slot and reboots ESP32-P4; `false` leaves the current synth running while making the new slot immediately bootable in the Web UI Launcher. |
+
+### `p4_ota_reboot()`
+```c
+void p4_ota_reboot(void);
+```
+Performs a clean software reset: turns off the 7" DSI backlight, asserts the ILI9881C hardware reset pulse (`p4_display_prepare_reboot()`), waits for flush completion, and invokes `esp_restart()` so soft reboots never hang on a blue screen.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_ota_list_slots()` / `serialize_slots_json()` | **Core 0 only** (SPI Flash read) | Reads partition headers from XIP Flash (`1–5 ms`); never call from Core 1. | Call once at boot (or when entering the `SET` page) and cache the `p4_ota_slot_info_t[3]` array rather than polling every UI frame. |
+| `p4_ota_begin()` / `write()` / `end()` | **Core 0 only** (SPI Flash erase/program) | Erasing/writing SPI Flash temporarily pauses XIP cache access across the chip (`20–80 ms` per sector)! Audio playback will glitch during active wireless flashing. | Mute or stop `p4_audio_stop()` / `p4_sd_tape_stop()` while `p4_ota_is_active()` is `true`; keep firmware `.bin` size comfortably under the `3 MB` (`0x300000`) slot limit. |
+| `p4_ota_switch_slot()` / `p4_ota_reboot()` | **Core 0 only** | Calling raw `esp_restart()` instead of `p4_ota_reboot()` leaves the 7" DSI panel initialized and can cause a blue-screen lockup on warm boot. | Always call `p4_ota_reboot()` (or `p4_ota_switch_slot()`) and stop any active SD tape recording first so WAV headers aren't left unpatched. |

@@ -113,3 +113,16 @@ void p4_controls_handle_midi_cc(uint8_t cc, float norm_val);
 - `p4_controls_start_hw_scanner()`: Spawns `p4_hw_io` on Core 0 at **500 Hz (2 ms tick)** scanning 3-sample debounced GPIO buttons, 4-bit Gray-code quadrature encoders, IIR-smoothed ADC pots (`alpha = 0.25`, `0.008` hysteresis deadband to suppress ADC LSB jitter), FSR pads, and custom hooks.
 - `p4_controls_serialize_schema(char *out_buf, size_t out_size)`: Writes compact JSON schema (`{"synth":...,"controls":[...]}`) into `out_buf` (returns bytes written).
 - `p4_controls_serialize_leds(char *out_buf, size_t out_size)`: Writes compact LED state JSON (`{"type":"leds","m":[[id,lvl],...]}`) and clears the dirty flag.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_controls_init()` / `p4_ctrl_register()` | Core 0 startup only | Static registry holds `P4_MAX_CONTROLS = 96` controls (`~12 KB` SRAM). Registering `> 60` controls produces a large JSON schema (`> 4 KB`) that must fit in `p4_sdio_link`'s buffer. | Keep labels/groups concise (`<= 12` chars) and register only actively used controls (`<= 48` recommended for fast Web UI schema sync). |
+| `p4_ctrl_set_value()` / `get_value()` | Core 0 (never call `set_value` from Core 1!) | `p4_ctrl_set_value()` triggers `s_cb`, posts to Core 1, and sends SDIO packets to C6 (`p4_sdio_link_send_ctrl`). Calling it inside a tight loop or from Core 1 floods SDIO and causes audio xruns! | Always pass the true `src` (`P4_CTRL_SRC_WEBUI` vs `HARDWARE` vs `USB_MIDI`) to prevent WebUI echo loops; skip calling when `fabsf(new_val - old_val) < 0.002f`. |
+| `p4_ctrl_set_led()` | Core 0 (or Core 1? **Core 0 only** if `led_gpio` is bound) | Marks dirty flag for `30 Hz` WebUI batch sync; avoid calling every audio block on Core 1. | Update step-sequencer LEDs at `30 Hz` from the Core 0 UI tick rather than per-step on Core 1. |
+| `p4_controls_handle_midi_cc()` | Core 0 MIDI callback | Linearly scans registered controls (`O(N)`). Safe at MIDI CC rates (`<= 1 kHz`). | Coalesce rapid CC floods on Core 0 if multiple controllers send continuous aftertouch/expression simultaneously. |
+| `p4_controls_start_hw_scanner()` | Core 0 (`500 Hz`, `2 ms` tick) | Spawns `p4_hw_io` task; heavy blocking `P4_HW_CUSTOM` I2C reads inside the `2 ms` scanner will starve Core 0 Wi-Fi/touch tasks! | Keep `custom_read` hooks fast (`< 200 µs`) or rate-divide I2C reads inside your hook (e.g. every `4th` tick = `125 Hz`). |
+| `p4_controls_serialize_schema()` / `serialize_leds()` | Core 0 SDIO only | Uses `snprintf()` into caller's buffer; never allocate a `4 KB` output buffer on a small task stack. | Reuse a `static` `4 KB` scratch buffer in `p4_sdio_link`. |

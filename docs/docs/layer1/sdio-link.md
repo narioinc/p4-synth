@@ -80,3 +80,14 @@ void p4_sdio_link_set_key_cb(p4_sdio_key_cb_t cb, void *ctx);
 | :--- | :--- | :--- |
 | `cb` | `p4_sdio_key_cb_t` | Optional hook `(bool note_on, uint8_t channel, uint8_t note, float velocity, void *ctx)` invoked on incoming Web Piano / WebMIDI note events (used by Layer 2 `fm1_virt` to inject Web Piano notes into FM-1 USB-MIDI rings). |
 | `ctx` | `void *` | Opaque user context pointer. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_sdio_link_start()` | Core 0 startup (`GPIO 14–19`, `GPIO 54`) | Allocates `4 KB` DMA buffers in internal SRAM and spawns `p4_sdio_link` on Core 0. When a physical 7" DSI screen is attached, Virtual Display streaming is automatically disabled to save Wi-Fi/SDIO bandwidth while keeping controls, telemetry, and OTA active. | Never touch `GPIO 14–19` or `GPIO 54` in custom hardware bindings; call `p4_sdio_link_start()` **after** `p4_display_init_native()` and `p4_controls_init()`. |
+| `p4_sdio_link_send_ctrl()` | **Core 0 only** | Enqueues a `0x04` packet over 4-bit SDIO. Calling it at `500 Hz` from an unfiltered ADC or inside Core 1 will saturate the C6 WebSocket queue and cause sluggish browser sliders. | Call only when a control value changes by `>= 0.005` (`0.5%`), and skip calling when `src == P4_CTRL_SRC_WEBUI`. |
+| `p4_sdio_link_set_wifi()` | Core 0 only | Writes credentials to C6 NVS and triggers a C6 Wi-Fi reconnect (`1–3 s` offline). | Call only on explicit user Wi-Fi provisioning commands. |
+| `p4_sdio_link_set_key_cb()` | Core 0 (`p4_sdio_link` task) | Callback runs inside the SDIO RX task — blocking inside `cb` stalls inbound WebUI controls and OTA ACKs! | Only post a lock-free `p4_event_t` to Core 1 (or enqueue into a fast ring buffer) inside `cb`. |

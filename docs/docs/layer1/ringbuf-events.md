@@ -74,3 +74,13 @@ static inline bool p4_event_queue_pop(p4_event_queue_t *q, p4_event_t *out);
 | `out` | `p4_event_t *` (non-NULL) | Destination struct populated with the oldest pending event before advancing `tail` with `memory_order_release`. |
 
 - **Returns**: `true` if an event was popped, `false` if the queue is empty.
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_event_queue_init()` | Startup only (before Core 1 starts) | Non-atomic reset of `head`/`tail`. Calling while either core is active corrupts queue indices. | Allocate `p4_event_queue_t` (`~3.1 KB`) in internal DRAM (`static`), never in PSRAM (atomic acquire/release on PSRAM stalls the cache bus). |
+| `p4_event_queue_push()` | **Single Producer Only** (Core 0) | Strictly SPSC — concurrent pushes from two Core 0 tasks (e.g. USB-MIDI task + WebUI SDIO task) without a producer-side lock can race on `head`. | Route all Core 0 sources through `p4_audio_post_event()` (or serialize Core 0 producers), and always check the `bool` return value so dropped `NOTE_OFF` events don't cause stuck notes. |
+| `p4_event_queue_pop()` | **Single Consumer Only** (Core 1) | Drains up to `64` events per `1.33 ms` block (`p4_audio.c`). Leaving stale events unpopped overflows the `255`-slot ring in `< 6 ms` under dense MIDI streams. | Always process the entire `events[0..num_events-1]` array inside `render_cb` in O(1) per event — never trigger heavy preset/WAV disk loads inside the event switch. |

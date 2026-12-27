@@ -67,3 +67,17 @@ Zero-dependency JSON serializer/parser for `.p4patch` / `.p4proj` documents (`na
 - `p4_profiler_register_slot(p, name)` + IRAM-safe `p4_profiler_begin()` / `p4_profiler_end()` time up to `16` Core 1 DSP stages in microseconds.
 - `p4_profiler_commit_block()` computes smoothed `% CPU` against the DMA deadline (`(block_frames / fs) * 1e6 us`) and counts xruns.
 - `p4_profiler_sample_memory()` (called on Core 0) refreshes SRAM/PSRAM free watermarks, and `p4_profiler_format_hud()` outputs a 1-line HUD string (`CPU 18.4% | XR 0 | SRAM 210K | PSRAM 28.4M`).
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Module & Functions | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_mixer_*` (8-ch EQ + Aux + Limiter) | Core 1 (`~3 KB` SRAM) | Running 3-band biquad EQ on all 8 stereo channels = `48` biquads/sample (`~10–14%` Core 1). Updating EQ dB recalculates `sinf`/`cosf`/`powf` coefficients. | Only call channel EQ setters on knob change; mute/skip completely silent channels (`gain == 0` or `muted`) before mixing; bypass flat EQ bands (`|db| < 0.05f`). |
+| `p4_usb_audio_push_tx()` / `pull_tx_bytes()` / `push_rx_bytes()` / `pop_rx()` | `push_tx` / `pop_rx` = Core 1; `pull_tx` / `push_rx` = Core 0 USB | `p4_usb_audio_push_tx()` is IRAM-safe, but oversizing the ring increases USB latency and SRAM usage (`16 KB` default). | Keep `P4_UAC_FMT_S16_LE` unless `24-bit` DAW capture is required (cuts USB bandwidth by 33%). |
+| `p4_link_handle_beacon()` / `tick()` | **Core 0 only** | Network UDP parsing & PLL updates belong on Core 0. | Call `p4_link_tick()` at `100–250 Hz` on Core 0 and post beat/BPM updates to Core 1 via `p4_audio_post_event()`. |
+| `p4_panel_hw_init/poll/inject_*` | **Core 0 only** | Polling I2C/ADC too fast (`> 250 Hz`) contends with GT9271 touch on `GPIO 7/8`. | Poll at `60–125 Hz` (or use MCP23017 `INT` pin on `GPIO 2/3`) and rely on built-in `0.4%` fader deadband to avoid flooding Core 1 events. |
+| `p4_ui_draw_*` / `touch_*` | **Core 0 UI only** | Drawing full-screen `1280×720` scopes or pads at `60 Hz` writes `1.8 MB` PSRAM/frame, competing with PSRAM audio reads. | Cap UI redraws to **`25–30 Hz`** and use dirty-widget skipping (repaint static widgets like ADSR/EQ only when values change). |
+| `p4_patch_to_json()` / `from_json()` / `save_file()` / `load_file()` | **Core 0 only** | File I/O and `snprintf`/`strtof` parsing block for `5–50 ms` — never call from Core 1. | Pass a `static` `2–4 KB` JSON buffer rather than allocating on a small task stack. |
+| `p4_profiler_begin/end/commit_block` vs `sample_memory()` | `begin/end/commit` = Core 1; `sample_memory/format_hud` = **Core 0 only** | **`p4_profiler_sample_memory()` calls `heap_caps_get_free_size()` which acquires the heap spinlock — NEVER call it on Core 1!** | Sample memory at `1–2 Hz` on Core 0; keep profiler slots enabled in dev builds to catch CPU spikes early. |

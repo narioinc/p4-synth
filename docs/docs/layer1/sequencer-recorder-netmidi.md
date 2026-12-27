@@ -72,3 +72,13 @@ size_t p4_net_midi_parse_rtp(const uint8_t *pkt, size_t len);
 | :--- | :--- | :--- |
 | `pkt`, `len` | `const uint8_t *`, `size_t` | Raw OSC 1.0 UDP datagram (`/p4/ctrl/<id>`, `/p4/note/<n>`, or custom paths), BLE-MIDI 1.0 GATT payload (header + timestamp stripping), or RFC 6295 AppleMIDI/RTP-MIDI payload. |
 | `cb`, `user_ctx` | `p4_osc_cb_t`, `void *` | Optional handler for custom OSC addresses (e.g. `/p4/bpm`, `/p4/scene`) from TouchOSC, Max/MSP, or PureData. |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_seq_init()` / `tick()` / `set_step()` / `set_plock()` | **Core 0** (`~10 KB` SRAM for 8 tracks × 64 steps × p-locks) | Never allocate `p4_sequencer_t` on a task stack (`> 8 KB` overflows!). Calling `p4_seq_tick()` only at `30 Hz` (`33 ms`) introduces audible step jitter. | Allocate `static p4_sequencer_t` and drive `p4_seq_tick()` at `>= 250 Hz` (`2–4 ms` tick) on Core 0 (or sample-count steps on Core 1 for zero-jitter timing). |
+| `p4_recorder_init()` / `start()` / `stop()` / `service()` vs `push_block()` | `push_block` = Core 1; all others = **Core 0** (**256 KB PSRAM**) | `p4_recorder_service()` MUST be called at least every `200–400 ms` on Core 0 while recording — if the `256 KB` PSRAM ring (`1.36 s` @ 48 kHz) fills up during a heavy SD/UI stall, audio frames will be dropped from the recording. | Call `p4_recorder_service()` in the Core 0 main loop (or dedicated low-priority writer task) and always call `p4_recorder_stop()` before rebooting so the WAV RIFF header is patched. |
+| `p4_net_midi_parse_osc()` / `parse_ble()` / `parse_rtp()` | **Core 0 only** | Zero-allocation parsers, but uncontrolled OSC floods from TouchOSC sliders (`> 100 Hz` across 16 faders) can saturate `p4_audio_post_event()` (`255` slots). | Throttle/deduplicate identical incoming OSC float values before calling `p4_ctrl_set_value()`. |

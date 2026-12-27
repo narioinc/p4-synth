@@ -33,7 +33,7 @@ curl -X POST --data-binary @build/my_cool_synth.bin "http://p4-synth.local/api/o
 ## 2. Included Reference Synths (`examples/`)
 
 ### Flagship Default: `P4-NOVA` (`examples/p4-nova/` & `firmware/p4-base/`)
-The flagship 4-track groovebox & microSD workstation that ships as the default firmware with P4-1 Synth (VA-Poly, 4-Op FM, PSRAM WAV Sampler, 8-voice Hybrid Drums, 16-step Sequencer + Euclidean `GEN` + `ARP`, Direct-to-SD Stereo Tape Recorder, 5-page interactive touch UI, 31 controls). See the full [P4-NOVA Guide](../p4-nova/overview).
+The flagship 8-track / 128-voice groovebox & microSD workstation that ships as the default firmware with P4-1 Synth (`Bank A`: `VA-Poly`, `4-Op FM`, `PSRAM WAV Sampler`, `8-voice Hybrid Drums`; `Bank B`: `Acid-303`, `Pluck-KS`, `Chord-PD`, `Perc-FM`; 16-step Sequencer + Euclidean `GEN` + `ARP`, Direct-to-SD Stereo Tape Recorder, 6-page native `1280×720` HD touch UI). See the full [P4-NOVA Guide](../p4-nova/overview).
 
 ### Reference Synth: `P4-Granular` (`examples/p4-granular/`)
 

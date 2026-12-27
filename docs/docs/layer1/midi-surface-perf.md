@@ -131,3 +131,14 @@ esp_err_t p4_surface_set_oled_text(const char *line1, const char *line2);
 | `pad_idx` | `uint8_t` (`0..15`) | Target hardware pad index. On Akai MPK Mini Mk4, encodes 7-bit RGB (`r>>1, g>>1, b>>1`) into Manufacturer `0x47` SysEx sent over USB-MIDI Bulk OUT. |
 | `r`, `g`, `b` | `uint8_t` (`0..255`) | Full 8-bit RGB color automatically scaled to 7-bit MIDI data safety (`0..127`) by the profile driver. |
 | `line1`, `line2` | `const char *` | Two-line status text for controllers with built-in OLED screens (`ESP_ERR_NOT_SUPPORTED` if the connected controller has no OLED). |
+
+---
+
+## Memory, Compute & Real-Time Optimization Caveats
+
+| Function Group | Core / Context | Memory & Compute Caveat | Recommended Optimization |
+| :--- | :--- | :--- | :--- |
+| `p4_perf_tick()` | **Core 0 only** (`2–5 ms` cadence) | When `send_usb_clock == true`, emits `24-PPQN` USB-MIDI `0xF8` packets (`48 Hz` @ 120 BPM) which take `s_out_mux` on Core 0. Never call from Core 1! | Call from a dedicated lightweight Core 0 timer/loop (`vTaskDelay(pdMS_TO_TICKS(2))`), not inside the slower `30 Hz` UI render loop (`33 ms` jitter blurs arpeggiator timing). |
+| `p4_perf_init()` / `handle_note()` / `record_ctrl()` | Core 0 (`~1.2 KB` SRAM) | Allocating `p4_midi_perf_t` on a small stack wastes stack headroom. | Declare `static p4_midi_perf_t` and always pass `NULL` for `note_cb` to use the lock-free Core 1 queue directly. |
+| `p4_surface_save_map()` / `load_map()` | **Core 0 only** (microSD FATFS) | Blocks for `5–30 ms` while writing `/sdcard/midi_maps/<VID>_<PID>.json`. | Call `load_map()` once on USB attach and `save_map()` only when exiting MIDI Learn mode. |
+| `p4_surface_set_pad_rgb()` / `set_oled_text()` | **Core 0 only** (USB-MIDI SysEx TX) | Sends multi-packet USB Bulk OUT SysEx (`2–5 ms` per pad). Updating all 16 pads every UI frame (`480` SysEx/sec) will saturate Full-Speed USB! | Cache the last sent RGB/text per pad and only call `set_pad_rgb()` / `set_oled_text()` on state transitions. |

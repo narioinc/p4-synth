@@ -128,3 +128,16 @@ void app_main(void)
     ESP_ERROR_CHECK(p4_sdio_link_start());
 }
 ```
+
+---
+
+## Master ESP32-P4 Memory & Compute Budget Cheat Sheet
+
+| Resource | Hardware Limit | Safe Synth Target | Golden Rule |
+| :--- | :--- | :--- | :--- |
+| **Core 1 Audio Deadline** (`48 kHz`, `64` frames) | `1.333 ms` (`533,333` cycles) | `< 70%` avg (`< 85%` peak) | Zero `malloc`/`free`, zero mutexes, zero I2C/SD/Flash/log calls inside `render_cb`. |
+| **Internal HP L2 SRAM** | `768 KB` total (`~420 KB` free at boot) | Keep `>= 100 KB` free | Put hot per-sample state, biquads, and `p4_event_queue_t` in SRAM; move wavetables, delays, reverbs, samples, and framebuffers to **PSRAM**. |
+| **External PSRAM** | `32 MB` (shared with 7" DSI DMA) | Keep `<= 22 MB` allocated | Allocate once on Core 0 at startup via `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)`. Avoid random-access PSRAM scatter inside >12 simultaneous voices while 7" DSI is active. |
+| **Core 1 Task Stack (`p4_audio_rt`)** | `8 KB` | `< 2 KB` local stack usage | Never declare large local arrays (e.g. `float tmp[512]`) or engine structs on the stack — use `static DRAM_ATTR`. |
+| **Control-Rate vs Audio-Rate Math** | `48,000 Hz` vs `750 Hz` | Hoist `tanf`/`sinf`/`cosf`/`powf` | Compute filter coefficients, tuning Hz, and modulation matrices **once per 64-frame block** (or on parameter change), never per sample. |
+| **Shared I2C0 Bus (`GPIO 7/8`)** | `400 kHz` (ES8311 + GT9271 + MCP23017) | Core 0 only, deduplicated | Only write ES8311 volume/PA registers when the value actually changes; never touch I2C from Core 1. |
