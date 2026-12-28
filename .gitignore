@@ -2,6 +2,7 @@
 build/
 dist/
 .p4-port-build/
+.p4-wasm-build/
 *.bin
 *.elf
 *.map
