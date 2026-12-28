@@ -92,21 +92,23 @@ pub struct SdDirListing {
 
 fn query_serial_tagged_json(port_name: &str, cmd: &str, tag: &str, timeout_ms: u64) -> Result<String, String> {
     let mut port = serialport::new(port_name, 115_200)
+        .dtr_on_open(false)
         .timeout(Duration::from_millis(80))
         .open()
         .map_err(|e| format!("Failed to open {port_name}: {e}"))?;
 
-    // Send command line
-    let line = format!("{cmd}\n");
-    port.write_all(line.as_bytes())
-        .map_err(|e| format!("Serial write failed: {e}"))?;
-    let _ = port.flush();
-
+    let line = format!("\n{cmd}\n");
     let start = Instant::now();
+    let mut last_send = Instant::now() - Duration::from_secs(1);
     let mut acc = String::new();
     let mut chunk = [0u8; 512];
 
     while start.elapsed() < Duration::from_millis(timeout_ms) {
+        if last_send.elapsed() >= Duration::from_millis(600) {
+            let _ = port.write_all(line.as_bytes());
+            let _ = port.flush();
+            last_send = Instant::now();
+        }
         if let Ok(n) = port.read(&mut chunk) {
             if n > 0 {
                 acc.push_str(&String::from_utf8_lossy(&chunk[..n]));

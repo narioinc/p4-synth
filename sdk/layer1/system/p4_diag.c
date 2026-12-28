@@ -14,6 +14,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "driver/uart.h"
 #include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_heap_caps.h"
@@ -152,16 +153,27 @@ static void emit_sd_ls_json(const char *rel)
 static void p4_diag_task(void *arg)
 {
     (void)arg;
+    if (!uart_is_driver_installed(UART_NUM_0)) {
+        const uart_config_t ucfg = {
+            .baud_rate = 115200,
+            .data_bits = UART_DATA_8_BITS,
+            .parity    = UART_PARITY_DISABLE,
+            .stop_bits = UART_STOP_BITS_1,
+            .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+            .source_clk = UART_SCLK_DEFAULT,
+        };
+        uart_driver_install(UART_NUM_0, 1024, 0, 0, NULL, 0);
+        uart_param_config(UART_NUM_0, &ucfg);
+        uart_set_pin(UART_NUM_0, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    }
+    ESP_LOGI("p4_diag", "p4-tools USB-Serial diagnostic listener ready (P4DIAG? / P4SDLS:)");
     char line[128];
     size_t pos = 0;
+    uint8_t ch = 0;
     while (1) {
-        int c = fgetc(stdin);
-        if (c == EOF) {
-            clearerr(stdin);
-            vTaskDelay(pdMS_TO_TICKS(50));
-            continue;
-        }
-        if (c == '\r' || c == '\n') {
+        int n = uart_read_bytes(UART_NUM_0, &ch, 1, pdMS_TO_TICKS(100));
+        if (n <= 0) continue;
+        if (ch == '\r' || ch == '\n') {
             if (pos > 0) {
                 line[pos] = '\0';
                 if (strcmp(line, "P4DIAG?") == 0) {
@@ -176,7 +188,7 @@ static void p4_diag_task(void *arg)
                 pos = 0;
             }
         } else if (pos + 1 < sizeof(line)) {
-            line[pos++] = (char)c;
+            line[pos++] = (char)ch;
         }
     }
 }
