@@ -8,6 +8,10 @@ description = "P4-Tools — Cross-Platform Desktop Recovery, Flashing, Backup & 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [dependencies]
 p4-tools-core = { path = "../crates/p4-tools-core" }
 tauri = { version = "2", features = [] }
