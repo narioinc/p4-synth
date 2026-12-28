@@ -104,12 +104,24 @@ Every example below is a standalone Layer 1 SDK firmware that can coexist across
 
 ---
 
-## 🔄 Bonus: Port Any M-VAVE FM-1 Synth in 1 Command (Zero Code Changes)
+## 🔄 Bonus: Porting M-VAVE FM-1 Community Synths (`p4-port`)
 
-Already have a favorite M-VAVE FM-1 community synth? **Layer 2 (`sdk/layer2-fm1` + `tools/p4-port/p4_port.py`)** auto-detects the upstream HAL (`felucca-bsp`, `sloop3-hal`, or `fm1-open`), runs upstream asset generators out-of-tree, automatically places large `.pool`/`.ramx` buffers into 32 MB PSRAM, backs flash saves on a persistent 1 MB `fm1_stor` partition, and flashes it to your ESP32-P4 with **zero edits to the upstream repo**:
+Want to run existing M-VAVE FM-1 community synths on your ESP32-P4? **Layer 2 (`sdk/layer2-fm1` + `tools/p4-port/p4_port.py`)** auto-detects supported upstream HAL/BSP layouts, runs upstream asset generators out-of-tree, places large `.pool`/`.ramx` buffers into 32 MB PSRAM, and backs flash saves on a persistent 1 MB `fm1_stor` partition. Standard repos build in a single command without upstream edits, while heavily customized or non-standard firmwares may require adapter extensions or Level 3 fallback.
+
+### Three Porting Levels
+
+| Level | Mode / Adapters | How It Works | Best For & Trade-offs |
+| :--- | :--- | :--- | :--- |
+| **Level 1** | **BSP Shim** (`felucca-bsp`, `fm1-open`) | Cross-compiles bare-metal FM-1 C repos against pure-C99 `fm1_*.h` / `fm1_engine_control.h` shims with automatic `.pool`/`.ramx` PSRAM linker fragments. | Classic Felucca-based synths (**JIANT**, **Skiff**, **SLOOP 1**, **`fm1_open`**). Full native speed; repos using custom undocumented JieLi peripherals may need shim additions. |
+| **Level 2** | **Portable Host** (`fm1-base`, `sloop3-hal`) | Links modern, HAL-separated FM-1 firmwares (`fm1-base` / `hal/fm1/`) directly to the Layer 1 audio, display, and control host. | Cleanly abstracted synths (**SLOOP 3**, `fm1-base` apps). Most reliable native path with minimal shim surface. |
+| **Level 3** | **WAMR AOT Catch-All** (`wasm-vibe`, *experimental*) | Compiles `.wasm` simulator builds into RV32IMAFC Flash-XIP `.aot` modules via WAMR `wamrc` (opt-in via `--allow-wasm` or passing a `.wasm`/`.aot` file). | Fallback for non-standard or C-incompatible projects. Experimental; requires `wamrc` and has higher CPU overhead than native Level 1/2 builds. |
 
 ```bash
+# Native Level 1 / Level 2 port (auto-detects adapter, zero upstream edits for supported layouts)
 python3 tools/p4-port/p4_port.py build https://github.com/juanjiant-bit/JIANT.git --flash /dev/ttyACM0
+
+# Experimental Level 3 WAMR AOT fallback (opt-in)
+python3 tools/p4-port/p4_port.py build <repo-url-or-file.wasm> --allow-wasm --flash /dev/ttyACM0
 ```
 
 ### Verified Live on Waveshare Rev 1.2 Hardware (Zero Upstream Edits)
