@@ -33,6 +33,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
 #include "p4synth/p4_settings_ui.h"
+#include "p4synth/p4_synth_store.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -913,51 +914,36 @@ static void set_toast(const char *msg)
     s_ui_dirty = true;
 }
 
+static p4_store_handle_t s_store = NULL;
+
 static void scan_sd_patches(void)
 {
-    p4_sd_status_t st = {0};
-    p4_sd_get_status(&st);
-    for (int i = 0; i < P26_NUM_PATCHES; i++) {
-        s_sd_exists[i] = false;
-        if (!st.mounted) continue;
-        char path[64];
-        snprintf(path, sizeof(path), P26_SD_DIR "/slot_%d.p26", i + 1);
-        struct stat fst;
-        if (stat(path, &fst) == 0 && fst.st_size == (off_t)sizeof(p26_sd_patch_t)) {
-            s_sd_exists[i] = true;
+    for (int i = 0; i < P26_NUM_PATCHES; i++) s_sd_exists[i] = false;
+    if (!s_store) return;
+    p4_store_slot_info_t slots[P26_NUM_PATCHES * 2];
+    size_t n = p4_store_slot_list(s_store, slots, P26_NUM_PATCHES * 2);
+    for (size_t i = 0; i < n; i++) {
+        int idx = 0;
+        if (sscanf(slots[i].name, "slot_%d", &idx) == 1 && idx >= 1 && idx <= P26_NUM_PATCHES) {
+            s_sd_exists[idx - 1] = true;
         }
     }
 }
 
 static bool save_sd_patch(int slot)
 {
-    if (slot < 0 || slot >= P26_NUM_PATCHES) return false;
-    p4_sd_status_t st = {0};
-    p4_sd_get_status(&st);
-    if (!st.mounted) {
-        set_toast("NO MICROSD CARD MOUNTED");
-        return false;
-    }
-    mkdir("/sdcard/patches", 0755);
-    mkdir(P26_SD_DIR, 0755);
-
-    /* Allocate 64-byte aligned internal DMA buffer for clean SDMMC write */
-    p26_sd_patch_t *blob = (p26_sd_patch_t *)heap_caps_aligned_alloc(
-        64, ((sizeof(p26_sd_patch_t) + 63u) & ~63u), MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (!blob) {
-        set_toast("SAVE FAILED: LOW DMA RAM");
-        return false;
-    }
-    memset(blob, 0, sizeof(*blob));
-    blob->magic = P26_SD_MAGIC;
-    blob->poly = s_poly_mode ? 1 : 0;
-    memcpy(&blob->prm, &s_prm, sizeof(s_prm));
+    if (slot < 0 || slot >= P26_NUM_PATCHES || !s_store) return false;
+    p26_sd_patch_t blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = P26_SD_MAGIC;
+    blob.poly = s_poly_mode ? 1 : 0;
+    memcpy(&blob.prm, &s_prm, sizeof(s_prm));
 
     const p4_mod_plan_t *plan = p4_modular_get_active_plan(&s_graph);
     uint8_t cnt = 0;
     for (int c = 0; c < P4_MOD_MAX_CABLES && cnt < P4_MOD_MAX_CABLES; c++) {
         if (!plan->cables[c].used) continue;
-        blob->cables[cnt++] = (p26_cable_def_t){
+        blob.cables[cnt++] = (p26_cable_def_t){
             .sm = plan->cables[c].src_mod,
             .sp = plan->cables[c].src_port,
             .dm = plan->cables[c].dst_mod,
@@ -966,48 +952,38 @@ static bool save_sd_patch(int slot)
             .col = plan->cables[c].color_idx,
         };
     }
-    blob->num_cables = cnt;
+    blob.num_cables = cnt;
 
-    char path[64];
-    snprintf(path, sizeof(path), P26_SD_DIR "/slot_%d.p26", slot + 1);
-    FILE *f = fopen(path, "wb");
-    bool ok = false;
-    if (f) {
-        setvbuf(f, NULL, _IONBF, 0);
-        ok = (fwrite(blob, 1, sizeof(p26_sd_patch_t), f) == sizeof(p26_sd_patch_t));
-        fclose(f);
-    }
-    heap_caps_free(blob);
-
+    char sname[16];
+    snprintf(sname, sizeof(sname), "slot_%d", slot + 1);
+    bool ok = (p4_store_slot_save(s_store, sname, 1, &blob, sizeof(blob)) == ESP_OK);
     if (ok) {
         s_sd_exists[slot] = true;
         s_sd_bank = true;
+        p4_store_set_i32(s_store, "last_slot", slot);
+        p4_store_set_bool(s_store, "poly_mode", s_poly_mode);
+        p4_store_stats_t st;
+        p4_store_get_stats(s_store, &st);
         char msg[48];
-        snprintf(msg, sizeof(msg), "SAVED TO SD SLOT %02d (%u CORDS)", slot + 1, cnt);
+        snprintf(msg, sizeof(msg), "SAVED %s SLOT %02d (%u CORDS)", st.using_sd ? "SD" : "FLASH", slot + 1, cnt);
         set_toast(msg);
     } else {
-        set_toast("SD WRITE ERROR");
+        set_toast("PATCH SAVE ERROR");
     }
     return ok;
 }
 
 static bool load_sd_patch(int slot)
 {
-    if (slot < 0 || slot >= P26_NUM_PATCHES) return false;
-    char path[64];
-    snprintf(path, sizeof(path), P26_SD_DIR "/slot_%d.p26", slot + 1);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        char msg[48];
-        snprintf(msg, sizeof(msg), "SD SLOT %02d EMPTY - TAP SAVE SD", slot + 1);
-        set_toast(msg);
-        return false;
-    }
+    if (slot < 0 || slot >= P26_NUM_PATCHES || !s_store) return false;
+    char sname[16];
+    snprintf(sname, sizeof(sname), "slot_%d", slot + 1);
     p26_sd_patch_t blob;
-    size_t rd = fread(&blob, 1, sizeof(blob), f);
-    fclose(f);
-    if (rd != sizeof(blob) || blob.magic != P26_SD_MAGIC) {
-        set_toast("INVALID SD PATCH FILE");
+    if (p4_store_slot_load(s_store, sname, 1, &blob, sizeof(blob), NULL) != ESP_OK ||
+        blob.magic != P26_SD_MAGIC) {
+        char msg[48];
+        snprintf(msg, sizeof(msg), "USER SLOT %02d EMPTY - TAP SAVE", slot + 1);
+        set_toast(msg);
         return false;
     }
     s_cur_patch = slot;
@@ -1022,8 +998,9 @@ static bool load_sd_patch(int slot)
     p4_modular_commit(&s_graph);
     s_sel_cable = -1;
     s_patch_pending = false;
+    p4_store_set_i32(s_store, "last_slot", slot);
     char msg[48];
-    snprintf(msg, sizeof(msg), "LOADED SD SLOT %02d (%u CORDS)", slot + 1, cnt);
+    snprintf(msg, sizeof(msg), "LOADED SLOT %02d (%u CORDS)", slot + 1, cnt);
     set_toast(msg);
     return true;
 }
@@ -1669,7 +1646,9 @@ void app_main(void)
     p4_modular_add_module(&s_graph, "ENV 2",    true,  1, 2, mod_env2_fn,  NULL);
     p4_modular_add_module(&s_graph, "VCA",      true,  2, 1, mod_vca_fn,   NULL);
     p4_modular_add_module(&s_graph, "FX/OUT",   false, 2, 0, mod_fxout_fn, NULL);
-    load_patch(0);
+    p4_store_open("p4-patch26", &s_store);
+    s_poly_mode = p4_store_get_bool(s_store, "poly_mode", true);
+    load_patch((int)p4_store_get_i32(s_store, "last_slot", 0));
     scan_sd_patches();
 
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));

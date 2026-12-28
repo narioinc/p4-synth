@@ -57,6 +57,7 @@ idf_component_register(
         "net/p4_ableton_link.c"
         "storage/p4_sdcard.c"
         "storage/p4_storage.c"
+        "storage/p4_synth_store.c"
         "storage/p4_recorder.c"
         "storage/p4_patch_io.c"
         "system/p4_ota.c"
@@ -81,6 +82,7 @@ idf_component_register(
         esp_driver_sdmmc
         sdmmc
         fatfs
+        spiffs
         app_update
         nvs_flash
         esp_timer

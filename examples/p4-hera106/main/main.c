@@ -29,6 +29,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
 #include "p4synth/p4_settings_ui.h"
+#include "p4synth/p4_synth_store.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -100,6 +101,7 @@ static volatile bool  s_pulse = true;
 static volatile bool  s_ch1   = true;
 static volatile bool  s_ch2   = false;
 static volatile int   s_cur_patch = 0;
+static p4_store_handle_t s_store = NULL;
 static volatile float s_vol   = 0.88f;
 static volatile int   s_touch_note = -1;
 static volatile bool  s_ui_dirty = true;
@@ -137,6 +139,7 @@ static void load_patch(int idx)
     for (int i = 0; i < 10; i++) s_p[i] = pt->p[i];
     s_saw = pt->saw; s_pulse = pt->pulse; s_ch1 = pt->ch1; s_ch2 = pt->ch2;
     update_chorus_mode();
+    if (s_store) p4_store_set_i32(s_store, "last_patch", idx);
     s_ui_dirty = true;
 }
 
@@ -459,7 +462,8 @@ void app_main(void)
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
     p4_chorus_init(&s_chorus, J106_SR);
-    load_patch(0);
+    p4_store_open("p4-hera106", &s_store);
+    load_patch((int)p4_store_get_i32(s_store, "last_patch", 0));
 
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_splash_config_t sp = {

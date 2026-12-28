@@ -28,6 +28,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
 #include "p4synth/p4_settings_ui.h"
+#include "p4synth/p4_synth_store.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -98,6 +99,7 @@ static volatile bool  s_sync    = false;
 static volatile bool  s_slope24 = true;
 static volatile bool  s_chorus_on = true;
 static volatile int   s_cur_patch = 0;
+static p4_store_handle_t s_store = NULL;
 static volatile float s_vol     = 0.88f;
 static volatile int   s_touch_note = -1;
 static volatile bool  s_ui_dirty = true;
@@ -129,6 +131,7 @@ static void load_patch(int idx)
     s_sync = pt->sync;
     s_slope24 = pt->slope24;
     s_chorus_on = pt->chorus;
+    if (s_store) p4_store_set_i32(s_store, "last_patch", idx);
     s_ui_dirty = true;
 }
 
@@ -493,7 +496,8 @@ void app_main(void)
     ESP_ERROR_CHECK(p4synth_init(&cfg));
     p4_chorus_init(&s_chorus, JP8_SR);
     p4_chorus_set(&s_chorus, 0.65f, 4.2f, 0.45f);
-    load_patch(0);
+    p4_store_open("p4-mars8", &s_store);
+    load_patch((int)p4_store_get_i32(s_store, "last_patch", 0));
 
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_splash_config_t sp = {

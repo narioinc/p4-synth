@@ -98,10 +98,42 @@ esp_err_t p4_preset_delete(const char *bank, const char *name);
 
 ---
 
+## Standardized Per-Synth Persistent Storage (`p4_synth_store.h`)
+
+**Header**: [`sdk/layer1/include/p4synth/p4_synth_store.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_synth_store.h)  
+**Source**: [`sdk/layer1/storage/p4_synth_store.c`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/storage/p4_synth_store.c)
+
+Provides every synth an isolated, crash-safe persistent namespace for **typed settings** (MIDI channel, last patch, voice mode, FX/module order arrays) and **versioned binary/structured preset slots** (`.p4s`):
+- **Primary backend (microSD mounted)**: `/sdcard/synths/<synth_id>/settings.json` + `/sdcard/synths/<synth_id>/slots/<slot>.p4s`
+- **Automatic fallback (no microSD)**: internal 2 MB `presets` **SPIFFS** partition (`/spiffs/<synth_id>_settings.json`), with **automatic oldest-file LRU eviction** (`p4_store_spiffs_prune()`) whenever free SPIFFS headroom drops below `len + 16 KB` (evicting `.bak` files and oldest other-synth files first while protecting the currently running synth!).
+- **Power-loss safety**: every write uses atomic `.tmp` → `fsync` → `.bak` rotation → `rename` with CRC32 verification and automatic `.bak` recovery on boot.
+
+```c
+// 1. Open namespace on startup (loads settings.json or .bak into PSRAM cache)
+p4_store_handle_t store = NULL;
+p4_store_open("p4-mars8", &store);
+
+// 2. Read typed settings with forward-compatible defaults
+int32_t last_patch = p4_store_get_i32(store, "last_patch", 0);
+uint8_t fx_order[4] = {0, 1, 2, 3};
+p4_store_get_u8_array(store, "fx_order", fx_order, 4);
+
+// 3. Update settings (non-blocking — 500 ms debounced Core 0 background flush!)
+p4_store_set_i32(store, "last_patch", active_patch);
+p4_store_set_u8_array(store, "fx_order", fx_order, 4);
+
+// 4. Save / load versioned binary preset structs (immediate atomic write + CRC32)
+p4_store_slot_save(store, "slot_1", 1, &my_patch, sizeof(my_patch));
+p4_store_slot_load(store, "slot_1", 1, &my_patch, sizeof(my_patch), NULL);
+```
+
+---
+
 ## Memory, Compute & Real-Time Optimization Caveats
 
 | Function Group | Core / Memory | Compute & Memory Caveat | Recommended Optimization |
 | :--- | :--- | :--- | :--- |
+| `p4_store_open()` / `set_*()` / `slot_save()` | **Core 0 only** (**PSRAM** KV cache + staging) | `p4_store_set_*()` returns in `< 2 µs` and coalesces writes in a Core 0 background task after `500 ms` idle; `p4_store_slot_save()` flushes synchronously (`20–100 ms`). Never call `p4_store_*` from Core 1! | Use `p4_store_set_*()` freely on UI/control changes; call `p4_store_commit()` only before explicit reboot. Automatic SPIFFS LRU pruning protects the active synth's primary files. |
 | `p4_sd_init()` & `p4_sd_get_status()` | **Core 0 only** (SDMMC Slot 0 + LDO4) | `p4_sd_init()` blocks for `50–200 ms` during card mount/FATFS init; `p4_sd_get_status()` is fast once cached. | Call `p4_sd_init()` once at startup before `p4_audio_start()`. Never reuse `GPIO 39–44` (SDMMC Slot 0). |
 | `p4_sd_scan_wav_dir()` | **Core 0 only** (**PSRAM**) | Converts 16-bit WAVs to `float32` (`2×` larger than int16 on disk!). Scanning an entire card without a tight `max_bytes_per_file` cap will exhaust `32 MB` PSRAM and break DSI framebuffers or OTA! | Always set `max_out` (`<= 16`) and `max_bytes_per_file` (`<= 1–2 MB` per sample); free old `pcm` pointers before rescanning. |
 | `p4_sd_save_blob()` / `load_blob()` & `p4_preset_save/load/list/delete()` | **Core 0 only** (FATFS) | Synchronous FATFS writes can stall Core 0 for `20–200 ms` depending on SD card wear-leveling. Never call from Core 1 or inside a touch callback! | Trigger save/load from the Core 0 main loop (set a flag in touch/button callbacks) and show a UI toast (`"SAVED"`) once complete. |

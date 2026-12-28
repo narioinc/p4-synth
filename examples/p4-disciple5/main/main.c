@@ -28,6 +28,7 @@
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_splash.h"
 #include "p4synth/p4_settings_ui.h"
+#include "p4synth/p4_synth_store.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_touch.h"
 #include "p4synth/p4_sdio_link.h"
@@ -95,6 +96,7 @@ static volatile bool  s_sync      = false;
 static volatile bool  s_unison    = false;
 static volatile bool  s_pm_to_vcf = false;
 static volatile int   s_cur_patch = 0;
+static p4_store_handle_t s_store = NULL;
 static volatile float s_vol       = 0.88f;
 static volatile int   s_touch_note = -1;
 static volatile bool  s_ui_dirty  = true;
@@ -123,6 +125,7 @@ static void load_patch(int idx)
     const p5_patch_t *pt = &s_patches[idx];
     for (int i = 0; i < 10; i++) s_p[i] = pt->p[i];
     s_sync = pt->sync; s_unison = pt->unison; s_pm_to_vcf = pt->pm_to_vcf;
+    if (s_store) p4_store_set_i32(s_store, "last_patch", idx);
     s_ui_dirty = true;
 }
 
@@ -458,7 +461,8 @@ void app_main(void)
         s_voices[i].v_pitch_off = vp[i];
         s_voices[i].v_cut_off = vc[i];
     }
-    load_patch(0);
+    p4_store_open("p4-disciple5", &s_store);
+    load_patch((int)p4_store_get_i32(s_store, "last_patch", 0));
 
     ESP_ERROR_CHECK(p4_display_init_native(P4_DISPLAY_DEFAULT_W, P4_DISPLAY_DEFAULT_H));
     p4_splash_config_t sp = {
