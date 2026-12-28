@@ -96,6 +96,8 @@ fn query_serial_tagged_json(port_name: &str, cmd: &str, tag: &str, timeout_ms: u
         .timeout(Duration::from_millis(80))
         .open()
         .map_err(|e| format!("Failed to open {port_name}: {e}"))?;
+    let _ = port.write_request_to_send(false);
+    let _ = port.write_data_terminal_ready(false);
 
     let line = format!("\n{cmd}\n");
     let start = Instant::now();
@@ -127,7 +129,7 @@ fn query_serial_tagged_json(port_name: &str, cmd: &str, tag: &str, timeout_ms: u
 
 /// Query live runtime diagnostics (`P4DIAG?`) from a running P4-1 Synth over USB serial.
 pub fn query_live_diag(port_name: &str) -> Result<LiveDiagReport, String> {
-    let json = query_serial_tagged_json(port_name, "P4DIAG?", "@@P4DIAG:", 1800)?;
+    let json = query_serial_tagged_json(port_name, "P4DIAG?", "@@P4DIAG:", 3500)?;
     serde_json::from_str(&json).map_err(|e| format!("Invalid P4DIAG JSON: {e}"))
 }
 
@@ -135,7 +137,7 @@ pub fn query_live_diag(port_name: &str) -> Result<LiveDiagReport, String> {
 pub fn query_sd_dir(port_name: &str, path: &str) -> Result<SdDirListing, String> {
     let clean = if path.is_empty() { "/" } else { path };
     let cmd = format!("P4SDLS:{clean}");
-    let json = query_serial_tagged_json(port_name, &cmd, "@@P4SDLS:", 2000)?;
+    let json = query_serial_tagged_json(port_name, &cmd, "@@P4SDLS:", 3500)?;
     serde_json::from_str(&json).map_err(|e| format!("Invalid P4SDLS JSON: {e}"))
 }
 
