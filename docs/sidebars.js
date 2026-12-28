@@ -9,7 +9,6 @@ const sidebars = {
       items: [
         'hardware-setup',
         'transport-and-webui',
-        'p4-tools',
       ],
     },
     'building',
@@ -49,6 +48,32 @@ const sidebars = {
         'synths/p4-studio',
         'synths/p4-groovebox',
         'synths/p4-chop',
+        'synths/build-and-ota',
+      ],
+    },
+  ],
+
+  p4ToolsSidebar: [
+    'p4-tools/overview',
+    {
+      type: 'category',
+      label: 'Desktop App Features',
+      collapsed: false,
+      items: [
+        'p4-tools/dashboard-health',
+        'p4-tools/flash-recover',
+        'p4-tools/backup-restore',
+        'p4-tools/storage-sdcard',
+        'p4-tools/serial-monitor',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Developer & CLI Guides',
+      collapsed: false,
+      items: [
+        'p4-tools/build-and-run',
+        'p4-tools/cli-reference',
       ],
     },
   ],

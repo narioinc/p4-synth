@@ -74,6 +74,12 @@ const config = {
             label: 'Default Synths',
           },
           {
+            type: 'docSidebar',
+            sidebarId: 'p4ToolsSidebar',
+            position: 'left',
+            label: 'p4-tools',
+          },
+          {
             href: 'https://github.com/narioinc/p4-synth',
             label: 'GitHub',
             position: 'right',
