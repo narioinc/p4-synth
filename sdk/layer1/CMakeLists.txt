@@ -61,6 +61,7 @@ idf_component_register(
         "storage/p4_patch_io.c"
         "system/p4_ota.c"
         "system/p4_ota_sd.c"
+        "system/p4_diag.c"
         "system/p4_profiler.c"
     INCLUDE_DIRS
         "include"

@@ -1,0 +1,6 @@
+target/
+dist-cli/
+ui/node_modules/
+ui/dist/
+src-tauri/target/
+src-tauri/gen/

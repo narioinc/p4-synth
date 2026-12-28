@@ -95,6 +95,7 @@ function drawPhysicalDisplayBanner() {
 }
 
 const wsDot = document.getElementById('ws-dot')!;
+const fwBadge = document.getElementById('fw-badge')!;
 const midiBadge = document.getElementById('midi-badge')!;
 const cpuBadge = document.getElementById('cpu-badge')!;
 const xrunBadge = document.getElementById('xrun-badge')!;
@@ -669,9 +670,20 @@ function buildLed(c: CtrlDef, box: HTMLElement) {
 }
 
 let lastSchemaSig = '';
+let activeFwTitle = '';
+let activeFwSlot = '';
+
+function updateFwBadge() {
+  const name = activeFwTitle || 'P4 Synth';
+  fwBadge.textContent = activeFwSlot ? `${name} · ${activeFwSlot}` : name;
+}
 
 function renderControls(defs: CtrlDef[], title?: string) {
-  if (title) panelTitle.textContent = title;
+  if (title) {
+    panelTitle.textContent = title;
+    activeFwTitle = title;
+    updateFwBadge();
+  }
   /* Preserve DOM in-place on reconnect when control layout is unchanged (zero flicker / drag loss!) */
   const sig = `${title || ''}|${defs.map((c) => `${c.id}:${c.w || c.t}:${c.l}`).join(',')}`;
   if (sig === lastSchemaSig && ctrlUpdaters.size > 0) {
@@ -998,11 +1010,40 @@ function waitForRebootAndReload(label: string) {
   }, 3500);
 }
 
+async function fetchRunningFwBadge() {
+  try {
+    const r = await fetch('/api/slots');
+    if (!r.ok) return;
+    const j = await r.json();
+    const run = (j.slots || []).find((s: any) => s.running);
+    if (run) {
+      activeFwSlot = run.label || '';
+      if (!activeFwTitle && run.name) activeFwTitle = run.name;
+      updateFwBadge();
+    } else if (!activeFwSlot) {
+      activeFwSlot = 'sd_slot';
+      updateFwBadge();
+    }
+  } catch { /* ignore */ }
+}
+
+fwBadge.addEventListener('click', () => {
+  slotsDialog.showModal();
+  refreshSlots();
+});
+fetchRunningFwBadge();
+
 async function refreshSlots() {
   slotsList.textContent = 'Loading slots...';
   try {
     const r = await fetch('/api/slots');
     const j = await r.json();
+    const run = (j.slots || []).find((s: any) => s.running);
+    if (run) {
+      activeFwSlot = run.label || '';
+      if (!activeFwTitle && run.name) activeFwTitle = run.name;
+      updateFwBadge();
+    }
     slotsList.innerHTML = '';
     for (const s of (j.slots || [])) {
       const row = document.createElement('div');

@@ -1,0 +1,85 @@
+name: Build & Release Sample Synths + Base Firmwares
+
+on:
+  push:
+    tags:
+      - 'synths-v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. synths-v0.2.0)'
+        required: false
+        default: 'synths-v0.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-firmwares:
+    runs-on: ubuntu-24.04
+    container:
+      image: espressif/idf:release-v5.5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js for WebUI bundle
+        run: |
+          apt-get update && apt-get install -y nodejs npm zip
+          cd webui && npm install && npm run build
+          python3 scripts/build.py webui
+
+      - name: Build ESP32-P4 base firmware (P4-NOVA) & ESP32-C6 radio firmware
+        run: |
+          mkdir -p release_out/base release_out/sdcard_firmwares
+          cd firmware/p4-base
+          idf.py -DIDF_TARGET=esp32p4 build
+          cp build/p4_synth_base.bin ../../release_out/base/p4-synth-esp32p4.bin
+          cp build/bootloader/bootloader.bin ../../release_out/base/p4-bootloader.bin
+          cp build/partition_table/partition-table.bin ../../release_out/base/p4-partition-table.bin
+          cp build/ota_data_initial.bin ../../release_out/base/p4-ota_data_initial.bin
+
+          cd ../c6-radio
+          idf.py -DIDF_TARGET=esp32c6 build
+          cp build/p4_synth_c6_radio.bin ../../release_out/base/p4-synth-esp32c6.bin
+          cp build/bootloader/bootloader.bin ../../release_out/base/c6-bootloader.bin
+          cp build/partition_table/partition-table.bin ../../release_out/base/c6-partition-table.bin
+
+      - name: Build all sample synths in examples/
+        run: |
+          for dir in examples/p4-*; do
+            [ -f "$dir/CMakeLists.txt" ] || continue
+            name=$(basename "$dir")
+            echo "=== Building sample synth: $name ==="
+            (
+              cd "$dir"
+              idf.py -DIDF_TARGET=esp32p4 build
+              bin=$(find build -maxdepth 1 -name '*.bin' ! -name 'bootloader.bin' ! -name 'partition-table.bin' ! -name 'ota_data_initial.bin' | head -n 1)
+              if [ -n "$bin" ]; then
+                outname=$(echo "$name" | tr '-' '_')
+                cp "$bin" "../../release_out/sdcard_firmwares/${outname}.bin"
+              fi
+            )
+          done
+
+      - name: Package release ZIPs & SHA256SUMS
+        run: |
+          cd release_out
+          (cd sdcard_firmwares && zip -r ../p4-synth-sample-synths-sdcard.zip .)
+          (cd base && zip -r ../p4-synth-base-and-c6-firmware.zip .)
+          sha256sum p4-synth-sample-synths-sdcard.zip p4-synth-base-and-c6-firmware.zip > SHA256SUMS.txt
+          ls -lh *.zip SHA256SUMS.txt
+
+      - name: Publish to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          name: 'P4-1 Synth Firmwares (${{ github.ref_type == "tag" && github.ref_name || inputs.tag_name }})'
+          body: |
+            Pre-built ESP32-P4 & ESP32-C6 binaries for **P4-1 Synth**:
+
+            - **`p4-synth-sample-synths-sdcard.zip`**: Extract into `/sdcard/firmwares/` on your microSD card (or upload via the WebUI microSD Library).
+            - **`p4-synth-base-and-c6-firmware.zip`**: Factory recovery images (`P4-NOVA` + `c6-radio` + bootloaders + partition tables) for flashing via **`p4-tools`**.
+          files: |
+            release_out/p4-synth-sample-synths-sdcard.zip
+            release_out/p4-synth-base-and-c6-firmware.zip
+            release_out/SHA256SUMS.txt

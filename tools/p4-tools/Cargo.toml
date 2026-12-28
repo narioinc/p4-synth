@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/p4-tools-core",
+    "crates/p4-tools-cli",
+]
+exclude = [
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/narioinc/p4-synth"

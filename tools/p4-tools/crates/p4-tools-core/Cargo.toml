@@ -1,0 +1,17 @@
+[package]
+name = "p4-tools-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core pure-Rust recovery, flashing, backup, and hardware diagnostics library for P4-1 Synth (ESP32-P4 + ESP32-C6)"
+
+[dependencies]
+espflash = { version = "3.3", default-features = false, features = ["serialport"] }
+serialport = { version = "4.6", default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+hex = "0.4"
+zip = { version = "2.2", default-features = false, features = ["deflate"] }
+thiserror = "2.0"
+chrono = { version = "0.4", features = ["serde"] }

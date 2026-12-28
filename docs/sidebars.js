@@ -9,6 +9,7 @@ const sidebars = {
       items: [
         'hardware-setup',
         'transport-and-webui',
+        'p4-tools',
       ],
     },
     'building',

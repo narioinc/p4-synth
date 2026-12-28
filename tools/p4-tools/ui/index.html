@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>p4-tools — P4-1 Synth Recovery, Flasher &amp; Diagnostics</title>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">P4</div>
+        <div>
+          <div class="brand-name">p4-tools</div>
+          <div class="brand-sub">v0.1.0 · Rust + Tauri</div>
+        </div>
+      </div>
+
+      <nav class="nav" id="nav">
+        <button class="nav-btn active" data-view="dashboard"><span class="ico">◉</span>Dashboard &amp; Health</button>
+        <button class="nav-btn" data-view="flash"><span class="ico">⚡</span>Flash &amp; Recover</button>
+        <button class="nav-btn" data-view="backup"><span class="ico">💾</span>Backup &amp; Restore</button>
+        <button class="nav-btn" data-view="storage"><span class="ico">▦</span>Storage &amp; Partitions</button>
+        <button class="nav-btn" data-view="sdcard"><span class="ico">▣</span>microSD Card</button>
+        <button class="nav-btn" data-view="monitor"><span class="ico">⌘</span>Serial Monitor</button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="conn-card">
+          <div class="conn-hdr">
+            <span class="dot" id="conn-dot"></span>
+            <span id="conn-title">Scanning USB...</span>
+          </div>
+          <select id="port-select" class="port-select"></select>
+          <div class="conn-actions">
+            <button id="btn-scan" class="btn-xs">Scan</button>
+            <button id="btn-probe" class="btn-xs">Probe Chip</button>
+            <button id="btn-reboot" class="btn-xs">Reboot</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="view-title">Dashboard &amp; Board Health</h1>
+          <div id="view-sub" class="muted">Real-time ESP32-P4 + ESP32-C6 telemetry, installed firmware slots &amp; hardware health</div>
+        </div>
+        <div class="topbar-right">
+          <span id="chip-pill" class="pill pill-info">ESP32-P4</span>
+          <span id="fw-pill" class="pill pill-ok">p4_synth_base · ota_0</span>
+          <button id="btn-refresh" class="btn-primary">Refresh Live</button>
+        </div>
+      </header>
+
+      <div id="alert-bar" class="alert hidden"></div>
+
+      <!-- VIEW 1: DASHBOARD & HEALTH -->
+      <section class="view active" id="view-dashboard">
+        <div class="kpi-grid" id="kpi-grid"></div>
+        <div class="two-col">
+          <div class="card">
+            <div class="card-hdr"><span>Installed Firmware Slots (16 MB P4 Flash)</span><span class="muted">ota_0..ota_2 + hidden sd_slot</span></div>
+            <div id="slots-table"></div>
+          </div>
+          <div class="card">
+            <div class="card-hdr"><span>Hardware &amp; Peripherals Health</span><span id="uptime-badge" class="muted">uptime --</span></div>
+            <div id="hw-health-list" class="kv-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 2: FLASH & RECOVER -->
+      <section class="view" id="view-flash">
+        <div class="two-col">
+          <div class="card card-warn">
+            <div class="card-hdr"><span>One-Click Recovery (Unbrick Stuck Synth)</span><span class="pill pill-warn">Safe Mode</span></div>
+            <p class="desc">If your P4-1 Synth is stuck in a crash loop, corrupt firmware, or black screen, <strong>Soft Recover</strong> erases only <code>otadata</code> so the ROM bootloader reverts cleanly to factory <code>ota_0</code> without deleting presets or NVS settings.</p>
+            <div class="btn-row">
+              <button id="btn-soft-recover" class="btn-warn">Soft Recover → Boot ota_0</button>
+              <button id="btn-check-stuck" class="btn-sec">Check Crash Loop</button>
+            </div>
+            <div class="hint-box">
+              <strong>Manual ROM Bootloader Fallback:</strong> Hold <code>BOOT</code> → tap <code>RESET</code> → release <code>BOOT</code>, then click Soft Recover or Flash.
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr"><span>Flash Firmware (ESP32-P4 / ESP32-C6 / Both)</span><span class="muted">Chip-ID Guard Active</span></div>
+            <div class="form-grid">
+              <label>Target Chip
+                <select id="flash-chip">
+                  <option value="esp32p4">ESP32-P4 (Main Synth — 16 MB)</option>
+                  <option value="esp32c6">ESP32-C6 (Wi-Fi / WebUI Radio — 8 MB)</option>
+                </select>
+              </label>
+              <label>Target Slot / Offset
+                <select id="flash-slot">
+                  <option value="ota_0">ota_0 (0x20000 — Primary Synth)</option>
+                  <option value="ota_1">ota_1 (0x320000 — Slot 1)</option>
+                  <option value="ota_2">ota_2 (0x620000 — Slot 2)</option>
+                  <option value="sd_slot_a">sd_slot_a (0xC20000 — SD Staging)</option>
+                </select>
+              </label>
+              <label>Baud Rate
+                <select id="flash-baud">
+                  <option value="460800">460,800 baud (Fast)</option>
+                  <option value="921600">921,600 baud (Turbo)</option>
+                  <option value="115200">115,200 baud (Safe / Recovery)</option>
+                </select>
+              </label>
+              <label>Firmware Binary (.bin)
+                <div class="file-row">
+                  <input id="flash-file" type="text" placeholder="/path/to/p4-synth-esp32p4.bin" />
+                  <button id="btn-pick-bin" class="btn-sec">Browse…</button>
+                </div>
+              </label>
+            </div>
+            <div id="bin-preview" class="bin-preview hidden"></div>
+            <div class="btn-row" style="margin-top:0.8rem">
+              <button id="btn-flash-now" class="btn-primary">Flash Selected Firmware</button>
+            </div>
+            <div class="progress-wrap hidden" id="flash-prog-wrap">
+              <div class="progress-hdr"><span id="flash-prog-stage">Preparing...</span><span id="flash-prog-pct">0%</span></div>
+              <div class="progress-bar"><div id="flash-prog-fill"></div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 3: BACKUP & RESTORE -->
+      <section class="view" id="view-backup">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-hdr"><span>Create Firmware &amp; Data Backup (.p4bak)</span><span class="muted">SHA-256 Verified ZIP</span></div>
+            <p class="desc">Reads partitions directly from SPI Flash via the ROM stub — works even if the currently installed synth firmware will not boot.</p>
+            <div class="radio-cards">
+              <label class="radio-card">
+                <input type="radio" name="bak-mode" value="quick" checked />
+                <div>
+                  <strong>Quick Backup (~6.1 MB)</strong>
+                  <div class="muted">Saves <code>ota_0</code>, <code>nvs</code>, <code>otadata</code>, <code>presets</code> (2 MB), and <code>fm1_stor</code> (1 MB)</div>
+                </div>
+              </label>
+              <label class="radio-card">
+                <input type="radio" name="bak-mode" value="full" />
+                <div>
+                  <strong>Full Raw Flash Image (16 MB P4 / 8 MB C6)</strong>
+                  <div class="muted">Complete bit-for-bit disaster recovery image including bootloader &amp; all slots</div>
+                </div>
+              </label>
+            </div>
+            <div class="btn-row" style="margin-top:0.9rem">
+              <button id="btn-backup-now" class="btn-primary">Save Backup Archive…</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr"><span>Last Backup Manifest</span><span class="muted">SHA-256 Checksums</span></div>
+            <div id="backup-manifest" class="kv-list">
+              <div class="muted">No backup run yet in this session.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 4: STORAGE & PARTITIONS -->
+      <section class="view" id="view-storage">
+        <div class="card">
+          <div class="card-hdr">
+            <span>Flash Partition Map</span>
+            <div class="btn-row">
+              <button class="btn-xs active" id="part-p4-btn">ESP32-P4 (16 MB)</button>
+              <button class="btn-xs" id="part-c6-btn">ESP32-C6 (8 MB)</button>
+            </div>
+          </div>
+          <div id="part-bar" class="part-bar"></div>
+          <div id="part-table" class="table-wrap"></div>
+        </div>
+
+        <div class="two-col" style="margin-top:0.85rem">
+          <div class="card">
+            <div class="card-hdr"><span>NVS (Non-Volatile Storage) Health</span><button id="btn-nvs-offline" class="btn-xs">Read Offline</button></div>
+            <div id="nvs-panel"></div>
+          </div>
+          <div class="card">
+            <div class="card-hdr"><span>RAM &amp; Compute Budget</span><span class="muted">400 MHz RISC-V + 32 MB PSRAM</span></div>
+            <div id="mem-panel"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 5: MICROSD CARD BROWSER -->
+      <section class="view" id="view-sdcard">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="sd-crumb-row">
+              <span>microSD Card Contents</span>
+              <span id="sd-path-badge" class="pill pill-info">/</span>
+            </div>
+            <div class="btn-row">
+              <button id="sd-up-btn" class="btn-xs">↑ Up</button>
+              <button id="sd-root-btn" class="btn-xs">Root /</button>
+              <button id="sd-fw-btn" class="btn-xs">/firmwares</button>
+              <button id="sd-samples-btn" class="btn-xs">/samples</button>
+              <button id="sd-refresh-btn" class="btn-xs">Refresh</button>
+            </div>
+          </div>
+          <div id="sd-capacity-bar" class="cap-box"></div>
+          <div id="sd-entries" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: SERIAL MONITOR -->
+      <section class="view" id="view-monitor">
+        <div class="card monitor-card">
+          <div class="card-hdr">
+            <span>Live Serial Console (115200 baud) &amp; Crash Decoder</span>
+            <div class="btn-row">
+              <input id="mon-filter" type="search" class="mon-filter" placeholder="Filter logs…" />
+              <button id="btn-mon-toggle" class="btn-primary">Start Monitor</button>
+              <button id="btn-mon-clear" class="btn-xs">Clear</button>
+              <button id="btn-mon-copy" class="btn-xs">Copy Report</button>
+            </div>
+          </div>
+          <div id="mon-log" class="mon-log"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

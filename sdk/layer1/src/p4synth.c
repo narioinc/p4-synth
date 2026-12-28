@@ -1,5 +1,6 @@
 #include "p4synth/p4synth.h"
 #include "p4synth/p4_ota.h"
+#include "p4synth/p4_diag.h"
 #include "p4synth/p4_sdcard.h"
 #include "p4synth/p4_display.h"
 #include "p4synth/p4_fastmath.h"
@@ -38,6 +39,9 @@ esp_err_t p4synth_init(const p4synth_config_t *config)
 
     /* Mandatory, non-revocable Multi-Slot OTA + SD trampoline initialization (always compiled & active) */
     p4_ota_init();
+
+    /* Lightweight USB-Serial live diagnostics & microSD directory inspector for p4-tools */
+    p4_diag_start();
 
     /* Quick sanity check that ESP-DSP PIE SIMD math links cleanly */
     float a[4] __attribute__((aligned(16))) = {1.0f, 2.0f, 3.0f, 4.0f};

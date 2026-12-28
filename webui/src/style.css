@@ -20,6 +20,8 @@ body { margin: 0; padding: 0.75rem; }
 
 .badges { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .badge { background: #1e293b; color: #38bdf8; padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.78rem; font-family: monospace; }
+.badge-fw { background: #064e3b; color: #34d399; border: 1px solid #10b98166; cursor: pointer; font-weight: 600; }
+.badge-fw:hover { background: #065f46; border-color: #34d399; }
 .btn-sm, .btn-primary {
   border: 1px solid #334155; background: #1e293b; color: #e2e8f0; border-radius: 8px;
   padding: 0.3rem 0.7rem; cursor: pointer; font-size: 0.8rem;
