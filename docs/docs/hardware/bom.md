@@ -35,7 +35,7 @@ This page lists every electronic module, mechanical fastener (screws, brass heat
 | **Capacitive Touch Buttons** | `HTTM` backlit capacitive touch button module (`16.6 × 16.6 mm`) | `0` | `5` | `0` | For `PLAY`, `PAUSE`, `REC`, `MUTE`, `SHIFT` (v2 front bezel only) |
 | **I2C GPIO Expander** | DFRobot Gravity `MCP23017` (`DFR0626`, `44 × 32 mm`) | `2` | `2` | `1` | Set DIP addresses to `0x20` (and `0x21` on full P4-One) |
 | **LiPo Battery** | `3.7 V` `835156` `5000 mAh` LiPo cell (`56 × 51 × 8.3 mm` + PCM) | `1` | `1` | `1` | Fits smooth puncture-free `64 × 53 mm` battery bay |
-| **LiPo Charger** | `TP4056` USB-C `1 A` charger module with protection (`28 × 17.5 mm`) | `1` | `1` | `1` | Drops into 6-DOF cradle on Left Wall with dual LED pinholes |
+| **LiPo Charger** | `TP4056` USB-C `1 A` charger module with protection (`28 × 17.5 mm`) | `1` | `1` | `1` | Drops into 6-DOF cradle on Left Wall with dual LED pinholes; clamped with screwed TP4056 bridge retainer |
 | **Power Switch** | `M19` latching metal push button (`Ø19 mm` panel mount + nut) | `1` | `1` | `1` | Mounts on Top-Rear Wall next to LiPo & SMA |
 | **Wi-Fi Antenna + Pigtail** | Bulkhead `SMA-Female` (`1/4"-36`, `5.5 mm` D-flat) to `U.FL/IPEX` pigtail + `2.4 GHz` whip | `1` | `1` | `1` | Mounts on Top-Rear Wall with anti-rotation D-flat |
 | **microSD Card** | FAT32 microSD (`8–32 GB`, Class 10 / U1) | `1` | `1` | `1` | For Direct-to-SD WAV recording, samples, and 8 project slots |
@@ -58,12 +58,13 @@ Both enclosures standardize on **`M2.5`** hardware throughout so you only need o
 | **Display Retention Bar Screws** | `M2.5 × 6 mm` (or `M2.5 × 8 mm`) SHCS | Locks `2×` Display Bars to 4 FrontBezel anchors + 4 LCD standoffs | `8` | `8` |
 | **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 3 inner standoffs (4th top-corner hole uses the dual-purpose `M2.5 × 10 mm` closure bolt) | `3` | `3` |
 | **MCP23017 Standoff Screws** | `M2.5 × 6 mm` SHCS | Mounts `2×` DFR0626 MCP23017 boards (`2` screws each) | `4` | `4` |
+| **TP4056 Retainer Screws** | `M2.5 × 8 mm` (or `M2.5 × 6 mm`) SHCS | Clamps `P4_Synth_TP4056_Retainer` onto `2×` brass heat-set pillars straddling the TP4056 | `2` | `2` |
 | **Slide Fader Screws** | `M2.5 × 6 mm` (or `M2.5` self-tapping) | Secures `2×` 92 mm fader PCBs (`4` holes each) to FrontBezel_Left standoffs | `8` | `8` |
 | **HTTM Retainer Bar Screws** *(v2 only)* | `M2.5 × 6 mm` SHCS | Secures `P4_Synth_HTTM_Retainer_v2` behind the 5 HTTM modules | `0` | `2` |
-| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`OD 3.8–4.0 mm`, `Ø3.6 mm` bore) | 8 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 4 MCP23017 + 4 feet (+ 2 HTTM retainer on v2) | **`24`** | **`26`** |
+| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`OD 3.8–4.0 mm`, `Ø3.6 mm` bore) | 8 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 4 MCP23017 + 2 TP4056 retainer + 4 feet (+ 2 HTTM retainer on v2) | **`26`** | **`28`** |
 | **Silicone Rubber Feet** | `20 × 12 × 1.0 mm` self-adhesive silicone pads | Drops into `2` recessed pockets per wedge foot | `4` | `4` |
 
-> **Shopping Summary (Full P4-One)**: `19× M2.5×10 mm SHCS`, `23× M2.5×6 mm SHCS` (`25×` for v2), `6× M2.5 hex nuts`, `24× M2.5 heat-set inserts` (`26×` for v2), `4× 20×12 mm silicone feet`.
+> **Shopping Summary (Full P4-One)**: `19× M2.5×10 mm SHCS`, `25× M2.5×6–8 mm SHCS` (`27×` for v2), `6× M2.5 hex nuts`, `26× M2.5 heat-set inserts` (`28×` for v2), `4× 20×12 mm silicone feet`.
 
 ---
 
@@ -78,10 +79,11 @@ Because **P4-One Lite** prints as a single piece (`204 × 165 mm`), there are **
 | **Display Retention Bar Screws** | `M2.5 × 6 mm` (or `M2.5 × 8 mm`) SHCS | Locks `2×` Display Bars to 4 FrontBezel anchors + 4 LCD standoffs | `8` |
 | **Waveshare ESP32-P4 Screws** | `M2.5 × 6 mm` SHCS | Mounts Waveshare P4 PCB onto 3 inner standoffs (4th top-corner hole uses the dual-purpose `M2.5 × 10 mm` closure bolt) | `3` |
 | **MCP23017 Standoff Screws** | `M2.5 × 6 mm` SHCS | Mounts `1×` DFR0626 MCP23017 (`0x20`) at bottom-center | `2` |
-| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`Ø3.6 mm` bore) | 4 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 2 MCP23017 + 4 feet | **`18`** |
+| **TP4056 Retainer Screws** | `M2.5 × 8 mm` (or `M2.5 × 6 mm`) SHCS | Clamps `P4_One_Lite_TP4056_Retainer` onto `2×` brass heat-set pillars straddling the TP4056 | `2` |
+| **Brass Heat-Set Inserts** | `M2.5 × 4.0–5.0 mm` (`Ø3.6 mm` bore) | 4 perimeter + 1 dual-purpose pillar + 4 display bar + 3 P4 + 2 MCP23017 + 2 TP4056 retainer + 4 feet | **`20`** |
 | **Silicone Rubber Feet** | `20 × 12 × 1.0 mm` self-adhesive silicone pads | Drops into `2` recessed pockets per wedge foot | `4` |
 
-> **Shopping Summary (P4-One Lite)**: `9× M2.5×10 mm SHCS`, `13× M2.5×6 mm SHCS`, `18× M2.5 heat-set inserts`, `4× 20×12 mm silicone feet`.
+> **Shopping Summary (P4-One Lite)**: `9× M2.5×10 mm SHCS`, `15× M2.5×6–8 mm SHCS`, `20× M2.5 heat-set inserts`, `4× 20×12 mm silicone feet`.
 
 ---
 
@@ -100,6 +102,7 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 | `P4_Synth_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
 | `P4_Synth_WedgeFoot_x2.stl` | `2` | `52.9 × 100.0 × 28.0` | On side (`28 mm` tall) for maximum layer-line strength |
 | `P4_Synth_FaderCap_x2.stl` | `2` | `12.0 × 22.0 × 14.9` | Upright (`Z = 0` skirt); low-profile concave synth fader caps hiding full tang |
+| `P4_Synth_TP4056_Retainer.stl` | `1` | `8.0 × 33.6 × 5.7` | Flat bridge face down; clamps TP4056 onto cradle via `2×` M2.5 heat-set pillars |
 | `P4_Synth_HTTM_Retainer_v2.stl` *(v2 only)* | `1` | `105.0 × 14.0 × 3.0` | Flat on bed; screws behind 5× HTTM modules |
 
 ### P4-One Lite (`enclosure/output/p4-one-lite/`)
@@ -110,6 +113,7 @@ All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered 
 | `P4_One_Lite_RearConsole.stl` | `1` | `204.0 × 165.0 × 36.0` | Single-piece, floor-down |
 | `P4_One_Lite_DisplayBar_x2.stl` | `2` | `10.0 × 140.0 × 3.2` | Flat on bed |
 | `P4_One_Lite_WedgeFoot_x2.stl` | `2` | `52.9 × 100.0 × 28.0` | On side (`28 mm` tall) |
+| `P4_One_Lite_TP4056_Retainer.stl` | `1` | `8.0 × 33.6 × 5.7` | Flat bridge face down; clamps TP4056 onto cradle via `2×` M2.5 heat-set pillars |
 
 ---
 
