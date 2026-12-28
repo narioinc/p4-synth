@@ -36,6 +36,7 @@ This page lists every electronic module, mechanical fastener (screws, brass heat
 | **I2C GPIO Expander** | DFRobot Gravity `MCP23017` (`DFR0626`, `44 × 32 mm`) | `2` | `2` | `1` | Set DIP addresses to `0x20` (and `0x21` on full P4-One) |
 | **LiPo Battery** | `3.7 V` `835156` `5000 mAh` LiPo cell (`56 × 51 × 8.3 mm` + PCM) | `1` | `1` | `1` | Fits smooth puncture-free `64 × 53 mm` battery bay |
 | **LiPo Charger** | `TP4056` USB-C `1 A` charger module with protection (`28 × 17.5 mm`) | `1` | `1` | `1` | Drops into 6-DOF cradle on Left Wall with dual LED pinholes; clamped with screwed TP4056 bridge retainer |
+| **USB Back-Feed Blocking Diode** | Vishay `SB540` (`40 V`, `5 A`, DO-201AD axial Schottky rectifier) | `1` | `1` | `1` | Inline between 5V Boost / M19 and Waveshare `5V` pin (cathode band toward Waveshare) — protects battery/boost when PC USB programming cable is connected |
 | **Power Switch** | `M19` latching metal push button (`Ø19 mm` panel mount + nut) | `1` | `1` | `1` | Mounts on Top-Rear Wall next to LiPo & SMA |
 | **Wi-Fi Antenna + Pigtail** | Bulkhead `SMA-Female` (`1/4"-36`, `5.5 mm` D-flat) to `U.FL/IPEX` pigtail + `2.4 GHz` whip | `1` | `1` | `1` | Mounts on Top-Rear Wall with anti-rotation D-flat |
 | **microSD Card** | FAT32 microSD (`8–32 GB`, Class 10 / U1) | `1` | `1` | `1` | For Direct-to-SD WAV recording, samples, and 8 project slots |

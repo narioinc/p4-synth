@@ -29,9 +29,11 @@ Because **P4-One Lite** drops the 6-encoder matrix and 2 slide faders, **all 4 E
   ┌─────────────────────────┐
   │  M19 Latching Power SW  │  (Top-Rear Wall)
   │  COM ◄── TP4056 OUT+    │
-  │  NO  ──► 5V Boost / BAT ├───────────────────────────────► Waveshare 5V / BAT Power In
-  └─────────────────────────┘
+  │  NO  ──► 5V Boost (~5.3V) ──►|── (SB540 5A Schottky) ──► Waveshare 5V Power In
+  └─────────────────────────┘   band toward Waveshare 5V
 ```
+
+> **USB Programming Port Back-Feed Protection (`SB540`)**: Place a **Vishay `SB540` (`40 V`, `5 A` DO-201AD Schottky diode)** inline between the `5V` boost output and the Waveshare `5V` pin with the **silver/grey cathode band pointing toward the Waveshare `5V` pin**, and sleeve it in heat-shrink tubing. This prevents `5V` from your PC's USB-C programming cable from back-feeding into the boost converter, TP4056, or LiPo cell when both are connected simultaneously. Trim the boost converter output to **`~5.30–5.35 V`** before the diode so the Waveshare `5V` rail sees `~4.95–5.0 V` under load. For best TP4056 charge termination, keep **M19 OFF** while charging.
 
 > **Logic Voltage Warning**: Power the **DFRobot MCP23017** (`+`) strictly from the Waveshare **`3.3V`** rail (never `5V`).
 
