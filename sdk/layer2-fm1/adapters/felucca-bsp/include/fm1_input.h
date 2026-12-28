@@ -8,6 +8,7 @@
 #define FM1_NENC 7u
 #define FM1_LED_PHASES 8u
 #define FM1_INPUT_HZ   500u
+#define FM1_OCT_BOTH   ((1u << 0) | (1u << 1))
 #define FM1_INPUT_IDLE() ((void)0)
 
 static const int8_t FM1_KEYMAP[6][FM1_NCOL] = {

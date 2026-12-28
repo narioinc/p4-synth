@@ -469,7 +469,7 @@ void fm1_p4_run(void)
 
 set_source_files_properties(
     {' '.join(felucca_props_files)}
-    PROPERTIES COMPILE_OPTIONS "-DFELUCCA_CPU1=0;-DFELUCCA_DUAL_CORE=0;-DFELUCCA_HOTRAM=0;-DFELUCCA_OTA=0;-DFELUCCA_UAC=0;-DFELUCCA_UART=0;-DFELUCCA_CDC=0;-DOM_BUILD_ID=1u;-Wno-error;-w"
+    PROPERTIES COMPILE_OPTIONS "-DFELUCCA_CPU1=0;-DFELUCCA_DUAL_CORE=0;-DFELUCCA_HOTRAM=0;-DFELUCCA_OTA=0;-DFELUCCA_UAC=0;-DFELUCCA_UART=0;-DFELUCCA_CDC=0;-DFELUCCA_BLE=0;-DMELODEE_CACHE_RAM=0;-DX0X_DEBUG=0;-DOM_BUILD_ID=1u;-Wno-error;-w"
 )
 """, encoding="utf-8")
 
@@ -819,12 +819,6 @@ def resolve_wasm_for_firmware(fw_id: str, wasm_arg: str | None) -> pathlib.Path 
     if not match or not match.get("file"):
         return None
 
-    # Reject desktop/VIBE-host WASM builds that demand more linear memory than P4's 32 MB PSRAM
-    mem_mb = int(match.get("memory_mb") or 0)
-    if mem_mb > 20:
-        print(f"p4-port L3: skipping '{fw_id}' — WASM requires {mem_mb} MB linear memory (exceeds ESP32-P4 20 MB PSRAM budget)")
-        return None
-
     url = PLAY_BASE_URL + str(match["file"]).lstrip("/")
     dst = wasm_dir / f"{fw_id}.wasm"
     if not dst.exists():
@@ -835,15 +829,17 @@ def resolve_wasm_for_firmware(fw_id: str, wasm_arg: str | None) -> pathlib.Path 
     return dst
 
 
-def _read_leb128(buf: bytes, pos: int) -> tuple[int, int]:
+def _read_leb128(buf: bytes, pos: int, signed: bool = False) -> tuple[int, int]:
     res, shift = 0, 0
     while True:
         b = buf[pos]
         pos += 1
         res |= (b & 0x7F) << shift
-        if not (b & 0x80):
-            return res, pos
         shift += 7
+        if not (b & 0x80):
+            if signed and shift < 64 and (b & 0x40):
+                res |= -(1 << shift)
+            return res, pos
 
 
 def _write_leb128(val: int) -> bytes:
@@ -858,11 +854,56 @@ def _write_leb128(val: int) -> bytes:
             return bytes(out)
 
 
-def patch_wasm_for_p4(wasm_bytes: bytes, max_psram_mb: int = 20) -> tuple[bytes, int, int]:
-    """Patch Section 5 (Memory) max_pages so WAMR shared-memory allocation fits in ESP32-P4 32 MB PSRAM.
-    Returns (patched_bytes, init_kb, capped_max_kb). Raises ValueError if init_kb > max_psram_mb * 1024."""
+def _find_wamrc() -> str | None:
+    w = shutil.which("wamrc")
+    if w:
+        return w
+    local = pathlib.Path.home() / ".local" / "bin" / "wamrc"
+    return str(local) if local.exists() else None
+
+
+def _wasm_static_footprint_kb(wasm_bytes: bytes) -> int:
+    """Inspect Section 6 (Globals: __stack_pointer / __heap_base / __data_end) to measure
+    true static memory footprint separately from VIBE Box 'memory_whole' sample pool."""
+    pos = 8
+    max_static = 0
+    while pos < len(wasm_bytes):
+        sid = wasm_bytes[pos]
+        pos += 1
+        slen, pos = _read_leb128(wasm_bytes, pos)
+        end = pos + slen
+        if sid == 6:
+            sp = pos
+            cnt, sp = _read_leb128(wasm_bytes, sp)
+            for _ in range(cnt):
+                sp += 2  # valtype + mut
+                op = wasm_bytes[sp]
+                sp += 1
+                if op == 0x41:
+                    val, sp = _read_leb128(wasm_bytes, sp, signed=True)
+                    if 0 < val < 256 * 1024 * 1024:
+                        max_static = max(max_static, val)
+                elif op == 0x42:
+                    _, sp = _read_leb128(wasm_bytes, sp, signed=True)
+                while sp < end and wasm_bytes[sp] != 0x0B:
+                    sp += 1
+                sp += 1
+        pos = end
+    return (max_static + 1023) // 1024
+
+
+def patch_wasm_for_p4(wasm_bytes: bytes, max_psram_mb: int = 16) -> tuple[bytes, int, int]:
+    """Patch Section 5 (Memory) init_pages/max_pages so WAMR linear memory fits ESP32-P4 32 MB PSRAM.
+    For VIBE Box 'memory_whole' builds (e.g. obervave 320 MB with 4.6 MB static __heap_base),
+    clamps init_pages & max_pages down to max_psram_mb as long as static footprint fits!"""
     if len(wasm_bytes) < 8 or wasm_bytes[:4] != b"\x00asm":
         return wasm_bytes, 0, 0
+
+    static_kb = _wasm_static_footprint_kb(wasm_bytes)
+    if static_kb > (max_psram_mb - 2) * 1024:
+        raise ValueError(
+            f"WASM static footprint is {static_kb // 1024} MB (exceeds {max_psram_mb - 2} MB PSRAM limit)"
+        )
 
     out = bytearray(wasm_bytes[:8])
     pos = 8
@@ -885,23 +926,26 @@ def patch_wasm_for_p4(wasm_bytes: bytes, max_psram_mb: int = 20) -> tuple[bytes,
                 init_p, j = _read_leb128(sec_data, j)
                 has_max = bool(flags & 0x01)
                 max_p = _read_leb128(sec_data, j)[0] if has_max else init_p
-                init_kb = init_p * 64
-                if init_p > max_pages_cap:
-                    raise ValueError(
-                        f"WASM requires {init_kb // 1024} MB initial linear memory (exceeds {max_psram_mb} MB PSRAM limit)"
-                    )
+
+                new_init = min(init_p, max_pages_cap)
+                init_kb = new_init * 64
                 if has_max:
                     # Give +2 MB headroom above init_pages, capped at max_psram_mb
-                    new_max = min(max_p, max_pages_cap, max(init_p + 32, init_p))
+                    new_max = min(max_p, max_pages_cap, max(new_init + 32, new_init))
                     max_kb = new_max * 64
                     new_sec = bytearray()
                     new_sec.extend(_write_leb128(1))
                     new_sec.append(flags)
-                    new_sec.extend(_write_leb128(init_p))
+                    new_sec.extend(_write_leb128(new_init))
                     new_sec.extend(_write_leb128(new_max))
                     sec_data = bytes(new_sec)
                 else:
                     max_kb = init_kb
+                    new_sec = bytearray()
+                    new_sec.extend(_write_leb128(1))
+                    new_sec.append(flags)
+                    new_sec.extend(_write_leb128(new_init))
+                    sec_data = bytes(new_sec)
 
         out.append(sid)
         out.extend(_write_leb128(len(sec_data)))
@@ -911,34 +955,71 @@ def patch_wasm_for_p4(wasm_bytes: bytes, max_psram_mb: int = 20) -> tuple[bytes,
 
 
 def generate_wasm_vibe_project(wasm_path: pathlib.Path, proj_dir: pathlib.Path, app_name: str) -> None:
-    """Level 3 Universal Catch-All: embeds .wasm (or wamrc AOT .aot) in a WAMR ESP32-P4 host."""
+    """Level 3 Universal Catch-All: compiles .wasm -> zero-relocation RV32IMAFC Flash-XIP .aot via wamrc."""
     main_dir = proj_dir / "main"
     main_dir.mkdir(parents=True, exist_ok=True)
 
-    embed_dst = main_dir / "module.wasm"
-    raw_wasm = wasm_path.read_bytes()
-    patched_wasm, init_kb, max_kb = patch_wasm_for_p4(raw_wasm, max_psram_mb=20)
-    print(f"p4-port L3: WASM linear memory init={init_kb} KB, max_capped={max_kb} KB (fits 32 MB PSRAM)")
-
-    wamrc = shutil.which("wamrc")
-    if wamrc and wasm_path.suffix == ".wasm":
+    aot_dst = main_dir / "module.aot"
+    if wasm_path.suffix == ".aot":
+        shutil.copy2(wasm_path, aot_dst)
+    else:
+        wamrc = _find_wamrc()
+        if not wamrc:
+            raise RuntimeError(
+                "Level 3 requires WAMR 2.4.0 'wamrc' (install to ~/.local/bin/wamrc) for native RV32IMAFC XIP AOT!"
+            )
+        raw_wasm = wasm_path.read_bytes()
+        static_kb = _wasm_static_footprint_kb(raw_wasm)
+        patched_wasm, init_kb, max_kb = patch_wasm_for_p4(raw_wasm, max_psram_mb=16)
+        print(
+            f"p4-port L3: WASM static={static_kb} KB, linear mem init={init_kb} KB, max={max_kb} KB (fits 32 MB PSRAM)"
+        )
         patched_tmp = main_dir / "module_patched.wasm"
         patched_tmp.write_bytes(patched_wasm)
-        aot_tmp = main_dir / "module.aot"
-        res = subprocess.run([
-            wamrc, "--target=riscv32", "--cpu=generic-rv32",
-            "--cpu-features=+m,+a,+f,+c", "-o", str(aot_tmp), str(patched_tmp),
-        ], capture_output=True, text=True)
+        hwfp_intrinsics = (
+            "i64.common,f64.common,f32xi64,f64xi32,f64xi64,"
+            "f32.const,f64.const,f32.ceil,f32.floor,f32.trunc,f32.rint,"
+            "f32_demote_f64,f64_promote_f32,i32.ctz,i64.ctz"
+        )
+        used_intr = "rv32f-hwfp"
+        res = None
+        for intr_mode, intr_val in [("rv32f-hwfp", hwfp_intrinsics), ("all", "all")]:
+            res = subprocess.run([
+                wamrc,
+                "--target=riscv32",
+                "--target-abi=ilp32f",
+                "--cpu=generic-rv32",
+                "--cpu-features=+m,+a,+f,+c",
+                "--xip",
+                f"--enable-builtin-intrinsics={intr_val}",
+                "--opt-level=3",
+                "--size-level=2",
+                "-o", str(aot_dst),
+                str(patched_tmp),
+            ], capture_output=True, text=True)
+            if res.returncode == 0 and aot_dst.exists() and "text relocations in .rela.text" not in (res.stdout + res.stderr):
+                used_intr = intr_mode
+                break
         patched_tmp.unlink(missing_ok=True)
-        if res.returncode == 0 and aot_tmp.exists():
-            shutil.move(str(aot_tmp), str(embed_dst))
-            print(f"p4-port L3: AOT-compiled {wasm_path.name} -> native RV32IMAFC ({embed_dst.stat().st_size // 1024} KB)")
-        else:
-            embed_dst.write_bytes(patched_wasm)
-            print(f"p4-port L3: wamrc AOT failed, falling back to WAMR Fast Interpreter ({embed_dst.stat().st_size // 1024} KB)")
-    else:
-        embed_dst.write_bytes(patched_wasm)
-        print(f"p4-port L3: embedding {wasm_path.name} for WAMR Fast Interpreter ({embed_dst.stat().st_size // 1024} KB)")
+        if not res or res.returncode != 0 or not aot_dst.exists():
+            raise RuntimeError(f"wamrc XIP AOT compile failed:\n{res.stdout if res else ''}\n{res.stderr if res else ''}")
+        if "text relocations in .rela.text" in (res.stdout + res.stderr):
+            raise RuntimeError(f"wamrc emitted non-XIP text relocations:\n{res.stdout}\n{res.stderr}")
+        print(
+            f"p4-port L3: XIP AOT-compiled {wasm_path.name} -> native RV32IMAFC ({aot_dst.stat().st_size // 1024} KB, 0 relocs, intr={used_intr})"
+        )
+
+    # Embed module.aot directly into executable .text.wamr_aot -> .flash.text (8-byte aligned, R+X PMP!)
+    (main_dir / "module_aot.S").write_text(
+        '    .section .text.wamr_aot, "ax", @progbits\n'
+        '    .balign 8\n'
+        '    .global p4_wasm_module_start\n'
+        '    .global p4_wasm_module_end\n'
+        'p4_wasm_module_start:\n'
+        f'    .incbin "{aot_dst}"\n'
+        'p4_wasm_module_end:\n',
+        encoding="utf-8",
+    )
 
     (proj_dir / "CMakeLists.txt").write_text(f"""cmake_minimum_required(VERSION 3.16)
 set(EXTRA_COMPONENT_DIRS
@@ -950,13 +1031,10 @@ project(p4_port_{app_name.replace('-', '_')})
 """, encoding="utf-8")
 
     shutil.copy2(ROOT / "firmware" / "p4-base" / "partitions.csv", proj_dir / "partitions.csv")
-    # Base sdkconfig + WAMR Fast Interpreter & AOT enabled on ESP32-P4
     base_cfg = (ROOT / "firmware" / "p4-base" / "sdkconfig.defaults").read_text(encoding="utf-8")
     wamr_cfg = (
-        "\n# Level 3 Universal WAMR Runtime (ESP32-P4 RISC-V)\n"
-        "CONFIG_WAMR_ENABLE_INTERP=y\n"
-        "CONFIG_WAMR_INTERP_CLASSIC=y\n"
-        "# CONFIG_WAMR_INTERP_FAST is not set\n"
+        "\n# Level 3 Universal WAMR Flash-XIP AOT Runtime (ESP32-P4 RISC-V)\n"
+        "# CONFIG_WAMR_ENABLE_INTERP is not set\n"
         "CONFIG_WAMR_ENABLE_AOT=y\n"
         "CONFIG_WAMR_ENABLE_LIBC_BUILTIN=y\n"
         "CONFIG_WAMR_ENABLE_SHARED_MEMORY=y\n"
@@ -978,10 +1056,9 @@ project(p4_port_{app_name.replace('-', '_')})
     (main_dir / "CMakeLists.txt").write_text(f"""idf_component_register(
     SRCS
         "{host_src}"
+        "module_aot.S"
     INCLUDE_DIRS
         "."
-    EMBED_FILES
-        "module.wasm"
     REQUIRES
         layer1
         layer2-fm1

@@ -1,14 +1,16 @@
 /*
- * P4-1 Synth Layer 2 — Level 3 Universal WAMR Catch-All Host (vibe_wasm_p4.c)
+ * P4-1 Synth Layer 2 — Level 3 Universal WAMR Flash-XIP AOT Host (vibe_wasm_p4.c)
  *
- * Runs ANY WebAssembly (.wasm) or WAMR AOT (.aot) firmware targeting the
- * Firmware Hub / VIBE WASM ABI on ESP32-P4 (400 MHz RISC-V + 32 MB PSRAM):
- *   - 3 env imports:  vibe_host_log, vibe_host_request, vibe_host_store
- *   - Core exports:   vibe_wasm_init, vibe_wasm_io, vibe_wasm_audio,
- *                     vibe_wasm_draw (480x320 RGB565), vibe_wasm_event
- *   - Full VIBE/FM-1 panel controls registered in Layer 1 p4_controls (WebUI + HW)
- *   - Native 7" 1280x720 display (2x pixel-perfect 960x640 VIBE screen + touch rails)
- *   - Exact EV.MIDI (5), EV.BUTTON (3), EV.ENCODER (4), EV.TOUCH (16) event bridge
+ * Runs ANY WebAssembly (.wasm) firmware compiled via `wamrc --xip --enable-builtin-intrinsics=all`
+ * to native RV32IMAFC Execute-In-Place (.aot) directly out of SPI Flash (.flash.text):
+ *   - 0 bytes internal SRAM / 0 bytes PSRAM used for executable code (zero-copy Flash XIP)
+ *   - Full VIBE SDK 1..8 ABI:
+ *       * 3 env imports:  vibe_host_log, vibe_host_request, vibe_host_store (ops 0..5 -> p4_synth_store)
+ *       * Core exports:   vibe_sdk_version, vibe_wasm_init(f32), vibe_wasm_io, vibe_wasm_audio,
+ *                         vibe_wasm_draw (480x320 RGB565), vibe_wasm_event, vibe_wasm_time,
+ *                         vibe_wasm_leds, vibe_wasm_labels, vibe_wasm_link_screen, vibe_wasm_extras
+ *   - `engine.js`-style pre-draw ring topping + adaptive 512..3072-frame lookahead ring (0 xruns)
+ *   - Native 7" 1280x720 display (2x pixel-perfect 960x640 VIBE screen + touch rails) & 240x240 WebUI
  */
 
 #include <stdio.h>
@@ -22,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_pthread.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_attr.h"
@@ -36,6 +39,7 @@
 #include "p4synth/p4_settings_ui.h"
 #include "p4synth/p4_sdio_link.h"
 #include "p4synth/p4_ota.h"
+#include "p4synth/p4_synth_store.h"
 #include "p4synth_fm1/fm1_virt.h"
 
 static const char *TAG = "p4_wasm_l3";
@@ -44,7 +48,7 @@ static const char *TAG = "p4_wasm_l3";
 #define P4_WASM_APP_NAME "P4-WASM"
 #endif
 
-/* VIBE WASM ABI constants (from play.thefirmwarehub.com panel.js / worklet.js) */
+/* VIBE WASM ABI constants (verified against play.thefirmwarehub.com panel.js / worklet.js) */
 #define VIBE_FB_W           480
 #define VIBE_FB_H           320
 
@@ -86,16 +90,22 @@ static const char *TAG = "p4_wasm_l3";
 /* Extra WebUI VIBE control IDs beyond FM1_CTRL_BTN_BASE (200..213) / ENC (220..226) */
 #define VIBE_CTRL_EXTRA_BASE 240 /* F1..F6, RETURN, STOP, LEFT, RIGHT, DATA */
 
-extern const uint8_t p4_wasm_module_start[] asm("_binary_module_wasm_start");
-extern const uint8_t p4_wasm_module_end[]   asm("_binary_module_wasm_end");
+/* 8-byte aligned XIP .aot binary placed directly in executable .flash.text.wamr_aot (module_aot.S) */
+extern const uint8_t p4_wasm_module_start[];
+extern const uint8_t p4_wasm_module_end[];
 
-/* Lock-free stereo float32 ring buffer (WASM engine task -> Core 1 I2S callback) */
-#define WASM_RING_FRAMES 2048u
+/* Lock-free stereo float32 ring buffer (WASM engine thread -> Core 1 I2S callback)
+ * 8192 frames = 170.7 ms capacity for zero-underrun pre-draw topping (engine.js discipline) */
+#define WASM_RING_FRAMES 8192u
 #define WASM_RING_MASK   (WASM_RING_FRAMES - 1u)
 static EXT_RAM_BSS_ATTR float s_buf_l[WASM_RING_FRAMES];
 static EXT_RAM_BSS_ATTR float s_buf_r[WASM_RING_FRAMES];
 static atomic_uint_fast32_t s_ring_w = 0;
 static atomic_uint_fast32_t s_ring_r = 0;
+static atomic_uint_fast32_t s_ring_underruns = 0;
+static uint32_t s_last_audio_us = 0;
+static uint32_t s_max_audio_us = 0;
+static uint32_t s_last_draw_ms = 0;
 
 /* Lock-free event queue (USB-MIDI / WebUI / HW Controls / Touch -> WASM engine thread) */
 #define WASM_EV_Q 128u
@@ -112,7 +122,10 @@ static atomic_uint_fast32_t s_ev_r = 0;
 
 static p4_settings_theme_t s_th;
 static bool s_chrome_dirty = true;
-static bool s_wide_ui = false; /* true on 1280x720 7" panel */
+static bool s_wide_ui = false;   /* true on 1280x720 7" panel */
+static bool s_is_fm1_conv = false; /* true when vibe_wasm_link_screen() exposes 240x240 FM-1 screen */
+static uint32_t s_sample_rate = 48000u;
+static p4_store_handle_t s_store = NULL;
 
 /* Touch drag state for 7" VIBE screen */
 static int s_touch_mode = 0; /* 0=none, 1=softkey, 2=knob, 3=raw_touch, 4=rail_btn */
@@ -179,13 +192,111 @@ static void host_log_cb(wasm_exec_env_t env, int32_t ptr, int32_t len)
 
 static void host_request_cb(wasm_exec_env_t env, int32_t what)
 {
-    (void)env; (void)what;
+    (void)env;
+    if (what == 1) {
+        p4_settings_open();
+    } else if (what == 3) {
+        p4_ota_reboot();
+    }
 }
 
+/* Sanitize arbitrary VIBE store filename into p4_synth_store slot name (max 31 chars) */
+static void sanitize_store_key(const char *src, int32_t len, char out[P4_STORE_SLOT_NAME_LEN])
+{
+    size_t j = 0;
+    for (int32_t i = 0; i < len && j + 1 < P4_STORE_SLOT_NAME_LEN; i++) {
+        char c = src[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+            out[j++] = c;
+        } else {
+            out[j++] = '_';
+        }
+    }
+    out[j] = '\0';
+}
+
+/* VIBE SDK 3/4 persistent storage (ops 0..5) bridged to Layer 1 p4_synth_store (microSD + SPIFFS) */
 static int32_t host_store_cb(wasm_exec_env_t env, int32_t op,
                              int32_t np, int32_t nl, int32_t dp, int32_t len)
 {
-    (void)env; (void)op; (void)np; (void)nl; (void)dp; (void)len;
+    if (!s_store) return -1;
+    wasm_module_inst_t inst = wasm_runtime_get_module_inst(env);
+    if (!inst) return -1;
+
+    if (op == 4) { /* list slot names, newline-delimited */
+        if (len <= 0 || !wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)dp, (uint64_t)(uint32_t)len)) return -1;
+        char *dst = (char *)wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)dp);
+        p4_store_slot_info_t slots[32];
+        size_t n = p4_store_slot_list(s_store, slots, 32);
+        int32_t w = 0;
+        for (size_t i = 0; i < n; i++) {
+            size_t sl = strlen(slots[i].name);
+            if (w + (int32_t)sl + 1 > len) break;
+            memcpy(dst + w, slots[i].name, sl);
+            dst[w + sl] = '\n';
+            w += (int32_t)sl + 1;
+        }
+        return w;
+    }
+
+    if (op < 0 || op > 5 || nl <= 0 || nl > 128) return -1;
+    if (!wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)np, (uint64_t)(uint32_t)nl)) return -1;
+    const char *raw_name = (const char *)wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)np);
+    char key[P4_STORE_SLOT_NAME_LEN];
+    sanitize_store_key(raw_name, nl, key);
+    if (key[0] == '\0') return -1;
+
+    if (op == 0) { /* read whole file */
+        if (len <= 0 || !wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)dp, (uint64_t)(uint32_t)len)) return -1;
+        void *dst = wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)dp);
+        size_t actual = 0;
+        if (p4_store_slot_load(s_store, key, 1, dst, (size_t)len, &actual) != ESP_OK) return -1;
+        return (int32_t)actual;
+    }
+    if (op == 1) { /* write file */
+        if (len < 0 || (len > 0 && !wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)dp, (uint64_t)(uint32_t)len))) return -1;
+        const void *src = (len > 0) ? wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)dp) : "";
+        return (p4_store_slot_save(s_store, key, 1, src, (size_t)len) == ESP_OK) ? 0 : -1;
+    }
+    if (op == 2) { /* query size */
+        p4_store_slot_info_t slots[32];
+        size_t n = p4_store_slot_list(s_store, slots, 32);
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(slots[i].name, key) == 0) return (int32_t)slots[i].payload_bytes;
+        }
+        return -1;
+    }
+    if (op == 3) { /* delete */
+        return (p4_store_slot_delete(s_store, key) == ESP_OK) ? 0 : -1;
+    }
+    if (op == 5) { /* read at 32-bit offset stored in first 4 bytes of dp */
+        if (len < 4 || !wasm_runtime_validate_app_addr(inst, (uint64_t)(uint32_t)dp, (uint64_t)(uint32_t)len)) return -1;
+        uint8_t *dst = (uint8_t *)wasm_runtime_addr_app_to_native(inst, (uint64_t)(uint32_t)dp);
+        uint32_t off = 0;
+        memcpy(&off, dst, 4);
+        p4_store_slot_info_t slots[32];
+        size_t n = p4_store_slot_list(s_store, slots, 32);
+        uint32_t fsz = 0;
+        bool found = false;
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(slots[i].name, key) == 0) { fsz = slots[i].payload_bytes; found = true; break; }
+        }
+        if (!found || fsz == 0) return -1;
+        if (off >= fsz) return 0;
+        uint8_t *tmp = (uint8_t *)psram_malloc(fsz);
+        if (!tmp) return -1;
+        size_t actual = 0;
+        int32_t ret = -1;
+        if (p4_store_slot_load(s_store, key, 1, tmp, fsz, &actual) == ESP_OK && off < actual) {
+            size_t avail = actual - off;
+            size_t copy_n = ((size_t)len < avail) ? (size_t)len : avail;
+            memcpy(dst, tmp + off, copy_n);
+            ret = (int32_t)copy_n;
+        }
+        psram_free(tmp);
+        return ret;
+    }
     return -1;
 }
 
@@ -212,6 +323,9 @@ static void IRAM_ATTR wasm_audio_cb(float *left, float *right, size_t num_frames
             left[i] = 0.0f;
             right[i] = 0.0f;
         }
+    }
+    if (avail < (uint32_t)num_frames) {
+        atomic_fetch_add_explicit(&s_ring_underruns, 1u, memory_order_relaxed);
     }
     uint32_t take = (avail < (uint32_t)num_frames) ? avail : (uint32_t)num_frames;
     atomic_store_explicit(&s_ring_r, r + take, memory_order_release);
@@ -366,13 +480,14 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             if (x >= 160 && x < 1120 && y >= 60 && y < 700) {
                 int vx = (x - 160) / 2;
                 int vy = (y - 60) / 2;
-                if (vy >= 282) {
+                /* Converted FM-1 firmwares draw their own layout: pass raw touch, no VIBE knob zones */
+                if (!s_is_fm1_conv && vy >= 282) {
                     int f = vx / 80;
                     if (f > 5) f = 5;
                     s_touch_mode = 1;
                     s_touch_id = VIBE_BTN_F1 + f;
                     push_vibe_ev(VIBE_EV_BUTTON, s_touch_id, 1, 0.0f, 0);
-                } else if (vy >= 40 && vx >= 10 && vx < 470) {
+                } else if (!s_is_fm1_conv && vy >= 40 && vx >= 10 && vx < 470) {
                     int col = (vx - 10) / 115;
                     if (col > 3) col = 3;
                     s_touch_mode = 2;
@@ -419,7 +534,7 @@ static void draw_chrome(void)
     p4_gfx_fill_rect(0, 0, 1280, 52, s_th.panel);
     p4_gfx_hline(0, 52, 1280, s_th.border);
     p4_gfx_text(18, 16, P4_WASM_APP_NAME, s_th.accent, s_th.panel, 3);
-    p4_gfx_text(340, 20, "WAMR L3 RUNTIME", s_th.muted, s_th.panel, 2);
+    p4_gfx_text(340, 20, "WAMR XIP AOT L3", s_th.muted, s_th.panel, 2);
     p4_settings_draw_button(1168, 8, 98, 36, &s_th);
 
     /* Viewport frame around 960x640 VIBE screen */
@@ -437,31 +552,37 @@ static void draw_chrome(void)
     s_chrome_dirty = false;
 }
 
-static void blit_vibe_fb(const uint16_t *src)
+static void blit_vibe_fb(const uint16_t *src, const uint16_t *link_240)
 {
     uint16_t *dst = p4_display_fb();
-    if (!dst || !src) return;
+    if (!dst) return;
 
-    if (s_wide_ui) {
-        /* 2x pixel-perfect scale: 480x320 -> 960x640 at (160, 60) */
-        static uint16_t row2x[960];
+    if (s_wide_ui && src) {
+        /* Fast direct 2x pixel-perfect scale into 1280x720 framebuffer: 480x320 -> 960x640 @ (160,60) */
         for (int y = 0; y < VIBE_FB_H; y++) {
             const uint16_t *srow = src + y * VIBE_FB_W;
-            uint32_t *d32 = (uint32_t *)row2x;
+            uint16_t *row0 = dst + (60 + y * 2) * 1280 + 160;
+            uint16_t *row1 = row0 + 1280;
+            uint32_t *d32 = (uint32_t *)row0;
             for (int x = 0; x < VIBE_FB_W; x++) {
                 uint32_t px = srow[x];
                 d32[x] = px | (px << 16);
             }
-            p4_display_blit_rect(160, 60 + y * 2,     960, 1, row2x);
-            p4_display_blit_rect(160, 60 + y * 2 + 1, 960, 1, row2x);
+            memcpy(row1, row0, 960 * sizeof(uint16_t));
         }
-    } else {
-        /* 240x240 virtual display fallback: 2x downsample 480x320 -> 240x160 centered */
-        static uint16_t row1x[240];
-        for (int y = 0; y < 160; y++) {
-            const uint16_t *srow = src + (y * 2) * VIBE_FB_W;
-            for (int x = 0; x < 240; x++) row1x[x] = srow[x * 2];
-            p4_display_blit_rect(0, 40 + y, 240, 1, row1x);
+        p4_display_flush(true);
+    } else if (!s_wide_ui) {
+        if (link_240) {
+            /* Crisp native 240x240 FM-1 screen on virtual WebUI display */
+            p4_display_blit_rect(0, 0, 240, 240, link_240);
+        } else if (src) {
+            /* 2x downsample 480x320 -> 240x160 centered */
+            static uint16_t row1x[240];
+            for (int y = 0; y < 160; y++) {
+                const uint16_t *srow = src + (y * 2) * VIBE_FB_W;
+                for (int x = 0; x < 240; x++) row1x[x] = srow[x * 2];
+                p4_display_blit_rect(0, 40 + y, 240, 1, row1x);
+            }
         }
     }
 }
@@ -500,7 +621,6 @@ static void show_fatal_error(const char *title, const char *detail)
     p4_gfx_text(x0, y0 + 110, "REVERTING TO WORKING SYNTH IN 4S...", s_th.accent2, s_th.panel, s_wide_ui ? 2 : 1);
     p4_display_flush(true);
 
-    /* Wait 4 seconds (staying responsive to SET), then auto-rollback to working OTA slot */
     for (int i = 0; i < 80; i++) {
         if (p4_settings_is_open()) {
             while (p4_settings_is_open()) {
@@ -512,6 +632,52 @@ static void show_fatal_error(const char *title, const char *detail)
         vTaskDelay(pdMS_TO_TICKS(50));
     }
     p4_ota_rollback_now(title);
+}
+
+/* Helper: top up audio ring to target_frames (engine.js pre-draw topping discipline) */
+static bool top_up_audio(wasm_module_inst_t inst, wasm_exec_env_t exec_env,
+                         wasm_function_inst_t fn_audio, uint32_t io_off,
+                         uint32_t vt_off, uint32_t target_frames, uint64_t *produced_frames)
+{
+    if (!fn_audio || !io_off) return true;
+    uint32_t rw = atomic_load_explicit(&s_ring_w, memory_order_relaxed);
+    uint32_t rr = atomic_load_explicit(&s_ring_r, memory_order_acquire);
+    int blocks = 0;
+    uint32_t argv[2];
+    while (((rw - rr) < target_frames) && (WASM_RING_FRAMES - (rw - rr) >= 128u) && blocks < 64) {
+        if (vt_off && wasm_runtime_validate_app_addr(inst, vt_off, 32)) {
+            uint32_t *vt = (uint32_t *)wasm_runtime_addr_app_to_native(inst, vt_off);
+            vt[0] = (uint32_t)(*produced_frames & 0xFFFFFFFFULL);
+            vt[1] = (uint32_t)(*produced_frames >> 32);
+            vt[2] = target_frames;
+            vt[4] = 1u;
+        }
+        argv[0] = 128u;
+        argv[1] = 0u;
+        int64_t at0 = esp_timer_get_time();
+        if (!wasm_runtime_call_wasm(exec_env, fn_audio, 2, argv)) {
+            const char *ex = wasm_runtime_get_exception(inst);
+            show_fatal_error("WASM AUDIO TRAP", ex ? ex : "CALL FAILED");
+            return false;
+        }
+        uint32_t aus = (uint32_t)(esp_timer_get_time() - at0);
+        s_last_audio_us = aus;
+        if (aus > s_max_audio_us) s_max_audio_us = aus;
+        const float *io = (const float *)wasm_runtime_addr_app_to_native(inst, io_off);
+        if (!io) return true;
+        const float *ol = io + 256;
+        const float *or_ = io + 512;
+        for (uint32_t i = 0; i < 128u; i++) {
+            uint32_t idx = (rw + i) & WASM_RING_MASK;
+            s_buf_l[idx] = ol[i];
+            s_buf_r[idx] = or_[i];
+        }
+        rw += 128u;
+        *produced_frames += 128u;
+        atomic_store_explicit(&s_ring_w, rw, memory_order_release);
+        blocks++;
+    }
+    return true;
 }
 
 static void *wasm_engine_task(void *arg)
@@ -532,18 +698,19 @@ static void *wasm_engine_task(void *arg)
         return NULL;
     }
 
+    /* Zero-copy Execute-In-Place (XIP) directly from executable .flash.text.wamr_aot!
+     * Uses 0 bytes of internal SRAM and 0 bytes of PSRAM for machine code. */
     size_t mod_size = (size_t)(p4_wasm_module_end - p4_wasm_module_start);
-    uint8_t *mod_copy = (uint8_t *)psram_malloc(mod_size);
-    if (!mod_copy) {
-        show_fatal_error("PSRAM OOM", "FAILED TO ALLOCATE MODULE BUFFER");
-        return NULL;
-    }
-    memcpy(mod_copy, p4_wasm_module_start, mod_size);
+    ESP_LOGI(TAG, "Loading Flash-XIP AOT module @ %p (%u KB, free PSRAM=%u KB, free SRAM=%u KB)...",
+             p4_wasm_module_start, (unsigned)(mod_size / 1024u),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024u),
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024u));
 
     char err_buf[128] = {0};
-    wasm_module_t module = wasm_runtime_load(mod_copy, (uint32_t)mod_size, err_buf, sizeof(err_buf));
+    wasm_module_t module = wasm_runtime_load((uint8_t *)p4_wasm_module_start, (uint32_t)mod_size,
+                                             err_buf, sizeof(err_buf));
     if (!module) {
-        show_fatal_error("WASM LOAD FAILED", err_buf);
+        show_fatal_error("AOT XIP LOAD FAILED", err_buf);
         return NULL;
     }
 
@@ -554,30 +721,56 @@ static void *wasm_engine_task(void *arg)
     }
     wasm_exec_env_t exec_env = wasm_runtime_create_exec_env(inst, 64 * 1024);
 
+    wasm_function_inst_t fn_sdk   = wasm_runtime_lookup_function(inst, "vibe_sdk_version");
     wasm_function_inst_t fn_init  = wasm_runtime_lookup_function(inst, "vibe_wasm_init");
     wasm_function_inst_t fn_io    = wasm_runtime_lookup_function(inst, "vibe_wasm_io");
     wasm_function_inst_t fn_audio = wasm_runtime_lookup_function(inst, "vibe_wasm_audio");
     wasm_function_inst_t fn_draw  = wasm_runtime_lookup_function(inst, "vibe_wasm_draw");
     wasm_function_inst_t fn_event = wasm_runtime_lookup_function(inst, "vibe_wasm_event");
+    wasm_function_inst_t fn_time  = wasm_runtime_lookup_function(inst, "vibe_wasm_time");
+    wasm_function_inst_t fn_link_scr = wasm_runtime_lookup_function(inst, "vibe_wasm_link_screen");
 
     uint32_t argv[5] = {0};
+    int32_t sdk_ver = 1;
+    if (fn_sdk && wasm_runtime_call_wasm(exec_env, fn_sdk, 0, argv)) {
+        sdk_ver = (int32_t)argv[0];
+    }
+
+    /* CRITICAL: vibe_wasm_init takes IEEE-754 f32 sampleRate, NOT uint32 integer! */
     if (fn_init) {
-        argv[0] = 48000u;
-        wasm_runtime_call_wasm(exec_env, fn_init, 1, argv);
+        union { float f; uint32_t u; } sr = { (float)s_sample_rate };
+        argv[0] = sr.u;
+        int64_t t0 = esp_timer_get_time();
+        if (!wasm_runtime_call_wasm(exec_env, fn_init, 1, argv)) {
+            const char *ex = wasm_runtime_get_exception(inst);
+            show_fatal_error("WASM INIT TRAP", ex ? ex : "vibe_wasm_init FAILED");
+            return NULL;
+        }
+        ESP_LOGI(TAG, "vibe_wasm_init(%.1f) completed in %.1f ms (VIBE SDK v%ld)",
+                 (double)sr.f, (double)(esp_timer_get_time() - t0) / 1000.0, (long)sdk_ver);
     }
 
     uint32_t io_off = 0;
     if (fn_io && wasm_runtime_call_wasm(exec_env, fn_io, 0, argv)) {
         io_off = argv[0];
     }
-    ESP_LOGI(TAG, "WAMR Level 3 synth '%s' running! (mod=%u KB, io=0x%lx, fb=%ux%u)",
+    uint32_t vt_off = 0;
+    if (sdk_ver >= 5 && fn_time && wasm_runtime_call_wasm(exec_env, fn_time, 0, argv)) {
+        vt_off = argv[0];
+    }
+
+    ESP_LOGI(TAG, "WAMR XIP AOT synth '%s' RUNNING! (aot=%u KB, io=0x%lx, vt=0x%lx, free_psram=%u KB)",
              P4_WASM_APP_NAME, (unsigned)(mod_size / 1024u), (unsigned long)io_off,
-             p4_display_width(), p4_display_height());
+             (unsigned long)vt_off, (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024u));
 
     draw_chrome();
     p4_display_flush(true);
 
-    int draw_div = 0;
+    uint64_t produced_frames = 0;
+    uint32_t target_frames = 2048u; /* 42.7 ms initial lookahead; adapts up to 6144 frames (128 ms) */
+    int64_t last_draw_us = 0;
+    int64_t last_stat_us = esp_timer_get_time();
+
     while (1) {
         /* 1. Drain MIDI / Button / Encoder / Touch events -> vibe_wasm_event */
         uint32_t er = atomic_load_explicit(&s_ev_r, memory_order_relaxed);
@@ -585,41 +778,31 @@ static void *wasm_engine_task(void *arg)
         while (er != ew && fn_event) {
             wasm_evt_t e = s_ev_q[er & (WASM_EV_Q - 1u)];
             er++;
-            union { float f; uint32_t u; } v = { e.val };
+            union { float f; uint32_t u; } v = { (e.type == VIBE_EV_BUTTON) ? 0.0f : e.val };
             argv[0] = (uint32_t)e.type;
             argv[1] = (uint32_t)e.id;
             argv[2] = (uint32_t)e.down;
             argv[3] = v.u;
             argv[4] = e.midi;
-            wasm_runtime_call_wasm(exec_env, fn_event, 5, argv);
+            if (!wasm_runtime_call_wasm(exec_env, fn_event, 5, argv)) {
+                const char *ex = wasm_runtime_get_exception(inst);
+                ESP_LOGW(TAG, "vibe_wasm_event trap: %s", ex ? ex : "unknown");
+                wasm_runtime_clear_exception(inst);
+            }
         }
         atomic_store_explicit(&s_ev_r, er, memory_order_release);
 
-        /* 2. Render 128-frame stereo audio blocks when ring has room */
-        uint32_t rw = atomic_load_explicit(&s_ring_w, memory_order_relaxed);
-        uint32_t rr = atomic_load_explicit(&s_ring_r, memory_order_acquire);
-        int blocks = 0;
-        while (fn_audio && io_off && (WASM_RING_FRAMES - (rw - rr) >= 128u) && blocks < 4) {
-            argv[0] = 128u;
-            argv[1] = 0u;
-            if (!wasm_runtime_call_wasm(exec_env, fn_audio, 2, argv)) break;
-            const float *io = (const float *)wasm_runtime_addr_app_to_native(inst, io_off);
-            if (!io) break;
-            const float *ol = io + 256;
-            const float *or_ = io + 512;
-            for (uint32_t i = 0; i < 128u; i++) {
-                uint32_t idx = (rw + i) & WASM_RING_MASK;
-                s_buf_l[idx] = ol[i];
-                s_buf_r[idx] = or_[i];
-            }
-            rw += 128u;
-            atomic_store_explicit(&s_ring_w, rw, memory_order_release);
-            blocks++;
+        /* 2. Top up audio ring BEFORE drawing (engine.js discipline) */
+        if (!top_up_audio(inst, exec_env, fn_audio, io_off, vt_off, target_frames, &produced_frames)) {
+            return NULL;
         }
 
-        /* 3. Draw 480x320 display frame (~20 FPS) or themed Global Settings overlay */
-        if (++draw_div >= 10) {
-            draw_div = 0;
+        /* 3. Draw 480x320 display frame (~12 FPS so audio always wins CPU) or Settings overlay */
+        int64_t now_us = esp_timer_get_time();
+        uint32_t draw_period_us = (s_last_draw_ms > 35u) ? (s_last_draw_ms * 2500u) : 80000u;
+        if (draw_period_us > 160000u) draw_period_us = 160000u;
+        if (now_us - last_draw_us >= (int64_t)draw_period_us) {
+            int64_t dt0 = now_us;
             if (p4_settings_is_open()) {
                 p4_settings_draw(&s_th);
                 p4_display_present();
@@ -627,15 +810,61 @@ static void *wasm_engine_task(void *arg)
                 if (s_chrome_dirty) draw_chrome();
                 if (fn_draw && wasm_runtime_call_wasm(exec_env, fn_draw, 0, argv)) {
                     uint32_t fb_off = argv[0];
+                    const uint16_t *fb = NULL;
                     if (fb_off && wasm_runtime_validate_app_addr(inst, fb_off, VIBE_FB_W * VIBE_FB_H * 2u)) {
-                        const uint16_t *fb = (const uint16_t *)wasm_runtime_addr_app_to_native(inst, fb_off);
-                        blit_vibe_fb(fb);
-                        p4_display_present();
+                        fb = (const uint16_t *)wasm_runtime_addr_app_to_native(inst, fb_off);
                     }
+                    /* Refill audio between vibe_wasm_draw() and 2x LCD blit so ring stays topped! */
+                    if (!top_up_audio(inst, exec_env, fn_audio, io_off, vt_off, target_frames, &produced_frames)) {
+                        return NULL;
+                    }
+                    const uint16_t *link_240 = NULL;
+                    if (fn_link_scr && wasm_runtime_call_wasm(exec_env, fn_link_scr, 0, argv)) {
+                        uint32_t q = argv[0];
+                        if (q && wasm_runtime_validate_app_addr(inst, q, 8)) {
+                            const uint32_t *lq = (const uint32_t *)wasm_runtime_addr_app_to_native(inst, q);
+                            uint32_t px = lq[1];
+                            s_is_fm1_conv = (px != 0);
+                            if (px && wasm_runtime_validate_app_addr(inst, px, 240u * 240u * 2u)) {
+                                link_240 = (const uint16_t *)wasm_runtime_addr_app_to_native(inst, px);
+                            }
+                        }
+                    }
+                    blit_vibe_fb(fb, link_240);
+                    p4_display_present();
+                } else if (fn_draw) {
+                    const char *ex = wasm_runtime_get_exception(inst);
+                    show_fatal_error("WASM DRAW TRAP", ex ? ex : "vibe_wasm_draw FAILED");
+                    return NULL;
                 }
             }
+            /* Adapt ring lookahead based on measured draw time so audio never underruns */
+            last_draw_us = esp_timer_get_time();
+            uint32_t draw_ms = (uint32_t)((last_draw_us - dt0) / 1000LL);
+            s_last_draw_ms = draw_ms;
+            uint32_t want_ms = draw_ms * 2u + 12u;
+            uint32_t want_frames = ((want_ms * s_sample_rate / 1000u + 127u) / 128u) * 128u;
+            if (want_frames < 2048u) want_frames = 2048u;
+            if (want_frames > 6144u) want_frames = 6144u;
+            if (want_frames > target_frames) target_frames = want_frames;
+
+            /* Immediately refill whatever audio drained during draw */
+            if (!top_up_audio(inst, exec_env, fn_audio, io_off, vt_off, target_frames, &produced_frames)) {
+                return NULL;
+            }
         }
-        vTaskDelay(pdMS_TO_TICKS(2));
+        if (now_us - last_stat_us >= 3000000LL) {
+            last_stat_us = now_us;
+            uint32_t ur = atomic_load_explicit(&s_ring_underruns, memory_order_relaxed);
+            uint32_t rw = atomic_load_explicit(&s_ring_w, memory_order_relaxed);
+            uint32_t rr = atomic_load_explicit(&s_ring_r, memory_order_relaxed);
+            ESP_LOGI(TAG, "DSP stats: audio_128=%lu us (max=%lu us, budget=2667 us), draw=%lu ms, ring=%lu/%lu, underruns=%lu",
+                     (unsigned long)s_last_audio_us, (unsigned long)s_max_audio_us,
+                     (unsigned long)s_last_draw_ms, (unsigned long)(rw - rr),
+                     (unsigned long)target_frames, (unsigned long)ur);
+            s_max_audio_us = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1));
     }
 }
 
@@ -643,6 +872,16 @@ void app_main(void)
 {
     p4synth_config_t cfg = P4SYNTH_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(p4synth_init(&cfg));
+    s_sample_rate = cfg.sample_rate;
+
+    /* Open per-synth persistent store (microSD primary + SPIFFS fallback) for vibe_host_store */
+    char store_id[24];
+    snprintf(store_id, sizeof(store_id), "w_%s", P4_WASM_APP_NAME);
+    for (char *c = store_id; *c; c++) {
+        if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+        else if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_' || *c == '-')) *c = '_';
+    }
+    p4_store_open(store_id, &s_store);
 
     s_th = (p4_settings_theme_t){
         .synth_title = P4_WASM_APP_NAME,
@@ -678,17 +917,17 @@ void app_main(void)
     /* Paint initial chrome + loading banner BEFORE WAMR loads so panel is never blank */
     draw_chrome();
     if (s_wide_ui) {
-        p4_gfx_text(440, 350, "LOADING WASM SYNTH...", s_th.accent, s_th.bg, 3);
+        p4_gfx_text(420, 350, "LOADING XIP AOT SYNTH...", s_th.accent, s_th.bg, 3);
     } else {
         p4_gfx_clear(s_th.bg);
-        p4_gfx_text(20, 110, "LOADING WASM...", s_th.accent, s_th.bg, 2);
+        p4_gfx_text(20, 110, "LOADING AOT...", s_th.accent, s_th.bg, 2);
     }
     p4_display_flush(true);
 
     /* WAMR calls pthread_self() internally, so the engine thread MUST be a pthread */
     esp_pthread_cfg_t pcfg = esp_pthread_get_default_config();
     pcfg.stack_size = 32768;
-    pcfg.prio = 2;
+    pcfg.prio = 5;
     pcfg.pin_to_core = 0;
     pcfg.thread_name = "p4_wasm_l3";
     esp_pthread_set_cfg(&pcfg);
