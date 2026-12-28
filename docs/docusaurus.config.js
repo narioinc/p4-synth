@@ -80,6 +80,12 @@ const config = {
             label: 'p4-tools',
           },
           {
+            type: 'docSidebar',
+            sidebarId: 'webApiSidebar',
+            position: 'left',
+            label: 'Web API',
+          },
+          {
             href: 'https://github.com/narioinc/p4-synth',
             label: 'GitHub',
             position: 'right',

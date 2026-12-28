@@ -78,6 +78,29 @@ const sidebars = {
     },
   ],
 
+  webApiSidebar: [
+    'web-api/overview',
+    {
+      type: 'category',
+      label: 'HTTP REST Endpoints',
+      collapsed: false,
+      items: [
+        'web-api/system-and-wifi',
+        'web-api/ota-and-slots',
+        'web-api/sdcard-firmwares',
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Real-Time & Network MIDI',
+      collapsed: false,
+      items: [
+        'web-api/websocket',
+        'web-api/udp-osc-midi',
+      ],
+    },
+  ],
+
   layer1Sidebar: [
     'layer1/overview',
     {
