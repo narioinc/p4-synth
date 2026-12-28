@@ -73,7 +73,7 @@ jobs:
         with:
           projectPath: tools/p4-tools/src-tauri
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
-          releaseName: 'p4-tools ${{ github.ref_type == "tag" && github.ref_name || inputs.tag_name }}'
+          releaseName: "p4-tools ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}"
           releaseBody: |
             Cross-platform desktop recovery, flashing, backup, microSD browser, and live hardware diagnostics utility for **P4-1 Synth** (ESP32-P4 + ESP32-C6).
 
