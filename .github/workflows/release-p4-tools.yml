@@ -71,7 +71,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: tools/p4-tools/src-tauri
+          projectPath: tools/p4-tools
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
           releaseName: "p4-tools ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}"
           releaseBody: |

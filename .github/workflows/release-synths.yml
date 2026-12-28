@@ -18,31 +18,34 @@ jobs:
   build-firmwares:
     runs-on: ubuntu-24.04
     container:
-      image: espressif/idf:release-v5.5
+      image: espressif/idf:v6.1.1
     steps:
       - uses: actions/checkout@v4
 
       - name: Setup Node.js for WebUI bundle
         run: |
           apt-get update && apt-get install -y nodejs npm zip
-          cd webui && npm install && npm run build
+          (cd webui && npm install && npm run build)
           python3 scripts/build.py webui
 
       - name: Build ESP32-P4 base firmware (P4-NOVA) & ESP32-C6 radio firmware
         run: |
           mkdir -p release_out/base release_out/sdcard_firmwares
-          cd firmware/p4-base
-          idf.py -DIDF_TARGET=esp32p4 build
-          cp build/p4_synth_base.bin ../../release_out/base/p4-synth-esp32p4.bin
-          cp build/bootloader/bootloader.bin ../../release_out/base/p4-bootloader.bin
-          cp build/partition_table/partition-table.bin ../../release_out/base/p4-partition-table.bin
-          cp build/ota_data_initial.bin ../../release_out/base/p4-ota_data_initial.bin
-
-          cd ../c6-radio
-          idf.py -DIDF_TARGET=esp32c6 build
-          cp build/p4_synth_c6_radio.bin ../../release_out/base/p4-synth-esp32c6.bin
-          cp build/bootloader/bootloader.bin ../../release_out/base/c6-bootloader.bin
-          cp build/partition_table/partition-table.bin ../../release_out/base/c6-partition-table.bin
+          (
+            cd firmware/p4-base
+            idf.py -DIDF_TARGET=esp32p4 build
+            cp build/p4_synth_base.bin ../../release_out/base/p4-synth-esp32p4.bin
+            cp build/bootloader/bootloader.bin ../../release_out/base/p4-bootloader.bin
+            cp build/partition_table/partition-table.bin ../../release_out/base/p4-partition-table.bin
+            cp build/ota_data_initial.bin ../../release_out/base/p4-ota_data_initial.bin
+          )
+          (
+            cd firmware/c6-radio
+            idf.py -DIDF_TARGET=esp32c6 build
+            cp build/p4_synth_c6_radio.bin ../../release_out/base/p4-synth-esp32c6.bin
+            cp build/bootloader/bootloader.bin ../../release_out/base/c6-bootloader.bin
+            cp build/partition_table/partition-table.bin ../../release_out/base/c6-partition-table.bin
+          )
 
       - name: Build all sample synths in examples/
         run: |
@@ -83,3 +86,5 @@ jobs:
             release_out/p4-synth-sample-synths-sdcard.zip
             release_out/p4-synth-base-and-c6-firmware.zip
             release_out/SHA256SUMS.txt
+            release_out/base/*.bin
+            release_out/sdcard_firmwares/*.bin
