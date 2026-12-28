@@ -167,4 +167,3 @@ Every SDK module, C function signature, hardware pinout, and porting detail is d
 - **[Layer 1 Native SDK Reference (10 Module Guides)](https://narioinc.github.io/p4-synth/layer1/overview)**
 - **[P4-NOVA Showcase Synth Internals](https://narioinc.github.io/p4-synth/p4-nova/overview)**
 - **[Layer 2 FM-1 Porting & `p4-port` CLI](https://narioinc.github.io/p4-synth/layer2/overview)**
-- **[Roadmap & Contributing](https://narioinc.github.io/p4-synth/roadmap)**
