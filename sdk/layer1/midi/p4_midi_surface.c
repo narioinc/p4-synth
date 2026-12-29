@@ -79,6 +79,23 @@ static const p4_midi_profile_t *resolve_active_profile(void)
             fallback = &s_profiles[i];
         }
     }
+    /* Secondary match by vendor ID (0x4353 Jieli/SINCO SMC-PAD) or product name */
+    if (!found && st.connected &&
+        (st.vid == 0x4353 || strstr(st.product_name, "SINCO") != NULL || strstr(st.product_name, "SMC-PAD") != NULL)) {
+        for (size_t i = 0; i < s_num_profiles; i++) {
+            if (s_profiles[i].vid == 0x4353) {
+                found = &s_profiles[i];
+                break;
+            }
+        }
+    }
+    if (st.connected != s_cached_conn || st.vid != s_cached_vid || st.pid != s_cached_pid) {
+        if (st.connected) {
+            ESP_LOGI(TAG, "USB-MIDI profile: '%s' (VID=%04X PID=%04X name='%s' out_ep=%d)",
+                     found ? found->name : (fallback ? fallback->name : "none"),
+                     (unsigned)st.vid, (unsigned)st.pid, st.product_name, (int)st.has_out_ep);
+        }
+    }
     s_cached_conn = st.connected;
     s_cached_vid  = st.vid;
     s_cached_pid  = st.pid;

@@ -24,6 +24,9 @@
  *   - RGB Pad LED Feedback: Note-On velocity color map on Ch 10 (notes 36..51)
  * ============================================================================ */
 
+static uint8_t s_smc_pad_ch   = 9;  /* Auto-tracked from incoming pad hits (Ch 10 or Ch 1) */
+static uint8_t s_smc_pad_base = 36; /* Bank A = 36..51, Bank B = 52..67 */
+
 static bool mvave_smc_pad_translate(const p4_event_t *in_ev, p4_surface_event_t *out_ev)
 {
     if (in_ev->type == P4_EVT_CC) {
@@ -85,6 +88,8 @@ static bool mvave_smc_pad_translate(const p4_event_t *in_ev, p4_surface_event_t 
 
         /* 16 Velocity-Sensitive RGB Pads (Bank A: 36..51, Bank B: 52..67) */
         if (in_ev->id >= 36 && in_ev->id <= 67) {
+            s_smc_pad_ch        = in_ev->channel & 0x0F;
+            s_smc_pad_base      = (in_ev->id >= 52) ? 52 : 36;
             out_ev->type        = is_down ? P4_SURF_EVT_PAD_DOWN : P4_SURF_EVT_PAD_UP;
             out_ev->index       = (uint8_t)((in_ev->id - 36) & 0x0F);
             out_ev->value       = in_ev->value;
@@ -98,14 +103,19 @@ static bool mvave_smc_pad_translate(const p4_event_t *in_ev, p4_surface_event_t 
 static esp_err_t mvave_smc_pad_set_pad_rgb(uint8_t pad_idx, uint8_t r, uint8_t g, uint8_t b)
 {
     if (pad_idx >= 16) return ESP_ERR_INVALID_ARG;
-    /* Map RGB brightness to standard velocity LED feedback on Ch 10 (Notes 36..51) */
+    uint8_t note = (uint8_t)(s_smc_pad_base + pad_idx);
+    /* Map RGB brightness to velocity LED feedback on the SMC-PAD's active channel */
     uint8_t vel = 0;
     if (r > 128 && g < 80 && b < 80)       vel = 5;   /* Red */
     else if (g > 128 && r < 80 && b < 80)  vel = 21;  /* Green */
     else if (b > 128 && r < 80)            vel = 45;  /* Blue / Cyan */
     else if (r > 128 && g > 128 && b < 80) vel = 13;  /* Amber / Yellow */
-    else if (r > 80 || g > 80 || b > 80)   vel = 127; /* Bright White */
-    return p4_usb_midi_send_note_on(9, (uint8_t)(36 + pad_idx), vel);
+    else if (r > 40 || g > 40 || b > 40)   vel = 127; /* Bright White / Hit */
+    if (vel == 0) {
+        p4_usb_midi_send_note_off(s_smc_pad_ch, note, 0);
+        return p4_usb_midi_send_note_on(s_smc_pad_ch, note, 0);
+    }
+    return p4_usb_midi_send_note_on(s_smc_pad_ch, note, vel);
 }
 
 const p4_midi_profile_t p4_profile_mvave_smc_pad = {
