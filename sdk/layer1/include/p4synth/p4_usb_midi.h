@@ -58,8 +58,10 @@ void p4_usb_midi_get_status(p4_usb_midi_status_t *out);
  * @brief Send a raw 4-byte USB-MIDI 1.0 Event Packet to the connected controller's Bulk OUT EP.
  */
 esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4]);
-/** @brief Send MIDI Note On (ch [0..15], note [0..127], vel [0..127]) over USB-MIDI OUT. */
+/** @brief Send MIDI Note On (ch [0..15], note [0..127], vel [0..127]) over USB-MIDI OUT (Cable 0). */
 esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel);
+/** @brief Send MIDI Note On on a specific USB-MIDI virtual cable (cable [0..15], e.g. Cable 2 = MIDIOUT3). */
+esp_err_t p4_usb_midi_send_note_on_cable(uint8_t cable, uint8_t ch, uint8_t note, uint8_t vel);
 /** @brief Send MIDI Note Off (ch [0..15], note [0..127], vel [0..127]) over USB-MIDI OUT. */
 esp_err_t p4_usb_midi_send_note_off(uint8_t ch, uint8_t note, uint8_t vel);
 /** @brief Send MIDI Control Change (ch [0..15], cc [0..127], value [0..127]) over USB-MIDI OUT. */

@@ -590,10 +590,18 @@ esp_err_t p4_usb_midi_send_packet(const uint8_t pkt[4])
     return sent_any ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
+esp_err_t p4_usb_midi_send_note_on_cable(uint8_t cable, uint8_t ch, uint8_t note, uint8_t vel)
+{
+    uint8_t pkt[4] = { (uint8_t)(((cable & 0x0F) << 4) | 0x09),
+                       (uint8_t)(0x90 | (ch & 0x0F)),
+                       (uint8_t)(note & 0x7F),
+                       (uint8_t)(vel & 0x7F) };
+    return p4_usb_midi_send_packet(pkt);
+}
+
 esp_err_t p4_usb_midi_send_note_on(uint8_t ch, uint8_t note, uint8_t vel)
 {
-    uint8_t pkt[4] = { 0x09, (uint8_t)(0x90 | (ch & 0x0F)), (uint8_t)(note & 0x7F), (uint8_t)(vel & 0x7F) };
-    return p4_usb_midi_send_packet(pkt);
+    return p4_usb_midi_send_note_on_cable(0, ch, note, vel);
 }
 
 esp_err_t p4_usb_midi_send_note_off(uint8_t ch, uint8_t note, uint8_t vel)
