@@ -79,7 +79,7 @@ bool      p4_ota_is_active(void);
  * ============================================================================ */
 
 #define P4_OTA_SD_DIR      "/sdcard/firmwares"
-#define P4_OTA_SD_MAX_BINS 24
+#define P4_OTA_SD_MAX_BINS 64
 
 typedef struct {
     char     filename[48];   /*!< Filename inside /sdcard/firmwares (e.g. "p4_mars8.bin") */

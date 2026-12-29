@@ -147,7 +147,7 @@ static inline uint32_t hash_band(const uint16_t *px, size_t count)
     return h;
 }
 
-static bool sdio_send_packet(p4_link_msg_type_t type, const void *payload, uint16_t len)
+static bool sdio_send_packet_flags(p4_link_msg_type_t type, uint8_t flags, const void *payload, uint16_t len)
 {
     if (!s_online || !s_essl || sizeof(p4_link_hdr_t) + len > P4_SDIO_BUF_SIZE) {
         return false;
@@ -160,7 +160,7 @@ static bool sdio_send_packet(p4_link_msg_type_t type, const void *payload, uint1
     hdr->magic0 = P4_LINK_MAGIC0;
     hdr->magic1 = P4_LINK_MAGIC1;
     hdr->type   = (uint8_t)type;
-    hdr->flags  = 0;
+    hdr->flags  = flags;
     hdr->len    = len;
     if (payload && len > 0) {
         memcpy(s_tx_buf + sizeof(p4_link_hdr_t), payload, len);
@@ -177,6 +177,11 @@ static bool sdio_send_packet(p4_link_msg_type_t type, const void *payload, uint1
     }
     xSemaphoreGive(s_tx_mux);
     return (err == ESP_OK);
+}
+
+static bool sdio_send_packet(p4_link_msg_type_t type, const void *payload, uint16_t len)
+{
+    return sdio_send_packet_flags(type, 0, payload, len);
 }
 
 /* Non-blocking Virtual Display Sink (only registered when NO physical display is active).
@@ -753,14 +758,26 @@ static void sdio_link_task(void *arg)
 
         if (s_send_sd_fw) {
             s_send_sd_fw = false;
-            static char sd_buf[P4_SDIO_BUF_SIZE - sizeof(p4_link_hdr_t)];
+            static EXT_RAM_BSS_ATTR char sd_buf[10240];
             size_t sd_len = 0;
             if (xSemaphoreTake(s_tx_mux, pdMS_TO_TICKS(500)) == pdTRUE) {
                 sd_len = p4_ota_sd_serialize_json(sd_buf, sizeof(sd_buf));
                 xSemaphoreGive(s_tx_mux);
             }
             if (sd_len > 0) {
-                sdio_send_packet(P4_LINK_MSG_SD_FW_LIST, sd_buf, (uint16_t)sd_len);
+                const size_t max_chunk = 3584;
+                size_t off = 0;
+                while (off < sd_len) {
+                    size_t chunk = sd_len - off;
+                    if (chunk > max_chunk) chunk = max_chunk;
+                    uint8_t flags = 0;
+                    if (off > 0) flags |= P4_LINK_FLAG_CHUNK_CONT;
+                    if (off + chunk < sd_len) flags |= P4_LINK_FLAG_CHUNK_MORE;
+                    if (!sdio_send_packet_flags(P4_LINK_MSG_SD_FW_LIST, flags, sd_buf + off, (uint16_t)chunk)) {
+                        break;
+                    }
+                    off += chunk;
+                }
             }
         }
 

@@ -951,11 +951,17 @@ const sdStatus = document.getElementById('sd-status')!;
 const sdSearch = document.getElementById('sd-search') as HTMLInputElement;
 const sdViewGridBtn = document.getElementById('sd-view-grid')!;
 const sdViewListBtn = document.getElementById('sd-view-list')!;
+const sdPager = document.getElementById('sd-pager')!;
+const sdPrevPageBtn = document.getElementById('sd-prev-page') as HTMLButtonElement;
+const sdNextPageBtn = document.getElementById('sd-next-page') as HTMLButtonElement;
+const sdPageInfo = document.getElementById('sd-page-info')!;
 const slotsDialog = document.getElementById('slots-dialog') as HTMLDialogElement;
 const slotsList = document.getElementById('slots-list')!;
 const sdFwList = document.getElementById('sd-fw-list')!;
 const otaStatus = document.getElementById('ota-status')!;
 
+const SD_PAGE_SIZE = 10;
+let sdPageIdx = 0;
 let sdViewMode: 'grid' | 'list' = (localStorage.getItem('p4_sd_view') === 'list') ? 'list' : 'grid';
 let sdLastData: { mounted?: boolean; has_sd_slot?: boolean; firmwares?: any[] } | null = null;
 
@@ -1093,11 +1099,27 @@ function renderSdFirmwares() {
     sdStatus.textContent = 'Hidden sd_slot (ota_3/ota_4) not found — flash updated partition table once over USB.';
   }
   if (list.length === 0) {
+    sdPager.classList.add('hidden');
     sdFwList.innerHTML = `<div class="card muted" style="padding:1rem">${q ? 'No matching firmwares.' : 'No ESP32-P4 .bin files in /sdcard/firmwares/ yet. Upload one above!'}</div>`;
     return;
   }
 
-  for (const fw of list) {
+  const totalPages = Math.max(1, Math.ceil(list.length / SD_PAGE_SIZE));
+  if (sdPageIdx >= totalPages) sdPageIdx = totalPages - 1;
+  if (sdPageIdx < 0) sdPageIdx = 0;
+  const start = sdPageIdx * SD_PAGE_SIZE;
+  const pageItems = list.slice(start, start + SD_PAGE_SIZE);
+
+  if (totalPages > 1) {
+    sdPager.classList.remove('hidden');
+    sdPageInfo.textContent = `Page ${sdPageIdx + 1} / ${totalPages} (${start + 1}–${start + pageItems.length} of ${list.length})`;
+    sdPrevPageBtn.disabled = sdPageIdx === 0;
+    sdNextPageBtn.disabled = sdPageIdx >= totalPages - 1;
+  } else {
+    sdPager.classList.add('hidden');
+  }
+
+  for (const fw of pageItems) {
     const card = document.createElement('div');
     card.className = 'sd-card' + (fw.running ? ' active' : '');
     const kb = Math.round((fw.size || 0) / 1024);
@@ -1189,7 +1211,9 @@ document.getElementById('sd-open-flash')!.onclick = () => { slotsDialog.showModa
 document.getElementById('sd-refresh')!.onclick = () => refreshSdFirmwares();
 sdViewGridBtn.onclick = () => setSdViewMode('grid');
 sdViewListBtn.onclick = () => setSdViewMode('list');
-sdSearch.oninput = () => renderSdFirmwares();
+sdSearch.oninput = () => { sdPageIdx = 0; renderSdFirmwares(); };
+sdPrevPageBtn.onclick = () => { if (sdPageIdx > 0) { sdPageIdx--; renderSdFirmwares(); } };
+sdNextPageBtn.onclick = () => { sdPageIdx++; renderSdFirmwares(); };
 document.getElementById('sd-upload-btn')!.onclick = async () => {
   const fileInp = document.getElementById('sd-upload-file') as HTMLInputElement;
   const btn = document.getElementById('sd-upload-btn') as HTMLButtonElement;

@@ -55,7 +55,7 @@ static char s_leds_json[512];
 static size_t s_leds_len = 0;
 static char s_slots_json[512] = "{\"slots\":[]}";
 static size_t s_slots_len = 12;
-static char s_sd_fw_json[3584] = "{\"mounted\":false,\"has_sd_slot\":false,\"firmwares\":[]}";
+static char s_sd_fw_json[10240] = "{\"mounted\":false,\"has_sd_slot\":false,\"firmwares\":[]}";
 static size_t s_sd_fw_len = 53;
 static SemaphoreHandle_t s_sd_fw_sem = NULL;
 static SemaphoreHandle_t s_p4_ota_ack_sem = NULL;
@@ -315,11 +315,20 @@ static void sdio_slave_rx_task(void *arg)
                     memcpy(s_slots_json, payload, hdr->len);
                     s_slots_json[hdr->len] = '\0';
                     s_slots_len = hdr->len;
-                } else if (hdr->type == P4_LINK_MSG_SD_FW_LIST && hdr->len > 0 && hdr->len < sizeof(s_sd_fw_json)) {
-                    memcpy(s_sd_fw_json, payload, hdr->len);
-                    s_sd_fw_json[hdr->len] = '\0';
-                    s_sd_fw_len = hdr->len;
-                    if (s_sd_fw_sem) xSemaphoreGive(s_sd_fw_sem);
+                } else if (hdr->type == P4_LINK_MSG_SD_FW_LIST && hdr->len > 0) {
+                    if (!(hdr->flags & P4_LINK_FLAG_CHUNK_CONT)) {
+                        s_sd_fw_len = 0;
+                    }
+                    size_t avail = (s_sd_fw_len < sizeof(s_sd_fw_json) - 1) ? (sizeof(s_sd_fw_json) - 1 - s_sd_fw_len) : 0;
+                    size_t take = (hdr->len < avail) ? hdr->len : avail;
+                    if (take > 0) {
+                        memcpy(s_sd_fw_json + s_sd_fw_len, payload, take);
+                        s_sd_fw_len += take;
+                    }
+                    s_sd_fw_json[s_sd_fw_len] = '\0';
+                    if (!(hdr->flags & P4_LINK_FLAG_CHUNK_MORE) && s_sd_fw_sem) {
+                        xSemaphoreGive(s_sd_fw_sem);
+                    }
                 } else if (hdr->type == P4_LINK_MSG_P4_OTA_ACK && hdr->len >= sizeof(p4_link_ota_ack_t)) {
                     p4_link_ota_ack_t ack;
                     memcpy(&ack, payload, sizeof(ack));
@@ -745,7 +754,7 @@ static esp_err_t sd_fw_get_handler(httpd_req_t *req)
     if (!s_sd_fw_sem) s_sd_fw_sem = xSemaphoreCreateBinary();
     xSemaphoreTake(s_sd_fw_sem, 0);
     sdio_send_frame(P4_LINK_MSG_SD_FW_REQ, NULL, 0);
-    xSemaphoreTake(s_sd_fw_sem, pdMS_TO_TICKS(600));
+    xSemaphoreTake(s_sd_fw_sem, pdMS_TO_TICKS(1500));
     httpd_resp_set_type(req, "application/json");
     httpd_resp_send(req, s_sd_fw_json, (ssize_t)s_sd_fw_len);
     return ESP_OK;

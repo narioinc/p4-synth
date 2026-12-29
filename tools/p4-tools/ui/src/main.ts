@@ -17,6 +17,9 @@ const PART_COLORS = ['#38bdf8', '#f59e0b', '#a78bfa', '#34d399', '#2dd4bf', '#60
 let activePort = '';
 let lastDiag: LiveDiagReport | null = null;
 let curSdPath = '/';
+let curSdEntries: Array<{ name: string; dir: boolean; size: number }> = [];
+let curSdPage = 0;
+const SD_PAGE_SIZE = 10;
 let monitorRunning = false;
 let monLines: SerialLogLine[] = [];
 
@@ -155,8 +158,74 @@ async function renderPartitionMap(chipName: string) {
   </table>`;
 }
 
+function renderSdEntries() {
+  const q = ($<HTMLInputElement>('sd-filter').value || '').trim().toLowerCase();
+  const filtered = q
+    ? curSdEntries.filter((e) => e.name.toLowerCase().includes(q))
+    : curSdEntries;
+
+  if (!curSdEntries.length) {
+    $('sd-entries').innerHTML = '<div class="muted" style="padding:0.8rem">Folder is empty.</div>';
+    return;
+  }
+  if (!filtered.length) {
+    $('sd-entries').innerHTML = `<div class="muted" style="padding:0.8rem">No files matching "${q.replace(/[<>&"]/g, '')}".</div>`;
+    return;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / SD_PAGE_SIZE));
+  if (curSdPage >= totalPages) curSdPage = totalPages - 1;
+  if (curSdPage < 0) curSdPage = 0;
+  const start = curSdPage * SD_PAGE_SIZE;
+  const pageItems = filtered.slice(start, start + SD_PAGE_SIZE);
+
+  const countNote = q
+    ? `<div class="muted" style="padding:0 0 0.45rem;font-size:0.75rem">Showing ${start + 1}–${start + pageItems.length} of ${filtered.length} matching (${curSdEntries.length} total)</div>`
+    : '';
+
+  const pagerHtml = totalPages > 1
+    ? `<div style="display:flex;justify-content:center;align-items:center;gap:0.75rem;padding:0.65rem 0 0.15rem;font-size:0.78rem">
+         <button id="sd-page-prev" class="btn-xs" ${curSdPage === 0 ? 'disabled' : ''}>← Prev</button>
+         <span class="muted">Page ${curSdPage + 1} / ${totalPages} (${start + 1}–${start + pageItems.length} of ${filtered.length})</span>
+         <button id="sd-page-next" class="btn-xs" ${curSdPage >= totalPages - 1 ? 'disabled' : ''}>Next →</button>
+       </div>`
+    : '';
+
+  $('sd-entries').innerHTML = `${countNote}<table><thead><tr><th>Name</th><th>Type</th><th>Size</th></tr></thead><tbody>
+      ${pageItems
+        .map(
+          (e) => `<tr class="${e.dir ? 'clickable' : ''}" data-dir="${e.dir ? e.name : ''}">
+          <td class="mono">${e.dir ? '📁 ' : e.name.endsWith('.bin') ? '⚡ ' : e.name.endsWith('.wav') ? '🎵 ' : '📄 '}${e.name}</td>
+          <td>${e.dir ? '<span class="pill pill-info">FOLDER</span>' : e.name.endsWith('.bin') ? '<span class="pill pill-ok">FIRMWARE</span>' : '<span class="muted">file</span>'}</td>
+          <td class="mono">${e.dir ? '—' : fmtBytes(e.size)}</td>
+        </tr>`,
+        )
+        .join('')}
+    </tbody></table>${pagerHtml}`;
+
+  const prevBtn = document.getElementById('sd-page-prev');
+  const nextBtn = document.getElementById('sd-page-next');
+  if (prevBtn) prevBtn.addEventListener('click', () => { if (curSdPage > 0) { curSdPage--; renderSdEntries(); } });
+  if (nextBtn) nextBtn.addEventListener('click', () => { if (curSdPage < totalPages - 1) { curSdPage++; renderSdEntries(); } });
+
+  $('sd-entries').querySelectorAll('tr[data-dir]').forEach((tr) => {
+    const name = tr.getAttribute('data-dir');
+    if (name) {
+      tr.addEventListener('click', () => {
+        const next = curSdPath === '/' ? `/${name}` : `${curSdPath}/${name}`;
+        refreshSd(next);
+      });
+    }
+  });
+}
+
 async function refreshSd(path: string) {
-  curSdPath = path || '/';
+  const nextPath = path || '/';
+  if (nextPath !== curSdPath) {
+    $<HTMLInputElement>('sd-filter').value = '';
+    curSdPage = 0;
+  }
+  curSdPath = nextPath;
   $('sd-path-badge').textContent = curSdPath;
   try {
     const ls = await api.querySdDir(activePort, curSdPath);
@@ -167,31 +236,10 @@ async function refreshSd(path: string) {
          <div class="progress-bar"><div style="width:${Math.max(2, Number(pct))}%"></div></div>`
       : '<div class="muted">microSD card is not mounted.</div>';
 
-    const sorted = [...ls.entries].sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
-    $('sd-entries').innerHTML = sorted.length
-      ? `<table><thead><tr><th>Name</th><th>Type</th><th>Size</th></tr></thead><tbody>
-          ${sorted
-            .map(
-              (e) => `<tr class="${e.dir ? 'clickable' : ''}" data-dir="${e.dir ? e.name : ''}">
-              <td class="mono">${e.dir ? '📁 ' : e.name.endsWith('.bin') ? '⚡ ' : e.name.endsWith('.wav') ? '🎵 ' : '📄 '}${e.name}</td>
-              <td>${e.dir ? '<span class="pill pill-info">FOLDER</span>' : e.name.endsWith('.bin') ? '<span class="pill pill-ok">FIRMWARE</span>' : '<span class="muted">file</span>'}</td>
-              <td class="mono">${e.dir ? '—' : fmtBytes(e.size)}</td>
-            </tr>`,
-            )
-            .join('')}
-        </tbody></table>`
-      : '<div class="muted" style="padding:0.8rem">Folder is empty.</div>';
-
-    $('sd-entries').querySelectorAll('tr[data-dir]').forEach((tr) => {
-      const name = tr.getAttribute('data-dir');
-      if (name) {
-        tr.addEventListener('click', () => {
-          const next = curSdPath === '/' ? `/${name}` : `${curSdPath}/${name}`;
-          refreshSd(next);
-        });
-      }
-    });
+    curSdEntries = [...ls.entries].sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
+    renderSdEntries();
   } catch (e) {
+    curSdEntries = [];
     $('sd-entries').innerHTML = `<div class="muted" style="padding:0.8rem">${String(e)}</div>`;
   }
 }
@@ -375,6 +423,7 @@ $('btn-nvs-offline').addEventListener('click', async () => {
   } catch (e) { showAlert(String(e), 'err'); }
 });
 
+$('sd-filter').addEventListener('input', () => { curSdPage = 0; renderSdEntries(); });
 $('sd-root-btn').addEventListener('click', () => refreshSd('/'));
 $('sd-fw-btn').addEventListener('click', () => refreshSd('/firmwares'));
 $('sd-samples-btn').addEventListener('click', () => refreshSd('/samples'));

@@ -194,7 +194,7 @@ size_t p4_ota_sd_serialize_json(char *out_buf, size_t out_size)
     }
 
     bool has_slot = p4_ota_sd_has_hidden_slot();
-    p4_ota_sd_entry_t items[P4_OTA_SD_MAX_BINS];
+    static p4_ota_sd_entry_t items[P4_OTA_SD_MAX_BINS];
     size_t n = st.mounted ? p4_ota_sd_list(items, P4_OTA_SD_MAX_BINS) : 0;
 
     int pos = snprintf(out_buf, out_size,

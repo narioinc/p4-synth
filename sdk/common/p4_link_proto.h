@@ -47,7 +47,9 @@ typedef enum {
     P4_LINK_MSG_SD_FW_DEL   = 0x16, /* C6 -> P4: filename string inside /sdcard/firmwares to delete */
 } p4_link_msg_type_t;
 
-#define P4_FB_FLAG_FRAME_END  0x01  /* Set in p4_link_fb_rect_hdr_t.reserved on final stripe of frame */
+#define P4_FB_FLAG_FRAME_END     0x01  /* Set in p4_link_fb_rect_hdr_t.reserved on final stripe of frame */
+#define P4_LINK_FLAG_CHUNK_CONT  0x01  /* Set in p4_link_hdr_t.flags: continuation chunk (append) */
+#define P4_LINK_FLAG_CHUNK_MORE  0x02  /* Set in p4_link_hdr_t.flags: more chunks follow */
 
 typedef struct __attribute__((packed)) {
     uint8_t  magic0;
