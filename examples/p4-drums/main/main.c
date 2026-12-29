@@ -66,6 +66,8 @@ static drums16_kit_t     s_kit;
 static uint8_t           s_patterns[NUM_PATTERNS][DRUMS16_COUNT][NUM_STEPS];
 static volatile uint8_t  s_cur_pat      = 0;
 static volatile uint8_t  s_sel_drum     = 0;
+static volatile uint8_t  s_ui_page      = 0;      /* 0 = PADS (Live), 1 = SEQ (16-Step Sequencer) */
+static volatile bool     s_ui_dirty     = true;
 static volatile bool     s_playing      = false;
 static volatile bool     s_recording    = false;
 static volatile uint8_t  s_cur_step     = 0;
@@ -82,6 +84,7 @@ static void set_toast(const char *msg)
 {
     snprintf(s_toast, sizeof(s_toast), "%.43s", msg);
     s_toast_ticks = 45;
+    s_ui_dirty = true;
 }
 
 static void sync_controls_to_selected_drum(void)
@@ -162,6 +165,7 @@ static void trigger_pad_from_ui_or_midi(uint8_t pad, float vel01)
     p4_event_t pe = { .type = P4_EVT_NOTE_ON, .channel = 9, .id = pad, .value = v };
     p4_audio_post_event(&pe);
     s_pad_flash_mask |= (uint16_t)(1U << pad);
+    s_ui_dirty = true;
     sync_controls_to_selected_drum();
 }
 
@@ -170,6 +174,7 @@ static void handle_ctrl(uint16_t id, float value, p4_ctrl_source_t src, void *ct
     (void)ctx;
     bool pressed = (value > 0.5f);
     uint8_t d = s_sel_drum;
+    s_ui_dirty = true;
 
     switch (id) {
     case CTRL_PLAY:
@@ -506,158 +511,229 @@ static void render_ui(const p4_audio_stats_t *ast, const p4_usb_midi_status_t *m
     /* ---- Top Bar (y=0..62) ---- */
     p4_gfx_fill_rect(0, 0, 1280, 62, C_PANEL);
     p4_gfx_fill_rect(0, 61, 1280, 2, C_BRD);
-    p4_gfx_text(22, 16, "P4-DRUMS", C_AMBER, C_PANEL, 3);
+    p4_gfx_text(20, 16, "P4-DRUMS", C_AMBER, C_PANEL, 3);
 
     /* Transport Buttons */
-    draw_btn(224, 8, 108, 46, s_playing ? "PAUSE" : "PLAY",
+    draw_btn(214, 8, 104, 46, s_playing ? "PAUSE" : "PLAY",
              s_playing ? C_GREEN : C_PANEL2, s_playing ? C_BG : C_WHITE, C_GREEN);
-    draw_btn(342, 8, 92, 46, "STOP", C_PANEL2, C_WHITE, C_BRD);
-    draw_btn(444, 8, 92, 46, "REC",
+    draw_btn(326, 8,  84, 46, "STOP", C_PANEL2, C_WHITE, C_BRD);
+    draw_btn(418, 8,  80, 46, "REC",
              s_recording ? C_RED : C_PANEL2, C_WHITE, s_recording ? C_WHITE : C_RED);
+
+    /* Page Tabs: PADS (Live) | SEQ (16-Step Sequencer) */
+    uint8_t page = s_ui_page;
+    draw_btn(514, 8, 96, 46, "PADS",
+             page == 0 ? C_CYAN : C_PANEL2, page == 0 ? C_BG : C_WHITE, page == 0 ? C_WHITE : C_CYAN);
+    draw_btn(618, 8, 96, 46, "SEQ",
+             page == 1 ? C_AMBER : C_PANEL2, page == 1 ? C_BG : C_WHITE, page == 1 ? C_WHITE : C_AMBER);
 
     /* Pattern Selector Buttons A B C D */
     for (int p = 0; p < NUM_PATTERNS; p++) {
         char pl[2] = { (char)('A' + p), '\0' };
         bool active = (p == pat);
-        draw_btn(554 + p * 54, 8, 48, 46, pl,
+        draw_btn(730 + p * 52, 8, 46, 46, pl,
                  active ? C_AMBER : C_PANEL2, active ? C_BG : C_WHITE, active ? C_WHITE : C_BRD);
     }
 
     /* Status / USB Pad Controller Readout */
-    char info_s[48];
+    char info_s[32];
     if (mst && mst->connected) {
-        snprintf(info_s, sizeof(info_s), "USB: %.16s", p4_surface_active_profile_name());
-        p4_gfx_text(786, 12, info_s, C_GREEN, C_PANEL, 2);
+        snprintf(info_s, sizeof(info_s), "USB:%.11s", p4_surface_active_profile_name());
+        p4_gfx_text(948, 12, info_s, C_GREEN, C_PANEL, 2);
     } else {
-        p4_gfx_text(786, 12, "USB PAD: READY", C_MUTED, C_PANEL, 2);
+        p4_gfx_text(948, 12, "USB: READY", C_MUTED, C_PANEL, 2);
     }
     char cpu_s[32];
-    snprintf(cpu_s, sizeof(cpu_s), "%3d BPM - CPU %.1f%%", (int)(s_bpm + 0.5f), ast ? ast->cpu_load_pct : 0.0f);
-    p4_gfx_text(786, 36, cpu_s, C_CYAN, C_PANEL, 2);
+    snprintf(cpu_s, sizeof(cpu_s), "%3dB %.1f%%", (int)(s_bpm + 0.5f), ast ? ast->cpu_load_pct : 0.0f);
+    p4_gfx_text(948, 36, cpu_s, C_CYAN, C_PANEL, 2);
 
     /* Global Settings Button */
     draw_btn(1164, 8, 96, 46, "SET", C_PANEL2, C_AMBER, C_AMBER);
 
-    /* ---- Left: 4x4 Velocity Drum Pads (x=24..724, y=76..540) ---- */
-    const int pad_x0 = 24, pad_y0 = 76;
-    const int pad_w = 166, pad_h = 108, pad_gx = 12, pad_gy = 10;
-    for (int row = 0; row < 4; row++) {
-        for (int col = 0; col < 4; col++) {
-            /* MPC-style bottom-to-top pad layout matching M-VAVE SMC-PAD & Akai pads! */
-            uint8_t pad = (uint8_t)((3 - row) * 4 + col);
-            int x = pad_x0 + col * (pad_w + pad_gx);
-            int y = pad_y0 + row * (pad_h + pad_gy);
-            const drums16_info_t *di = drums16_get_info(pad);
-            uint16_t acc = pad_accent_color(pad);
-            float m = s_kit.voices[pad].meter;
-            bool muted = s_kit.voices[pad].muted;
-            bool is_sel = (pad == sel);
-            bool hit = (m > 0.25f) && !muted;
-
-            uint16_t bg = muted ? C_BG : (hit ? acc : C_PANEL2);
-            uint16_t brd = is_sel ? C_WHITE : (hit ? C_WHITE : acc);
-            p4_gfx_fill_rect(x, y, pad_w, pad_h, bg);
-            p4_gfx_rect(x, y, pad_w, pad_h, brd);
-            if (is_sel) p4_gfx_rect(x + 1, y + 1, pad_w - 2, pad_h - 2, C_WHITE);
-
-            /* Pad number & MIDI note */
-            char num_s[16];
-            snprintf(num_s, sizeof(num_s), "P%02u  N%u", (unsigned)(pad + 1), (unsigned)di->gm_note);
-            p4_gfx_text(x + 10, y + 10, num_s, hit ? C_BG : C_MUTED, bg, 1);
-
-            /* Drum Name */
-            int nw = (int)strlen(di->short_name) * 18;
-            p4_gfx_text(x + (pad_w - nw) / 2, y + 38, di->short_name,
-                        hit ? C_BG : (muted ? C_MUTED : C_WHITE), bg, 3);
-
-            /* Mute badge or hit meter bar */
-            if (muted) {
-                p4_gfx_text(x + 10, y + 84, "MUTED", C_RED, bg, 2);
-            } else {
-                int mw = (int)(m * (float)(pad_w - 20));
-                p4_gfx_fill_rect(x + 10, y + 92, pad_w - 20, 6, C_PANEL);
-                if (mw > 0) p4_gfx_fill_rect(x + 10, y + 92, mw, 6, hit ? C_WHITE : acc);
-            }
-        }
-    }
-
-    /* ---- Right: Selected Drum Voice & Groove Panel (x=748..1256, y=76..540) ---- */
     const drums16_info_t *sinfo = drums16_get_info(sel);
     uint16_t scol = pad_accent_color(sel);
-    p4_gfx_fill_rect(748, 76, 508, 44, C_PANEL);
-    p4_gfx_rect(748, 76, 508, 44, scol);
-    char hdr_sel[40];
-    snprintf(hdr_sel, sizeof(hdr_sel), "PAD %02u: %s", (unsigned)(sel + 1), sinfo->full_name);
-    p4_gfx_text(762, 90, hdr_sel, scol, C_PANEL, 2);
 
-    /* Action Buttons Row (y=128..172) */
-    draw_btn(748,  128, 118, 44, s_kit.voices[sel].muted ? "UNMUTE" : "MUTE",
-             s_kit.voices[sel].muted ? C_RED : C_PANEL2, C_WHITE, C_RED);
-    draw_btn(878,  128, 118, 44, "CLR TRK", C_PANEL2, C_AMBER, C_BRD);
-    draw_btn(1008, 128, 118, 44, "CLR PAT", C_PANEL2, C_ORANGE, C_BRD);
-    draw_btn(1138, 128, 118, 44, "RESET",   C_PANEL2, C_CYAN, C_BRD);
+    if (page == 0) {
+        /* ================================================================
+         * PAGE 0: LIVE PERFORMANCE DRUM PADS (No sequencer redraws!)
+         * ================================================================ */
+        const int pad_x0 = 24, pad_y0 = 78;
+        const int pad_w = 166, pad_h = 148, pad_gx = 12, pad_gy = 10;
+        for (int row = 0; row < 4; row++) {
+            for (int col = 0; col < 4; col++) {
+                /* MPC-style bottom-to-top pad layout matching M-VAVE SMC-PAD & Akai pads! */
+                uint8_t pad = (uint8_t)((3 - row) * 4 + col);
+                int x = pad_x0 + col * (pad_w + pad_gx);
+                int y = pad_y0 + row * (pad_h + pad_gy);
+                const drums16_info_t *di = drums16_get_info(pad);
+                uint16_t acc = pad_accent_color(pad);
+                float m = s_kit.voices[pad].meter;
+                bool muted = s_kit.voices[pad].muted;
+                bool is_sel = (pad == sel);
+                bool hit = (m > 0.25f) && !muted;
 
-    /* 4 Per-Voice Sliders + 3 Global Groove Sliders (y=184..534) */
-    char vbuf[20];
-    snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].tune * 100.0f));
-    draw_slider(748, 184, 246, 26, "TUNE",  vbuf, s_kit.voices[sel].tune,  scol);
+                uint16_t bg = muted ? C_BG : (hit ? acc : C_PANEL2);
+                uint16_t brd = is_sel ? C_WHITE : (hit ? C_WHITE : acc);
+                p4_gfx_fill_rect(x, y, pad_w, pad_h, bg);
+                p4_gfx_rect(x, y, pad_w, pad_h, brd);
+                if (is_sel) p4_gfx_rect(x + 1, y + 1, pad_w - 2, pad_h - 2, C_WHITE);
 
-    snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].decay * 100.0f));
-    draw_slider(1010, 184, 246, 26, "DECAY", vbuf, s_kit.voices[sel].decay, scol);
+                /* Pad number & MIDI note */
+                char num_s[16];
+                snprintf(num_s, sizeof(num_s), "P%02u  N%u", (unsigned)(pad + 1), (unsigned)di->gm_note);
+                p4_gfx_text(x + 10, y + 12, num_s, hit ? C_BG : C_MUTED, bg, 1);
 
-    snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].tone * 100.0f));
-    draw_slider(748, 250, 246, 26, "TONE",  vbuf, s_kit.voices[sel].tone,  scol);
+                /* Drum Name */
+                int nw = (int)strlen(di->short_name) * 18;
+                p4_gfx_text(x + (pad_w - nw) / 2, y + 54, di->short_name,
+                            hit ? C_BG : (muted ? C_MUTED : C_WHITE), bg, 3);
 
-    snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].level * 100.0f));
-    draw_slider(1010, 250, 246, 26, "LEVEL", vbuf, s_kit.voices[sel].level, scol);
-
-    float bpm_norm = (s_bpm - 60.0f) / 140.0f;
-    snprintf(vbuf, sizeof(vbuf), "%3d BPM", (int)(s_bpm + 0.5f));
-    draw_slider(748, 326, 508, 28, "TEMPO", vbuf, bpm_norm, C_AMBER);
-
-    snprintf(vbuf, sizeof(vbuf), "%2d%%", (int)(s_swing * 100.0f + 0.5f));
-    draw_slider(748, 392, 246, 28, "SWING", vbuf, s_swing / 0.60f, C_CYAN);
-
-    snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_drive * 100.0f + 0.5f));
-    draw_slider(1010, 392, 246, 28, "PUNCH", vbuf, s_drive, C_ORANGE);
-
-    /* Toast / Status Banner (y=462..502) */
-    p4_gfx_fill_rect(748, 464, 508, 42, C_PANEL);
-    p4_gfx_rect(748, 464, 508, 42, C_BRD);
-    p4_gfx_text(762, 477, s_toast_ticks > 0 ? s_toast : "TAP STEP: OFF -> HIT -> ACCENT",
-                s_toast_ticks > 0 ? C_AMBER : C_MUTED, C_PANEL, 2);
-
-    /* ---- Bottom: Full-Width 16-Step Sequencer Grid (x=24..1256, y=556..704) ---- */
-    p4_gfx_text(24, 552, "16-STEP SEQUENCER", C_WHITE, C_BG, 2);
-    char seq_lbl[48];
-    snprintf(seq_lbl, sizeof(seq_lbl), "TRACK: %s (PAT %c)", sinfo->full_name, 'A' + pat);
-    p4_gfx_text(260, 552, seq_lbl, scol, C_BG, 2);
-
-    const int sx0 = 24, sy0 = 580, sw = 72, sh = 114, sgap = 5;
-    for (int s = 0; s < NUM_STEPS; s++) {
-        int beat_extra = (s / 4) * 5;
-        int x = sx0 + s * (sw + sgap) + beat_extra;
-        uint8_t v = s_patterns[pat][sel][s];
-        bool is_cur = s_playing && (s == s_cur_step);
-        bool is_beat = ((s & 3) == 0);
-
-        uint16_t bg = C_PANEL;
-        if (v >= 115)      bg = C_AMBER;
-        else if (v > 0)    bg = scol;
-        else if (is_beat)  bg = C_PANEL2;
-
-        uint16_t brd = is_cur ? C_WHITE : (v > 0 ? C_WHITE : C_BRD);
-        p4_gfx_fill_rect(x, sy0, sw, sh, bg);
-        p4_gfx_rect(x, sy0, sw, sh, brd);
-        if (is_cur) {
-            p4_gfx_rect(x + 1, sy0 + 1, sw - 2, sh - 2, C_WHITE);
-            p4_gfx_fill_rect(x + 6, sy0 + 8, sw - 12, 8, C_WHITE);
+                /* Mute badge or hit meter bar */
+                if (muted) {
+                    p4_gfx_text(x + 10, y + 114, "MUTED", C_RED, bg, 2);
+                } else {
+                    int mw = (int)(m * (float)(pad_w - 20));
+                    p4_gfx_fill_rect(x + 10, y + 126, pad_w - 20, 8, C_PANEL);
+                    if (mw > 0) p4_gfx_fill_rect(x + 10, y + 126, mw, 8, hit ? C_WHITE : acc);
+                }
+            }
         }
 
-        char sn[4]; snprintf(sn, sizeof(sn), "%02d", s + 1);
-        p4_gfx_text(x + 24, sy0 + 36, sn, (v > 0) ? C_BG : C_WHITE, bg, 2);
-        if (v >= 115)      p4_gfx_text(x + 18, sy0 + 72, "ACC", C_BG, bg, 2);
-        else if (v > 0)    p4_gfx_text(x + 18, sy0 + 72, "HIT", C_BG, bg, 2);
+        /* ---- Right: Selected Drum Voice & Groove Panel (x=748..1256, y=78..700) ---- */
+        p4_gfx_fill_rect(748, 78, 508, 48, C_PANEL);
+        p4_gfx_rect(748, 78, 508, 48, scol);
+        char hdr_sel[40];
+        snprintf(hdr_sel, sizeof(hdr_sel), "PAD %02u: %s", (unsigned)(sel + 1), sinfo->full_name);
+        p4_gfx_text(764, 94, hdr_sel, scol, C_PANEL, 2);
+
+        /* Action Buttons Row (y=138..186) */
+        draw_btn(748,  138, 162, 48, s_kit.voices[sel].muted ? "UNMUTE" : "MUTE",
+                 s_kit.voices[sel].muted ? C_RED : C_PANEL2, C_WHITE, C_RED);
+        draw_btn(921,  138, 162, 48, "OPEN SEQ", C_PANEL2, C_AMBER, C_AMBER);
+        draw_btn(1094, 138, 162, 48, "RESET",    C_PANEL2, C_CYAN, C_BRD);
+
+        /* 4 Per-Voice Sliders + 3 Global Groove Sliders (y=204..616) */
+        char vbuf[20];
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].tune * 100.0f));
+        draw_slider(748, 204, 246, 32, "TUNE",  vbuf, s_kit.voices[sel].tune,  scol);
+
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].decay * 100.0f));
+        draw_slider(1010, 204, 246, 32, "DECAY", vbuf, s_kit.voices[sel].decay, scol);
+
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].tone * 100.0f));
+        draw_slider(748, 286, 246, 32, "TONE",  vbuf, s_kit.voices[sel].tone,  scol);
+
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.voices[sel].level * 100.0f));
+        draw_slider(1010, 286, 246, 32, "LEVEL", vbuf, s_kit.voices[sel].level, scol);
+
+        float bpm_norm = (s_bpm - 60.0f) / 140.0f;
+        snprintf(vbuf, sizeof(vbuf), "%3d BPM", (int)(s_bpm + 0.5f));
+        draw_slider(748, 382, 508, 34, "TEMPO", vbuf, bpm_norm, C_AMBER);
+
+        snprintf(vbuf, sizeof(vbuf), "%2d%%", (int)(s_swing * 100.0f + 0.5f));
+        draw_slider(748, 466, 246, 34, "SWING", vbuf, s_swing / 0.60f, C_CYAN);
+
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_drive * 100.0f + 0.5f));
+        draw_slider(1010, 466, 246, 34, "PUNCH", vbuf, s_drive, C_ORANGE);
+
+        /* Toast / Status Banner (y=564..698) */
+        p4_gfx_fill_rect(748, 566, 508, 54, C_PANEL);
+        p4_gfx_rect(748, 566, 508, 54, C_BRD);
+        p4_gfx_text(764, 585, s_toast_ticks > 0 ? s_toast : "LIVE PAD MODE - TAP SEQ FOR STEPS",
+                    s_toast_ticks > 0 ? C_AMBER : C_MUTED, C_PANEL, 2);
+    } else {
+        /* ================================================================
+         * PAGE 1: DEDICATED 16-STEP PATTERN SEQUENCER
+         * ================================================================ */
+        /* Top: 2x8 Compact Drum Track Selector (x=24..1256, y=76..226) */
+        const int tx0 = 24, ty0 = 76, tw = 148, th = 68, tgx = 8, tgy = 10;
+        for (int row = 0; row < 2; row++) {
+            for (int col = 0; col < 8; col++) {
+                uint8_t d = (uint8_t)(row * 8 + col);
+                int x = tx0 + col * (tw + tgx);
+                int y = ty0 + row * (th + tgy);
+                const drums16_info_t *di = drums16_get_info(d);
+                uint16_t acc = pad_accent_color(d);
+                bool is_sel = (d == sel);
+                bool muted = s_kit.voices[d].muted;
+                bool hit = (s_kit.voices[d].meter > 0.25f) && !muted;
+
+                /* Check if this track has any active steps in current pattern */
+                bool has_steps = false;
+                for (int s = 0; s < NUM_STEPS; s++) {
+                    if (s_patterns[pat][d][s] > 0) { has_steps = true; break; }
+                }
+
+                uint16_t bg = muted ? C_BG : (hit ? acc : (is_sel ? C_PANEL2 : C_PANEL));
+                uint16_t brd = is_sel ? C_WHITE : (has_steps ? acc : C_BRD);
+                p4_gfx_fill_rect(x, y, tw, th, bg);
+                p4_gfx_rect(x, y, tw, th, brd);
+                if (is_sel) p4_gfx_rect(x + 1, y + 1, tw - 2, th - 2, C_WHITE);
+
+                char num_s[8]; snprintf(num_s, sizeof(num_s), "%02u", (unsigned)(d + 1));
+                p4_gfx_text(x + 8, y + 8, num_s, hit ? C_BG : C_MUTED, bg, 1);
+                if (muted) p4_gfx_text(x + tw - 32, y + 8, "MUT", C_RED, bg, 1);
+                else if (has_steps) p4_gfx_fill_rect(x + tw - 14, y + 8, 8, 8, hit ? C_BG : acc);
+
+                int nw = (int)strlen(di->short_name) * 12;
+                p4_gfx_text(x + (tw - nw) / 2, y + 32, di->short_name,
+                            hit ? C_BG : (muted ? C_MUTED : C_WHITE), bg, 2);
+            }
+        }
+
+        /* Middle: Selected Track Banner + Pattern Actions (y=244..294) */
+        p4_gfx_fill_rect(24, 244, 676, 50, C_PANEL);
+        p4_gfx_rect(24, 244, 676, 50, scol);
+        char seq_lbl[56];
+        snprintf(seq_lbl, sizeof(seq_lbl), "TRACK %02u: %s  (PAT %c)",
+                 (unsigned)(sel + 1), sinfo->full_name, 'A' + pat);
+        p4_gfx_text(40, 261, seq_lbl, scol, C_PANEL, 2);
+
+        draw_btn(714,  244, 126, 50, s_kit.voices[sel].muted ? "UNMUTE" : "MUTE",
+                 s_kit.voices[sel].muted ? C_RED : C_PANEL2, C_WHITE, C_RED);
+        draw_btn(852,  244, 126, 50, "CLR TRK", C_PANEL2, C_AMBER, C_BRD);
+        draw_btn(990,  244, 126, 50, "CLR PAT", C_PANEL2, C_ORANGE, C_BRD);
+        draw_btn(1128, 244, 128, 50, "RESET",   C_PANEL2, C_CYAN, C_BRD);
+
+        /* Bottom: Spacious 2x8 (16-Step) Sequencer Grid (x=24..1256, y=312..698) */
+        const int sx0 = 24, sy0 = 314, sw = 146, sh = 178, sgx = 10, sgy = 16;
+        for (int s = 0; s < NUM_STEPS; s++) {
+            int row = s / 8;
+            int col = s % 8;
+            int beat_extra = (col >= 4) ? 6 : 0;
+            int x = sx0 + col * (sw + sgx) + beat_extra;
+            int y = sy0 + row * (sh + sgy);
+            uint8_t v = s_patterns[pat][sel][s];
+            bool is_cur = s_playing && (s == s_cur_step);
+            bool is_beat = ((s & 3) == 0);
+
+            uint16_t bg = C_PANEL;
+            if (v >= 115)      bg = C_AMBER;
+            else if (v > 0)    bg = scol;
+            else if (is_beat)  bg = C_PANEL2;
+
+            uint16_t brd = is_cur ? C_WHITE : (v > 0 ? C_WHITE : C_BRD);
+            p4_gfx_fill_rect(x, y, sw, sh, bg);
+            p4_gfx_rect(x, y, sw, sh, brd);
+            if (is_cur) {
+                p4_gfx_rect(x + 1, y + 1, sw - 2, sh - 2, C_WHITE);
+                p4_gfx_fill_rect(x + 10, y + 10, sw - 20, 10, C_WHITE);
+            }
+
+            char sn[8]; snprintf(sn, sizeof(sn), "STEP %02d", s + 1);
+            p4_gfx_text(x + 30, y + 36, sn, (v > 0) ? C_BG : C_MUTED, bg, 2);
+
+            const char *st = (v >= 115) ? "ACCENT" : (v > 0 ? "HIT" : "OFF");
+            int stw = (int)strlen(st) * 18;
+            p4_gfx_text(x + (sw - stw) / 2, y + 86, st, (v > 0) ? C_BG : C_WHITE, bg, 3);
+
+            /* Velocity indicator bar */
+            p4_gfx_fill_rect(x + 14, y + 148, sw - 28, 10, C_BG);
+            if (v > 0) {
+                int vw = (int)(((float)v / 127.0f) * (float)(sw - 28));
+                p4_gfx_fill_rect(x + 14, y + 148, vw, 10, (v >= 115) ? C_WHITE : C_AMBER);
+            }
+        }
     }
 }
 
@@ -665,19 +741,21 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
 {
     (void)ctx;
     if (!ev || p4_display_width() < 1000) return;
-    if (p4_settings_handle_touch(ev, NULL)) return;
+    if (p4_settings_handle_touch(ev, NULL)) { s_ui_dirty = true; return; }
     if (ev->type == P4_TOUCH_UP || ev->type == P4_TOUCH_CANCEL) return;
 
     if (ev->type == P4_TOUCH_DOWN) {
         /* Top bar buttons */
-        if (p4_touch_in_rect(ev, 224, 8, 108, 46)) { p4_ctrl_set_value(CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 342, 8,  92, 46)) { p4_ctrl_set_value(CTRL_STOP, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 444, 8,  92, 46)) { p4_ctrl_set_value(CTRL_REC,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 1164, 8, 96, 46)) { p4_settings_open(); return; }
+        if (p4_touch_in_rect(ev, 214, 8, 104, 46)) { p4_ctrl_set_value(CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+        if (p4_touch_in_rect(ev, 326, 8,  84, 46)) { p4_ctrl_set_value(CTRL_STOP, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+        if (p4_touch_in_rect(ev, 418, 8,  80, 46)) { p4_ctrl_set_value(CTRL_REC,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+        if (p4_touch_in_rect(ev, 514, 8,  96, 46)) { s_ui_page = 0; s_ui_dirty = true; return; }
+        if (p4_touch_in_rect(ev, 618, 8,  96, 46)) { s_ui_page = 1; s_ui_dirty = true; return; }
+        if (p4_touch_in_rect(ev, 1164, 8, 96, 46)) { p4_settings_open(); s_ui_dirty = true; return; }
 
         /* Pattern A/B/C/D buttons */
         for (int p = 0; p < NUM_PATTERNS; p++) {
-            if (p4_touch_in_rect(ev, 554 + p * 54, 8, 48, 46)) {
+            if (p4_touch_in_rect(ev, 730 + p * 52, 8, 46, 46)) {
                 s_cur_pat = (uint8_t)p;
                 char b[24]; snprintf(b, sizeof(b), "PATTERN %c", 'A' + p);
                 set_toast(b);
@@ -685,54 +763,81 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             }
         }
 
-        /* 4x4 Drum Pads (MPC bottom-to-top order) */
-        const int pad_x0 = 24, pad_y0 = 76, pad_w = 166, pad_h = 108, pad_gx = 12, pad_gy = 10;
-        for (int row = 0; row < 4; row++) {
-            for (int col = 0; col < 4; col++) {
-                int x = pad_x0 + col * (pad_w + pad_gx);
-                int y = pad_y0 + row * (pad_h + pad_gy);
-                if (p4_touch_in_rect(ev, x, y, pad_w, pad_h)) {
-                    uint8_t pad = (uint8_t)((3 - row) * 4 + col);
-                    trigger_pad_from_ui_or_midi(pad, 0.94f);
+        if (s_ui_page == 0) {
+            /* Page 0: 4x4 Drum Pads (MPC bottom-to-top order) */
+            const int pad_x0 = 24, pad_y0 = 78, pad_w = 166, pad_h = 148, pad_gx = 12, pad_gy = 10;
+            for (int row = 0; row < 4; row++) {
+                for (int col = 0; col < 4; col++) {
+                    int x = pad_x0 + col * (pad_w + pad_gx);
+                    int y = pad_y0 + row * (pad_h + pad_gy);
+                    if (p4_touch_in_rect(ev, x, y, pad_w, pad_h)) {
+                        uint8_t pad = (uint8_t)((3 - row) * 4 + col);
+                        trigger_pad_from_ui_or_midi(pad, 0.94f);
+                        return;
+                    }
+                }
+            }
+
+            /* Page 0: Right action buttons */
+            if (p4_touch_in_rect(ev, 748,  138, 162, 48)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 921,  138, 162, 48)) { s_ui_page = 1; s_ui_dirty = true; return; }
+            if (p4_touch_in_rect(ev, 1094, 138, 162, 48)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+        } else {
+            /* Page 1: 2x8 Track Selector */
+            const int tx0 = 24, ty0 = 76, tw = 148, th = 68, tgx = 8, tgy = 10;
+            for (int row = 0; row < 2; row++) {
+                for (int col = 0; col < 8; col++) {
+                    int x = tx0 + col * (tw + tgx);
+                    int y = ty0 + row * (th + tgy);
+                    if (p4_touch_in_rect(ev, x, y, tw, th)) {
+                        uint8_t d = (uint8_t)(row * 8 + col);
+                        trigger_pad_from_ui_or_midi(d, 0.80f);
+                        return;
+                    }
+                }
+            }
+
+            /* Page 1: Pattern / Track Actions */
+            if (p4_touch_in_rect(ev, 714,  244, 126, 50)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 852,  244, 126, 50)) { p4_ctrl_set_value(CTRL_CLR_TRK,   1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 990,  244, 126, 50)) { p4_ctrl_set_value(CTRL_CLR_PAT,   1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 1128, 244, 128, 50)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+
+            /* Page 1: 2x8 (16-Step) Sequencer buttons (cycle OFF -> HIT -> ACCENT -> OFF) */
+            const int sx0 = 24, sy0 = 314, sw = 146, sh = 178, sgx = 10, sgy = 16;
+            for (int s = 0; s < NUM_STEPS; s++) {
+                int row = s / 8;
+                int col = s % 8;
+                int x = sx0 + col * (sw + sgx) + ((col >= 4) ? 6 : 0);
+                int y = sy0 + row * (sh + sgy);
+                if (p4_touch_in_rect(ev, x, y, sw, sh)) {
+                    uint8_t cur = s_patterns[s_cur_pat][s_sel_drum][s];
+                    uint8_t next = (cur == 0) ? 98 : ((cur < 115) ? 127 : 0);
+                    s_patterns[s_cur_pat][s_sel_drum][s] = next;
+                    s_ui_dirty = true;
                     return;
                 }
             }
         }
-
-        /* Right action buttons */
-        if (p4_touch_in_rect(ev, 748,  128, 118, 44)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 878,  128, 118, 44)) { p4_ctrl_set_value(CTRL_CLR_TRK,   1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 1008, 128, 118, 44)) { p4_ctrl_set_value(CTRL_CLR_PAT,   1.0f, P4_CTRL_SRC_HARDWARE); return; }
-        if (p4_touch_in_rect(ev, 1138, 128, 118, 44)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
-
-        /* 16-Step Sequencer buttons (cycle OFF -> HIT -> ACCENT -> OFF) */
-        const int sx0 = 24, sy0 = 580, sw = 72, sh = 114, sgap = 5;
-        for (int s = 0; s < NUM_STEPS; s++) {
-            int x = sx0 + s * (sw + sgap) + (s / 4) * 5;
-            if (p4_touch_in_rect(ev, x, sy0, sw, sh)) {
-                uint8_t cur = s_patterns[s_cur_pat][s_sel_drum][s];
-                uint8_t next = (cur == 0) ? 98 : ((cur < 115) ? 127 : 0);
-                s_patterns[s_cur_pat][s_sel_drum][s] = next;
-                return;
-            }
-        }
     }
 
-    /* Smooth Touch Sliders (respond on DOWN & MOVE) */
-    if (p4_touch_in_rect(ev, 748, 184, 246, 56)) {
-        p4_ctrl_set_value(CTRL_TUNE,  (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 1010, 184, 246, 56)) {
-        p4_ctrl_set_value(CTRL_DECAY, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 748, 250, 246, 56)) {
-        p4_ctrl_set_value(CTRL_TONE,  (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 1010, 250, 246, 56)) {
-        p4_ctrl_set_value(CTRL_LEVEL, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 748, 326, 508, 56)) {
-        p4_ctrl_set_value(CTRL_BPM,   (float)(ev->x - 748) / 508.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 748, 392, 246, 56)) {
-        p4_ctrl_set_value(CTRL_SWING, (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
-    } else if (p4_touch_in_rect(ev, 1010, 392, 246, 56)) {
-        p4_ctrl_set_value(CTRL_DRIVE, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
+    /* Smooth Touch Sliders on Page 0 (respond on DOWN & MOVE) */
+    if (s_ui_page == 0) {
+        if (p4_touch_in_rect(ev, 748, 204, 246, 60)) {
+            p4_ctrl_set_value(CTRL_TUNE,  (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 1010, 204, 246, 60)) {
+            p4_ctrl_set_value(CTRL_DECAY, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 748, 286, 246, 60)) {
+            p4_ctrl_set_value(CTRL_TONE,  (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 1010, 286, 246, 60)) {
+            p4_ctrl_set_value(CTRL_LEVEL, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 748, 382, 508, 62)) {
+            p4_ctrl_set_value(CTRL_BPM,   (float)(ev->x - 748) / 508.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 748, 466, 246, 62)) {
+            p4_ctrl_set_value(CTRL_SWING, (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 1010, 466, 246, 62)) {
+            p4_ctrl_set_value(CTRL_DRIVE, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        }
     }
 }
 
@@ -817,10 +922,18 @@ void app_main(void)
     p4_audio_stats_t ast;
     p4_usb_midi_status_t mst;
     uint16_t prev_lit = 0;
+    uint8_t  prev_step = 0xFF;
+    bool     prev_midi_conn = false;
+    bool     prev_meters_active = false;
+    int      idle_ticks = 0;
 
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(33));
-        if (s_toast_ticks > 0) s_toast_ticks--;
+        bool toast_expired = false;
+        if (s_toast_ticks > 0) {
+            s_toast_ticks--;
+            if (s_toast_ticks == 0) toast_expired = true;
+        }
 
         p4_audio_get_stats(&ast);
         p4_usb_midi_get_status(&mst);
@@ -842,7 +955,26 @@ void app_main(void)
             prev_lit = lit;
         }
 
-        render_ui(&ast, &mst);
-        p4_display_present();
+        /* Dirty-driven UI refresh: zero full-frame redraws while idle */
+        bool meters_active = false;
+        for (uint8_t p = 0; p < DRUMS16_COUNT; p++) {
+            if (s_kit.voices[p].meter > 0.02f) { meters_active = true; break; }
+        }
+        bool step_changed = s_playing && (s_cur_step != prev_step);
+        bool need_draw = s_ui_dirty || p4_settings_is_open() ||
+                         meters_active || prev_meters_active ||
+                         step_changed || toast_expired ||
+                         (mst.connected != prev_midi_conn) ||
+                         (++idle_ticks >= 30);
+
+        if (need_draw) {
+            s_ui_dirty = false;
+            prev_step = s_cur_step;
+            prev_midi_conn = mst.connected;
+            prev_meters_active = meters_active;
+            idle_ticks = 0;
+            render_ui(&ast, &mst);
+            p4_display_present();
+        }
     }
 }
