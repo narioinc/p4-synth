@@ -118,20 +118,20 @@ Enable internal `100 kΩ` pull-ups (`GPPUA = 0xFF`, `GPPUB = 0xFF`) on both MCP2
 
 > **EC11 Breakout PCB Pinout (`5V`, `GND`, `KEY`, `S1`, `S2`):**
 > - **`S1`** → Phase A (`CLK`), **`S2`** → Phase B (`DT`), **`KEY`** → Push-button switch (`SW`), **`GND`** → Ground rail.
-> - **`5V` pin (IMPORTANT):** **Leave unconnected** when MCP23017 internal pull-ups are enabled, **or** connect it to **`3.3V`** (never `5V`!) so the breakout's on-board pull-ups do not drive `5V` into `3.3V` MCP23017/ESP32-P4 logic pins.
+> - **`5V` pin (IMPORTANT):** **Connect to `3.3V`** (never `5V` and **do not leave floating**!). On 5-pin EC11 breakout PCBs, `S1`, `S2`, and `KEY` share on-board `10 kΩ` pull-up resistors tied to the `5V` pin; leaving it floating causes cross-talk between rotation and button press, while powering it from `3.3V` (any red `+` pin on the MCP23017) gives rock-solid `3.3V` logic.
 
 | Encoder | Console Position | `S1` (Phase A) | `S2` (Phase B) | `KEY` (Push) | `GND` | `5V` (Pull-Up Rail) |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **ENC 1** | Bottom Screen #1 (Left) | `MCP1 PA0` | `MCP1 PA1` | `MCP2 PA4` | `GND` rail | NC (or `3.3V`) |
-| **ENC 2** | Bottom Screen #2 | `MCP1 PA2` | `MCP1 PA3` | `MCP2 PA5` | `GND` rail | NC (or `3.3V`) |
-| **ENC 3** | Bottom Screen #3 | `MCP1 PA4` | `MCP1 PA5` | `MCP2 PA6` | `GND` rail | NC (or `3.3V`) |
-| **ENC 4** | Bottom Screen #4 (Right) | `MCP1 PA6` | `MCP1 PA7` | `MCP2 PA7` | `GND` rail | NC (or `3.3V`) |
-| **ENC 5** | Left 2×3 Matrix — Row 1 Left | `MCP1 PB0` | `MCP1 PB1` | `MCP2 PB0` | `GND` rail | NC (or `3.3V`) |
-| **ENC 6** | Left 2×3 Matrix — Row 1 Right | `MCP1 PB2` | `MCP1 PB3` | `MCP2 PB1` | `GND` rail | NC (or `3.3V`) |
-| **ENC 7** | Left 2×3 Matrix — Row 2 Left | `MCP1 PB4` | `MCP1 PB5` | `MCP2 PB2` | `GND` rail | NC (or `3.3V`) |
-| **ENC 8** | Left 2×3 Matrix — Row 2 Right | `MCP1 PB6` | `MCP1 PB7` | `MCP2 PB3` | `GND` rail | NC (or `3.3V`) |
-| **ENC 9** | Left 2×3 Matrix — Row 3 Left | `MCP2 PA0` | `MCP2 PA1` | `MCP2 PB4` | `GND` rail | NC (or `3.3V`) |
-| **ENC 10** | Left 2×3 Matrix — Row 3 Right | `MCP2 PA2` | `MCP2 PA3` | `MCP2 PB5` | `GND` rail | NC (or `3.3V`) |
+| **ENC 1** | Bottom Screen #1 (Left) | `MCP1 PA0` | `MCP1 PA1` | `MCP2 PA4` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 2** | Bottom Screen #2 | `MCP1 PA2` | `MCP1 PA3` | `MCP2 PA5` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 3** | Bottom Screen #3 | `MCP1 PA4` | `MCP1 PA5` | `MCP2 PA6` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 4** | Bottom Screen #4 (Right) | `MCP1 PA6` | `MCP1 PA7` | `MCP2 PA7` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 5** | Left 2×3 Matrix — Row 1 Left | `MCP1 PB0` | `MCP1 PB1` | `MCP2 PB0` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 6** | Left 2×3 Matrix — Row 1 Right | `MCP1 PB2` | `MCP1 PB3` | `MCP2 PB1` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 7** | Left 2×3 Matrix — Row 2 Left | `MCP1 PB4` | `MCP1 PB5` | `MCP2 PB2` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 8** | Left 2×3 Matrix — Row 2 Right | `MCP1 PB6` | `MCP1 PB7` | `MCP2 PB3` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 9** | Left 2×3 Matrix — Row 3 Left | `MCP2 PA0` | `MCP2 PA1` | `MCP2 PB4` | `GND` rail | **`3.3V`** (`MCP +`) |
+| **ENC 10** | Left 2×3 Matrix — Row 3 Right | `MCP2 PA2` | `MCP2 PA3` | `MCP2 PB5` | `GND` rail | **`3.3V`** (`MCP +`) |
 
 ---
 
@@ -150,7 +150,7 @@ The 5 HTTM backlit capacitive touch modules (`PLAY`, `PAUSE`, `REC`, `MUTE`, `SH
 ---
 
 ## 7. Practical Wiring Tips
-- **EC11 Pin Identification**: On 5-pin EC11 breakout PCBs labeled `5V`, `GND`, `KEY`, `S1`, `S2`: wire `S1` (Phase A), `S2` (Phase B), `KEY` (push switch), and `GND` to the assigned MCP23017 pins, and leave `5V` unconnected (or tie to `3.3V` only — never `5V`). On bare EC11 encoders, the 3-pin side middle pin is `GND` with outer pins `S1`/`S2`, and the 2-pin side is `KEY` + `GND`.
+- **EC11 Pin Identification**: On 5-pin EC11 breakout PCBs labeled `5V`, `GND`, `KEY`, `S1`, `S2`: wire `S1` (Phase A), `S2` (Phase B), `KEY` (push switch), `GND`, and tie the `5V` pin to **`3.3V`** (never `5V` and never floating, so the on-board `10 kΩ` pull-ups don't cross-talk). On bare EC11 encoders, the 3-pin side middle pin is `GND` with outer pins `S1`/`S2`, and the 2-pin side is `KEY` + `GND`.
 - **Gravity GND Bus**: Every `PAx` / `PBx` row on the DFRobot Gravity board has adjacent black `GND` pins — daisy-chain one shared `GND` bus across all 10 EC11 commons straight to any black `GND` pin on `MCP1` and `MCP2`.
 - **Fader Filtering**: Add a `0.1 µF` ceramic capacitor from `GPIO 22` to `GND` and `GPIO 23` to `GND` right at the Waveshare header for rock-solid 12-bit ADC readings.
 - **Dedicated I²C1 Bus Option**: If you ever want the MCP23017s isolated from the ES8311 + 7" Touch bus (`GPIO 7/8`), move both Gravity I²C cables to `GPIO 20` (`SDA`) and `GPIO 21` (`SCL`) on v1 (or `GPIO 24/25` on v2).

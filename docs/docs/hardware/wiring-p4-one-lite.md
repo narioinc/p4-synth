@@ -96,14 +96,14 @@ Enable internal `100 kΩ` pull-ups (`GPPUA = 0xFF`, `GPPUB = 0xFF`) — **no ext
 
 > **EC11 Breakout PCB Pinout (`5V`, `GND`, `KEY`, `S1`, `S2`):**
 > - **`S1`** → Phase A (`CLK`), **`S2`** → Phase B (`DT`), **`KEY`** → Push-button switch (`SW`), **`GND`** → Ground rail.
-> - **`5V` pin (IMPORTANT):** **Leave unconnected** when MCP23017 internal pull-ups are enabled, **or** connect it to **`3.3V`** (never `5V`!) so the breakout's on-board pull-ups do not drive `5V` into `3.3V` MCP23017/ESP32-P4 logic pins.
+> - **`5V` pin (IMPORTANT):** **Connect to `3.3V`** (never `5V` and **do not leave floating**!). On 5-pin EC11 breakout PCBs, `S1`, `S2`, and `KEY` share on-board `10 kΩ` pull-up resistors tied to the `5V` pin; leaving it floating causes cross-talk between rotation and button press, while powering it from `3.3V` (any red `+` pin on the MCP23017) gives rock-solid `3.3V` logic.
 
 | Encoder | Screen Position (Left → Right) | `S1` (Phase A) | `S2` (Phase B) | `KEY` (Push) | `GND` | `5V` (Pull-Up Rail) |
 | :--- | :---: | :--- | :--- | :--- | :--- | :--- |
-| **ENC 1** | Encoder #1 (Far Left) | `MCP1 PA0` | `MCP1 PA1` | `MCP1 PB0` | `MCP1 GND` rail | NC (or `3.3V`) |
-| **ENC 2** | Encoder #2 (Center-Left) | `MCP1 PA2` | `MCP1 PA3` | `MCP1 PB1` | `MCP1 GND` rail | NC (or `3.3V`) |
-| **ENC 3** | Encoder #3 (Center-Right) | `MCP1 PA4` | `MCP1 PA5` | `MCP1 PB2` | `MCP1 GND` rail | NC (or `3.3V`) |
-| **ENC 4** | Encoder #4 (Far Right) | `MCP1 PA6` | `MCP1 PA7` | `MCP1 PB3` | `MCP1 GND` rail | NC (or `3.3V`) |
+| **ENC 1** | Encoder #1 (Far Left) | `MCP1 PA0` | `MCP1 PA1` | `MCP1 PB0` | `MCP1 GND` rail | **`3.3V`** (`MCP1 +`) |
+| **ENC 2** | Encoder #2 (Center-Left) | `MCP1 PA2` | `MCP1 PA3` | `MCP1 PB1` | `MCP1 GND` rail | **`3.3V`** (`MCP1 +`) |
+| **ENC 3** | Encoder #3 (Center-Right) | `MCP1 PA4` | `MCP1 PA5` | `MCP1 PB2` | `MCP1 GND` rail | **`3.3V`** (`MCP1 +`) |
+| **ENC 4** | Encoder #4 (Far Right) | `MCP1 PA6` | `MCP1 PA7` | `MCP1 PB3` | `MCP1 GND` rail | **`3.3V`** (`MCP1 +`) |
 | *(Spare)* | Optional Auxiliary Buttons / LEDs | — | — | `MCP1 PB4..PB7` | `MCP1 GND` rail | — |
 
 ---
