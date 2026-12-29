@@ -45,7 +45,7 @@ void p4_moog_set(p4_moog_ladder_t *f, float cutoff_hz, float reso, float drive)
     f->cutoff_hz = cutoff_hz;
     f->reso = reso;
     f->drive = drive;
-    float g = tanf((float)M_PI * cutoff_hz / f->sr);
+    float g = p4_fast_tan_pi(cutoff_hz / f->sr);
     f->g_coef = g / (1.0f + g);
 }
 
@@ -88,7 +88,7 @@ void p4_svf_set(p4_cytomic_svf_t *f, float cutoff_hz, float q)
     if (cutoff_hz > f->sr * 0.44f) cutoff_hz = f->sr * 0.44f;
     if (q < 0.5f) q = 0.5f;
     if (q > 20.0f) q = 20.0f;
-    f->g = tanf((float)M_PI * cutoff_hz / f->sr);
+    f->g = p4_fast_tan_pi(cutoff_hz / f->sr);
     f->k = 1.0f / q;
     f->a1 = 1.0f / (1.0f + f->g * (f->g + f->k));
     f->a2 = f->g * f->a1;
@@ -255,7 +255,11 @@ bool p4_fdn_reverb_init(p4_fdn_reverb_t *r, float sample_rate)
 
     for (int i = 0; i < P4_FDN_LINES; i++) {
         r->len[i] = primes[i];
-        r->line[i] = (float *)heap_caps_calloc(primes[i], sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        /* 38.7 KB total: prefer Internal SRAM so Core 1 reverb never stalls on PSRAM display bursts */
+        r->line[i] = (float *)heap_caps_calloc(primes[i], sizeof(float), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!r->line[i]) {
+            r->line[i] = (float *)heap_caps_calloc(primes[i], sizeof(float), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
         if (!r->line[i]) return false;
     }
     return true;

@@ -37,6 +37,7 @@ def collect_portable_layer1_sources() -> list[str]:
     for rel in [
         "display/p4_display.c",
         "display/p4_ui_widgets.c",
+        "display/p4_wt_ui.c",
         "display/p4_wav_peaks.c",
         "display/p4_splash.c",
         "midi/p4_midi_surface.c",
@@ -44,6 +45,7 @@ def collect_portable_layer1_sources() -> list[str]:
         "midi/p4_midi_perf.c",
         "midi/p4_automation.c",
         "midi/p4_generative.c",
+        "system/p4_profiler.c",
     ]:
         p = LAYER1 / rel
         if p.exists():

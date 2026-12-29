@@ -10,10 +10,10 @@ title: P4-STUDIO (All-in-One Advanced DSP + MPK4)
 **P4-STUDIO** integrates **all 8 advanced Layer 1 SDK modules** simultaneously into one playable workstation on the Waveshare ESP32-P4-WIFI6-DEV-KIT:
 
 1. **4 Switchable Sound Engines** (tap the top header, turn **Engine**, or hit **Akai Pads 1–4**):
-   - **`WAVETABLE`**: 6-voice MPE morphing wavetable (`p4_wavetable.h`) with Bend/Fold warp.
+   - **`WAVETABLE`**: 6-voice MPE 5× Stereo Unison morphing wavetable (`p4_wavetable.h` + `p4_wt_ui.h`) with 10 Warp modes (Windowed Sync, Pinch, Mirror, PWM, Flip, 2× Fold, Quantize), Sub Osc, and live click-free wave/section/harmonic editing.
    - **`KARPLUS`**: 6-voice Karplus-Strong plucked string (`p4_physmod.h`).
    - **`MODAL-16`**: 16-mode parallel resonator (`p4_physmod.h`) sweeping harmonic marimba → metallic bell.
-   - **`VOCODER`**: 16-band channel vocoder (`p4_spectral.h`) driven by live ES8311 Line-In / Mic (`GPIO11`).
+   - **`VOCODER`**: 16-band channel vocoder (`p4_spectral.h`) driven by live ES8311 Line-In / Mic (`GPIO11`) and the upgraded unison wavetable carrier.
 2. **Full Stereo FX Rack (`p4_fx.h`)**: ZDF 4-Pole Moog Ladder → 4-Tap BBD Chorus → PSRAM Tape Delay → 4×4 Hadamard FDN Reverb → Master Bus Compressor.
 3. **16-Slot Modulation Matrix & MPE (`p4_modmatrix.h`)**: LFO1 + Touch X/Y routed live to Morph and Moog Cutoff.
 4. **PSRAM Stereo Audio Looper (`p4_looper.h`)**: `LOOP REC`, `UNDO`, `REV` (reverse playback), and `CLEAR` with live LED feedback.
@@ -41,7 +41,11 @@ title: P4-STUDIO (All-in-One Advanced DSP + MPK4)
 ![P4-STUDIO 1280x720 HD FFT & Performance Deck](/img/synths/p4-studio-main.png)
 
 - **Top Bar (`P4-STUDIO` • Direct 4-Engine Buttons • `REBOOT`)**: One-tap switching between `WAVETABLE`, `KARPLUS`, `MODAL-16`, and `VOCODER` plus software reboot.
-- **Top-Left `746×348` 64-Band PIE FFT Spectrum & XY Mod Pad**: Real-time dB-scaled green frequency bars — drag anywhere inside to modulate **`MORPH (X) × MOOG CUTOFF (Y)`** through the 16-slot Mod Matrix.
+- **Top-Left `746×278` Switchable Wavetable Lab & FFT Viewport (`3D WAVE` / `DRAW/SEC` / `HARMONICS` / `64-FFT`)**:
+  - **`3D WAVE`**: Interactive 2.5D isometric wavetable cascade (drag `X = Warp`, `Y = Morph`) + 16-frame keyframe filmstrip + quick Warp Mode & Unison (`1..5`) pills.
+  - **`DRAW/SEC`**: Live freehand finger drawing & parametric wave-section handle editor with `SILKY / CRISP / CHIP` guardrails, 12 built-in shapes, and Spectral Morph Fill.
+  - **`HARMONICS`**: Touch-paintable `H1..H32` FFT harmonic magnitude & phase bars synced live via IFFT.
+  - **`64-FFT`**: Real-time dB-scaled 64-band PIE FFT spectrum & XY Mod Pad (`MORPH × MOOG CUTOFF`).
 - **Bottom-Left Looper & Performance Deck**: Big touch buttons for **`LP:PLAY/REC`**, **`UNDO`**, **`REV`**, **`CLEAR`**, plus **`SCALE`**, **`CHORD`**, and **`ARP`** cyclers.
 - **Right 8 Touch Sliders**: Direct finger control over **`WT MORPH`**, **`WT WARP`**, **`MOOG CUTOFF`**, **`MOOG RESO`**, **`BBD CHORUS`**, **`TAPE DELAY`**, **`FDN REVERB`**, and **`MASTER VOL`**.
 

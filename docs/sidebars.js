@@ -49,6 +49,7 @@ const sidebars = {
         'synths/p4-groovebox',
         'synths/p4-chop',
         'synths/p4-drums',
+        'synths/p4-prism',
         'synths/build-and-ota',
         'synths/wasm-web-preview',
       ],
@@ -121,6 +122,7 @@ const sidebars = {
         'layer1/automation-morph-generative-mpe',
         'layer1/mixer-usb-link-panel-ui-prof',
         'layer1/sample-slicer-stretch-edit',
+        'layer1/wavetable-engine-and-ui',
       ],
     },
     {
