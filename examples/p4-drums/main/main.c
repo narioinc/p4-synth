@@ -49,6 +49,7 @@ enum {
     CTRL_CLR_TRK   = 506,
     CTRL_CLR_PAT   = 507,
     CTRL_RESET_FAC = 508,
+    CTRL_VEL_CURVE = 509, /* Cycle Velocity Curve: LIN/SOFT/HARD/S-CRV/FULL */
 
     CTRL_TUNE      = 510, /* Selected drum Tune  (0..1) */
     CTRL_DECAY     = 511, /* Selected drum Decay (0..1) */
@@ -57,6 +58,7 @@ enum {
     CTRL_BPM       = 514, /* 0..1 -> 60..200 BPM */
     CTRL_SWING     = 515, /* 0..1 -> 0..60% */
     CTRL_DRIVE     = 516, /* 0..1 -> Master Punch/Drive */
+    CTRL_VEL_DEPTH = 517, /* 0..1 -> Velocity Tracking Sensitivity */
     CTRL_VOLUME    = 114, /* Master Volume */
 };
 
@@ -153,12 +155,12 @@ static void trigger_pad_from_ui_or_midi(uint8_t pad, float vel01)
 {
     if (pad >= DRUMS16_COUNT) return;
     s_sel_drum = pad;
-    float v = (vel01 > 0.05f) ? vel01 : 0.92f;
+    float v = (vel01 > 0.0f) ? vel01 : 0.92f;
 
     /* Live quantized overdub recording into current step when REC + PLAY */
     if (s_recording && s_playing) {
-        uint8_t v7 = (uint8_t)(v * 127.0f);
-        if (v7 < 24) v7 = 24;
+        uint8_t v7 = (uint8_t)(v * 127.0f + 0.5f);
+        if (v7 < 12) v7 = 12;
         s_patterns[s_cur_pat][pad][s_cur_step] = v7;
     }
 
@@ -275,6 +277,17 @@ static void handle_ctrl(uint16_t id, float value, p4_ctrl_source_t src, void *ct
     case CTRL_SWING:
         s_swing = value * 0.60f;
         break;
+    case CTRL_VEL_CURVE:
+        if (pressed) {
+            s_kit.vel_track.curve = (p4_vel_curve_t)(((int)s_kit.vel_track.curve + 1) % P4_VEL_CURVE_COUNT);
+            char b[36];
+            snprintf(b, sizeof(b), "VEL CURVE: %s", p4_vel_curve_name(s_kit.vel_track.curve));
+            set_toast(b);
+        }
+        break;
+    case CTRL_VEL_DEPTH:
+        s_kit.vel_track.depth = value;
+        break;
     case CTRL_DRIVE:
         s_drive = value;
         s_kit.drive = value;
@@ -355,7 +368,8 @@ static void on_surface_event(const p4_surface_event_t *ev, void *ctx)
     case P4_SURF_EVT_PAD_DOWN: {
         uint8_t pad = ev->index & 0x0F;
         trigger_pad_from_ui_or_midi(pad, ev->value);
-        p4_surface_set_pad_rgb(pad, 251, 191, 36);
+        uint8_t br = (uint8_t)(40.0f + p4_vel_clamp01(ev->value) * 215.0f);
+        p4_surface_set_pad_rgb(pad, br, (uint8_t)((br * 3U) / 4U), (uint8_t)(br / 7U));
         break;
     }
     case P4_SURF_EVT_PAD_UP:
@@ -636,11 +650,32 @@ static void render_ui(const p4_audio_stats_t *ast, const p4_usb_midi_status_t *m
         snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_drive * 100.0f + 0.5f));
         draw_slider(1010, 466, 246, 34, "PUNCH", vbuf, s_drive, C_ORANGE);
 
-        /* Toast / Status Banner (y=564..698) */
-        p4_gfx_fill_rect(748, 566, 508, 54, C_PANEL);
-        p4_gfx_rect(748, 566, 508, 54, C_BRD);
-        p4_gfx_text(764, 585, s_toast_ticks > 0 ? s_toast : "LIVE PAD MODE - TAP SEQ FOR STEPS",
-                    s_toast_ticks > 0 ? C_AMBER : C_MUTED, C_PANEL, 2);
+        /* Velocity Tracking Slider + Curve Selector (y=544..614) */
+        snprintf(vbuf, sizeof(vbuf), "%3d%%", (int)(s_kit.vel_track.depth * 100.0f + 0.5f));
+        draw_slider(748, 540, 320, 30, "VEL TRACK", vbuf, s_kit.vel_track.depth, C_GREEN);
+
+        char cv_lbl[20];
+        snprintf(cv_lbl, sizeof(cv_lbl), "VEL:%s", p4_vel_curve_name(s_kit.vel_track.curve));
+        draw_btn(1082, 550, 174, 42, cv_lbl,
+                 s_kit.vel_track.curve == P4_VEL_CURVE_FIXED ? C_AMBER : C_PANEL2,
+                 s_kit.vel_track.curve == P4_VEL_CURVE_FIXED ? C_BG : C_GREEN, C_GREEN);
+
+        /* Live Velocity Readout + Toast Banner (y=612..698) */
+        p4_gfx_fill_rect(748, 612, 508, 86, C_PANEL);
+        p4_gfx_rect(748, 612, 508, 86, C_BRD);
+        char vel_s[32];
+        snprintf(vel_s, sizeof(vel_s), "VEL %03u/127", (unsigned)s_kit.vel_track.last_midi);
+        p4_gfx_text(764, 624, vel_s, C_GREEN, C_PANEL, 2);
+        int vbar_w = (int)(s_kit.vel_track.last_shaped * 304.0f);
+        p4_gfx_fill_rect(936, 626, 304, 16, C_BG);
+        if (vbar_w > 0) {
+            uint16_t vcol = (s_kit.vel_track.last_shaped > 0.82f) ? C_ORANGE :
+                            ((s_kit.vel_track.last_shaped > 0.45f) ? C_AMBER : C_GREEN);
+            p4_gfx_fill_rect(936, 626, vbar_w, 16, vcol);
+        }
+        p4_gfx_rect(936, 626, 304, 16, C_BRD);
+        p4_gfx_text(764, 662, s_toast_ticks > 0 ? s_toast : "PAD Y-POS OR SMC-PAD CONTROLS VELOCITY",
+                    s_toast_ticks > 0 ? C_AMBER : C_MUTED, C_PANEL, 1);
     } else {
         /* ================================================================
          * PAGE 1: DEDICATED 16-STEP PATTERN SEQUENCER
@@ -772,7 +807,8 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
                     int y = pad_y0 + row * (pad_h + pad_gy);
                     if (p4_touch_in_rect(ev, x, y, pad_w, pad_h)) {
                         uint8_t pad = (uint8_t)((3 - row) * 4 + col);
-                        trigger_pad_from_ui_or_midi(pad, 0.94f);
+                        float tvel = p4_vel_from_touch_y(ev->y, y, pad_h, 0.22f);
+                        trigger_pad_from_ui_or_midi(pad, tvel);
                         return;
                     }
                 }
@@ -782,6 +818,7 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             if (p4_touch_in_rect(ev, 748,  138, 162, 48)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
             if (p4_touch_in_rect(ev, 921,  138, 162, 48)) { s_ui_page = 1; s_ui_dirty = true; return; }
             if (p4_touch_in_rect(ev, 1094, 138, 162, 48)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 1082, 550, 174, 42)) { p4_ctrl_set_value(CTRL_VEL_CURVE, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
         } else {
             /* Page 1: 2x8 Track Selector */
             const int tx0 = 24, ty0 = 76, tw = 148, th = 68, tgx = 8, tgy = 10;
@@ -837,6 +874,8 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
             p4_ctrl_set_value(CTRL_SWING, (float)(ev->x - 748) / 246.0f, P4_CTRL_SRC_HARDWARE);
         } else if (p4_touch_in_rect(ev, 1010, 466, 246, 62)) {
             p4_ctrl_set_value(CTRL_DRIVE, (float)(ev->x - 1010) / 246.0f, P4_CTRL_SRC_HARDWARE);
+        } else if (p4_touch_in_rect(ev, 748, 540, 320, 56)) {
+            p4_ctrl_set_value(CTRL_VEL_DEPTH, (float)(ev->x - 748) / 320.0f, P4_CTRL_SRC_HARDWARE);
         }
     }
 }
@@ -860,6 +899,8 @@ static void register_controls(void)
         { .id = CTRL_BPM,       .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Groove",    .label = "BPM",        .def = 0.428f,.midi_cc = 74, .midi_note = -1 },
         { .id = CTRL_SWING,     .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Groove",    .label = "Swing",      .def = 0.00f, .midi_cc = 75, .midi_note = -1 },
         { .id = CTRL_DRIVE,     .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Master",    .label = "Punch",      .def = 0.28f, .midi_cc = 76, .midi_note = -1 },
+        { .id = CTRL_VEL_DEPTH, .type = P4_CTRL_POT,    .widget = P4_WIDGET_KNOB,   .group = "Velocity",  .label = "Vel Track",  .def = 0.85f, .midi_cc = 77, .midi_note = -1 },
+        { .id = CTRL_VEL_CURVE, .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Velocity",  .label = "Vel Curve",  .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_VOLUME,    .type = P4_CTRL_FADER,  .widget = P4_WIDGET_SLIDER, .group = "Master",    .label = "Master",     .def = 0.95f, .midi_cc = 7,  .midi_note = -1 },
     };
     for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); i++) {

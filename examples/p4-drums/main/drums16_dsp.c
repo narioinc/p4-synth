@@ -62,6 +62,7 @@ void drums16_init(drums16_kit_t *kit, float sample_rate)
     kit->inv_sr = 1.0f / kit->sr;
     kit->rng    = 0x2468ACE1U;
     kit->drive  = 0.28f;
+    p4_vel_init(&kit->vel_track);
     for (uint8_t i = 0; i < DRUMS16_COUNT; i++) {
         drums16_reset_voice_defaults(kit, i);
     }
@@ -79,7 +80,9 @@ void drums16_trigger(drums16_kit_t *kit, uint8_t id, float vel01)
     v->env        = 1.0f;
     v->env2       = 1.0f;
     v->pitch_env  = 1.0f;
-    v->vel        = clampf(vel01, 0.08f, 1.0f);
+    v->vel        = p4_vel_process(&kit->vel_track, vel01);
+    v->vel_tone   = p4_vel_modulate(v->tone, kit->vel_track.last_shaped,
+                                    kit->vel_track.tone_mod * kit->vel_track.depth);
     v->sample_cnt = 0;
     v->hp_z1      = 0.0f;
     v->bp_z1      = 0.0f;
@@ -136,17 +139,18 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
 
             float s = 0.0f;
             float t_ms = (float)v->sample_cnt * (1000.0f * inv_sr);
+            const float vt = v->vel_tone;
 
             switch (d) {
             case DRUM16_BD808: {
                 /* Deep 808 Sub Kick: slow body tail + smooth pitch sweep + warm saturation */
                 float base_f = 36.0f + v->tune * 32.0f;
-                float freq   = base_f + (120.0f + v->tone * 90.0f) * v->pitch_env;
+                float freq   = base_f + (120.0f + vt * 90.0f) * v->pitch_env;
                 v->phase += freq * inv_sr;
                 if (v->phase >= 1.0f) v->phase -= 1.0f;
                 float body = p4_fast_sin_turns(v->phase);
-                float click = (v->sample_cnt < 48U) ? (fast_noise(&kit->rng) * (0.15f + v->tone * 0.35f) * v->pitch_env) : 0.0f;
-                s = p4_fast_tanhf((body + click) * (1.25f + v->tone * 1.4f)) * v->env;
+                float click = (v->sample_cnt < 48U) ? (fast_noise(&kit->rng) * (0.15f + vt * 0.35f) * v->pitch_env) : 0.0f;
+                s = p4_fast_tanhf((body + click) * (1.25f + vt * 1.4f)) * v->env;
                 v->pitch_env *= 0.9962f;
                 v->env       *= (0.99945f + v->decay * 0.00046f);
                 break;
@@ -154,12 +158,12 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
             case DRUM16_BD909: {
                 /* Punchy 909 Kick: snappy transient beater click + tight rapid pitch drop */
                 float base_f = 48.0f + v->tune * 38.0f;
-                float freq   = base_f + (210.0f + v->tone * 140.0f) * v->pitch_env;
+                float freq   = base_f + (210.0f + vt * 140.0f) * v->pitch_env;
                 v->phase += freq * inv_sr;
                 if (v->phase >= 1.0f) v->phase -= 1.0f;
                 float body = p4_fast_sin_turns(v->phase);
-                float beater = (v->sample_cnt < 96U) ? (fast_noise(&kit->rng) * (0.35f + v->tone * 0.55f) * v->env2) : 0.0f;
-                s = p4_fast_tanhf((body * 1.55f + beater) * (1.3f + v->tone * 0.9f)) * v->env;
+                float beater = (v->sample_cnt < 96U) ? (fast_noise(&kit->rng) * (0.35f + vt * 0.55f) * v->env2) : 0.0f;
+                s = p4_fast_tanhf((body * 1.55f + beater) * (1.3f + vt * 0.9f)) * v->env;
                 v->pitch_env *= 0.9935f;
                 v->env2      *= 0.9720f;
                 v->env       *= (0.99910f + v->decay * 0.00072f);
@@ -175,7 +179,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 float nz = fast_noise(&kit->rng);
                 float hp = nz - v->hp_z1;
                 v->hp_z1 = nz * 0.82f + v->hp_z1 * 0.18f;
-                float snap = hp * (0.45f + v->tone * 0.75f) * v->env;
+                float snap = hp * (0.45f + vt * 0.75f) * v->env;
                 s = body * 0.72f + snap * 0.68f;
                 v->pitch_env *= 0.9910f;
                 v->env2      *= 0.9985f;
@@ -186,7 +190,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 /* Classic 808 4-burst staggered bandpass handclap + reverberant tail */
                 float nz = fast_noise(&kit->rng);
                 /* Simple 2-pole resonant bandpass around 1.1..1.8 kHz */
-                float bp_f = 0.14f + v->tone * 0.14f;
+                float bp_f = 0.14f + vt * 0.14f;
                 float bp_q = 0.45f;
                 float hp = nz - v->bp_z2 - bp_q * v->bp_z1;
                 v->bp_z1 += bp_f * hp;
@@ -205,7 +209,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
             case DRUM16_RIM: {
                 /* Resonant dual-band woodblock / rimshot click */
                 float f1 = 420.0f + v->tune * 240.0f;
-                float f2 = 1550.0f + v->tone * 750.0f;
+                float f2 = 1550.0f + vt * 750.0f;
                 v->phase  += f1 * inv_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
                 v->phase2 += f2 * inv_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
                 float click = (v->sample_cnt < 32U) ? (fast_noise(&kit->rng) * 0.45f) : 0.0f;
@@ -217,7 +221,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
             case DRUM16_SNAP: {
                 /* Crisp finger snap: pre-tick + resonant 2.2 kHz bandpass pop */
                 float nz = fast_noise(&kit->rng);
-                float bp_f = 0.24f + v->tone * 0.16f;
+                float bp_f = 0.24f + vt * 0.16f;
                 float hp = nz - v->bp_z2 - 0.30f * v->bp_z1;
                 v->bp_z1 += bp_f * hp;
                 v->bp_z2 += bp_f * v->bp_z1;
@@ -232,7 +236,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
             case DRUM16_PEDHH:
             case DRUM16_OHH: {
                 /* 6-oscillator metallic noise + bright HPF */
-                float src = hat_metal * (0.65f + v->tone * 0.35f) + fast_noise(&kit->rng) * 0.28f;
+                float src = hat_metal * (0.65f + vt * 0.35f) + fast_noise(&kit->rng) * 0.28f;
                 float hp = src - v->hp_z1;
                 v->hp_z1 = src * 0.88f + v->hp_z1 * 0.12f;
                 s = hp * v->env * 0.82f;
@@ -251,11 +255,11 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 float base_f = (d == DRUM16_LTOM) ? (62.0f + v->tune * 45.0f) :
                                (d == DRUM16_MTOM) ? (100.0f + v->tune * 60.0f) :
                                                     (150.0f + v->tune * 85.0f);
-                float freq = base_f * (1.0f + (0.55f + v->tone * 0.45f) * v->pitch_env);
+                float freq = base_f * (1.0f + (0.55f + vt * 0.45f) * v->pitch_env);
                 v->phase += freq * inv_sr;
                 if (v->phase >= 1.0f) v->phase -= 1.0f;
-                float stick = (v->sample_cnt < 48U) ? (fast_noise(&kit->rng) * 0.25f * v->tone) : 0.0f;
-                s = p4_fast_tanhf((p4_fast_sin_turns(v->phase) + stick) * (1.15f + v->tone * 0.5f)) * v->env;
+                float stick = (v->sample_cnt < 48U) ? (fast_noise(&kit->rng) * 0.25f * vt) : 0.0f;
+                s = p4_fast_tanhf((p4_fast_sin_turns(v->phase) + stick) * (1.15f + vt * 0.5f)) * v->env;
                 v->pitch_env *= 0.9955f;
                 v->env       *= (0.99915f + v->decay * 0.00068f);
                 break;
@@ -266,7 +270,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 v->phase  += 540.0f * ratio * inv_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
                 v->phase2 += 800.0f * ratio * inv_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
                 float sq = ((v->phase < 0.5f) ? 0.5f : -0.5f) + ((v->phase2 < 0.5f) ? 0.5f : -0.5f);
-                float bp_f = 0.10f + v->tone * 0.12f;
+                float bp_f = 0.10f + vt * 0.12f;
                 float hp = sq - v->bp_z2 - 0.38f * v->bp_z1;
                 v->bp_z1 += bp_f * hp;
                 v->bp_z2 += bp_f * v->bp_z1;
@@ -280,7 +284,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 float f = 1950.0f + v->tune * 950.0f;
                 v->phase += f * inv_sr;
                 if (v->phase >= 1.0f) v->phase -= 1.0f;
-                float wave = p4_fast_sin_turns(v->phase) + 0.18f * v->tone * p4_fast_sin_turns(v->phase * 2.0f);
+                float wave = p4_fast_sin_turns(v->phase) + 0.18f * vt * p4_fast_sin_turns(v->phase * 2.0f);
                 s = wave * v->env * 0.85f;
                 v->env *= (0.9972f + v->decay * 0.0020f);
                 break;
@@ -291,7 +295,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                 float hp = nz - v->hp_z1;
                 v->hp_z1 = nz * 0.90f + v->hp_z1 * 0.10f;
                 float atk = (t_ms < 14.0f) ? (t_ms / 14.0f) : 1.0f;
-                s = hp * atk * v->env * (0.55f + v->tone * 0.45f);
+                s = hp * atk * v->env * (0.55f + vt * 0.45f);
                 if (t_ms >= 14.0f) {
                     v->env *= (0.9980f + v->decay * 0.0015f);
                 }
@@ -299,7 +303,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
             }
             case DRUM16_CRASH: {
                 /* Metallic 6-oscillator + filtered noise shimmering crash/ride */
-                float src = crash_metal * (0.60f + v->tone * 0.35f) + fast_noise(&kit->rng) * 0.40f;
+                float src = crash_metal * (0.60f + vt * 0.35f) + fast_noise(&kit->rng) * 0.40f;
                 float hp = src - v->hp_z1;
                 v->hp_z1 = src * 0.82f + v->hp_z1 * 0.18f;
                 s = p4_fast_tanhf(hp * 1.15f) * v->env * 0.72f;

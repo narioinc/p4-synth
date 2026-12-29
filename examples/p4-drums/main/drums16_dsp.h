@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "p4synth/p4_velocity.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +58,7 @@ typedef struct {
     float    env2;
     float    pitch_env;
     float    vel;
+    float    vel_tone;      /* Per-hit velocity-tracked effective tone 0..1 */
     float    tune;          /* 0..1 */
     float    decay;         /* 0..1 */
     float    tone;          /* 0..1 */
@@ -76,8 +78,9 @@ typedef struct {
     uint32_t        rng;
     float           hat_ph[6];
     float           crash_ph[6];
-    float           drive;  /* 0..1 master punch/saturation */
-    drums16_voice_t voices[DRUMS16_COUNT];
+    float            drive;     /* 0..1 master punch/saturation */
+    p4_vel_tracker_t vel_track; /* Layer 1 velocity tracking curve, depth & timbre mod */
+    drums16_voice_t  voices[DRUMS16_COUNT];
 } drums16_kit_t;
 
 const drums16_info_t *drums16_get_info(uint8_t id);
