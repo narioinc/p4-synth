@@ -17,7 +17,8 @@ extern "C" {
  * Akai MPK Mini Mk4 Bank A+B, Akai MPD218, and native 7" 4x4 touchscreen pads).
  */
 
-#define DRUMS16_COUNT 16
+#define DRUMS16_COUNT    16
+#define DRUMS16_NUM_KITS 8
 
 typedef enum {
     DRUM16_BD808 = 0,   /* Pad 0  (Note 36): Deep 808 Sub Kick */
@@ -78,12 +79,17 @@ typedef struct {
     uint32_t        rng;
     float           hat_ph[6];
     float           crash_ph[6];
-    float            drive;     /* 0..1 master punch/saturation */
-    p4_vel_tracker_t vel_track; /* Layer 1 velocity tracking curve, depth & timbre mod */
+    float            drive;       /* 0..1 master punch/saturation */
+    float            metal_ratio; /* Per-kit metallic oscillator pitch multiplier */
+    float            grit;        /* Per-kit voice saturation/character (0.7..1.6) */
+    uint8_t          kit_idx;     /* Active drum kit preset (0..DRUMS16_NUM_KITS-1) */
+    p4_vel_tracker_t vel_track;   /* Layer 1 velocity tracking curve, depth & timbre mod */
     drums16_voice_t  voices[DRUMS16_COUNT];
 } drums16_kit_t;
 
 const drums16_info_t *drums16_get_info(uint8_t id);
+const char *drums16_get_kit_name(uint8_t kit_idx);
+void drums16_load_kit(drums16_kit_t *kit, uint8_t kit_idx);
 void drums16_init(drums16_kit_t *kit, float sample_rate);
 void drums16_reset_voice_defaults(drums16_kit_t *kit, uint8_t id);
 void drums16_trigger(drums16_kit_t *kit, uint8_t id, float vel01);

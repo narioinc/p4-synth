@@ -50,6 +50,8 @@ enum {
     CTRL_CLR_PAT   = 507,
     CTRL_RESET_FAC = 508,
     CTRL_VEL_CURVE = 509, /* Cycle Velocity Curve: LIN/SOFT/HARD/S-CRV/FULL */
+    CTRL_KIT_PREV  = 518, /* Previous Drum Kit Patch (1..8) */
+    CTRL_KIT_NEXT  = 519, /* Next Drum Kit Patch (1..8) */
 
     CTRL_TUNE      = 510, /* Selected drum Tune  (0..1) */
     CTRL_DECAY     = 511, /* Selected drum Decay (0..1) */
@@ -276,6 +278,30 @@ static void handle_ctrl(uint16_t id, float value, p4_ctrl_source_t src, void *ct
         break;
     case CTRL_SWING:
         s_swing = value * 0.60f;
+        break;
+    case CTRL_KIT_PREV:
+        if (pressed) {
+            uint8_t next = (uint8_t)((s_kit.kit_idx + DRUMS16_NUM_KITS - 1U) % DRUMS16_NUM_KITS);
+            drums16_load_kit(&s_kit, next);
+            s_drive = s_kit.drive;
+            p4_ctrl_set_value(CTRL_DRIVE, s_drive, P4_CTRL_SRC_INTERNAL);
+            sync_controls_to_selected_drum();
+            char b[40];
+            snprintf(b, sizeof(b), "KIT %u/8: %s", (unsigned)(next + 1), drums16_get_kit_name(next));
+            set_toast(b);
+        }
+        break;
+    case CTRL_KIT_NEXT:
+        if (pressed) {
+            uint8_t next = (uint8_t)((s_kit.kit_idx + 1U) % DRUMS16_NUM_KITS);
+            drums16_load_kit(&s_kit, next);
+            s_drive = s_kit.drive;
+            p4_ctrl_set_value(CTRL_DRIVE, s_drive, P4_CTRL_SRC_INTERNAL);
+            sync_controls_to_selected_drum();
+            char b[40];
+            snprintf(b, sizeof(b), "KIT %u/8: %s", (unsigned)(next + 1), drums16_get_kit_name(next));
+            set_toast(b);
+        }
         break;
     case CTRL_VEL_CURVE:
         if (pressed) {
@@ -613,18 +639,28 @@ static void render_ui(const p4_audio_stats_t *ast, const p4_usb_midi_status_t *m
             }
         }
 
-        /* ---- Right: Selected Drum Voice & Groove Panel (x=748..1256, y=78..700) ---- */
-        p4_gfx_fill_rect(748, 78, 508, 48, C_PANEL);
-        p4_gfx_rect(748, 78, 508, 48, scol);
-        char hdr_sel[40];
-        snprintf(hdr_sel, sizeof(hdr_sel), "PAD %02u: %s", (unsigned)(sel + 1), sinfo->full_name);
-        p4_gfx_text(764, 94, hdr_sel, scol, C_PANEL, 2);
+        /* ---- Right: Kit Patch Switcher + Selected Drum Voice & Groove Panel ---- */
+        /* Drum Kit Patch Selector Bar (y=78..126) */
+        draw_btn(748,  78, 56, 46, "<", C_PANEL2, C_AMBER, C_AMBER);
+        p4_gfx_fill_rect(812, 78, 380, 46, C_PANEL);
+        p4_gfx_rect(812, 78, 380, 46, C_AMBER);
+        char kit_hdr[44];
+        snprintf(kit_hdr, sizeof(kit_hdr), "KIT %u/8: %s",
+                 (unsigned)(s_kit.kit_idx + 1), drums16_get_kit_name(s_kit.kit_idx));
+        int kw = (int)strlen(kit_hdr) * 12;
+        p4_gfx_text(812 + (380 - kw) / 2, 93, kit_hdr, C_AMBER, C_PANEL, 2);
+        draw_btn(1200, 78, 56, 46, ">", C_PANEL2, C_AMBER, C_AMBER);
 
-        /* Action Buttons Row (y=138..186) */
-        draw_btn(748,  138, 162, 48, s_kit.voices[sel].muted ? "UNMUTE" : "MUTE",
+        /* Selected Pad Header + Action Buttons Row (y=134..182) */
+        p4_gfx_fill_rect(748, 134, 246, 48, C_PANEL);
+        p4_gfx_rect(748, 134, 246, 48, scol);
+        char hdr_sel[28];
+        snprintf(hdr_sel, sizeof(hdr_sel), "P%02u: %.12s", (unsigned)(sel + 1), sinfo->full_name);
+        p4_gfx_text(758, 150, hdr_sel, scol, C_PANEL, 2);
+
+        draw_btn(1004, 134, 122, 48, s_kit.voices[sel].muted ? "UNMUTE" : "MUTE",
                  s_kit.voices[sel].muted ? C_RED : C_PANEL2, C_WHITE, C_RED);
-        draw_btn(921,  138, 162, 48, "OPEN SEQ", C_PANEL2, C_AMBER, C_AMBER);
-        draw_btn(1094, 138, 162, 48, "RESET",    C_PANEL2, C_CYAN, C_BRD);
+        draw_btn(1134, 134, 122, 48, "RESET", C_PANEL2, C_CYAN, C_BRD);
 
         /* 4 Per-Voice Sliders + 3 Global Groove Sliders (y=204..616) */
         char vbuf[20];
@@ -814,10 +850,12 @@ static void on_touch(const p4_touch_event_t *ev, void *ctx)
                 }
             }
 
-            /* Page 0: Right action buttons */
-            if (p4_touch_in_rect(ev, 748,  138, 162, 48)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
-            if (p4_touch_in_rect(ev, 921,  138, 162, 48)) { s_ui_page = 1; s_ui_dirty = true; return; }
-            if (p4_touch_in_rect(ev, 1094, 138, 162, 48)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            /* Page 0: Kit Switcher & Right action buttons */
+            if (p4_touch_in_rect(ev, 748,  78,  56, 46)) { p4_ctrl_set_value(CTRL_KIT_PREV,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 1200, 78,  56, 46)) { p4_ctrl_set_value(CTRL_KIT_NEXT,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 812,  78, 380, 46)) { p4_ctrl_set_value(CTRL_KIT_NEXT,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 1004, 134, 122, 48)) { p4_ctrl_set_value(CTRL_MUTE_SEL,  1.0f, P4_CTRL_SRC_HARDWARE); return; }
+            if (p4_touch_in_rect(ev, 1134, 134, 122, 48)) { p4_ctrl_set_value(CTRL_RESET_FAC, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
             if (p4_touch_in_rect(ev, 1082, 550, 174, 42)) { p4_ctrl_set_value(CTRL_VEL_CURVE, 1.0f, P4_CTRL_SRC_HARDWARE); return; }
         } else {
             /* Page 1: 2x8 Track Selector */
@@ -888,6 +926,8 @@ static void register_controls(void)
         { .id = CTRL_REC,       .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Transport", .label = "LIVE REC",   .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_PAT_PREV,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Pattern",   .label = "< PAT",      .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_PAT_NEXT,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Pattern",   .label = "PAT >",      .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_KIT_PREV,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Drum Kit",  .label = "< KIT",      .midi_cc = -1, .midi_note = -1 },
+        { .id = CTRL_KIT_NEXT,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Drum Kit",  .label = "KIT >",      .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_MUTE_SEL,  .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Voice",     .label = "MUTE",       .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_CLR_TRK,   .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Pattern",   .label = "CLR TRK",    .midi_cc = -1, .midi_note = -1 },
         { .id = CTRL_CLR_PAT,   .type = P4_CTRL_BUTTON, .widget = P4_WIDGET_BUTTON, .group = "Pattern",   .label = "CLR PAT",    .midi_cc = -1, .midi_note = -1 },

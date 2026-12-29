@@ -37,9 +37,93 @@ static inline float fast_noise(uint32_t *rng)
     return ((float)(int32_t)(x >> 8) / 8388608.0f) - 1.0f;
 }
 
+typedef struct {
+    const char *name;
+    float       drive;
+    float       metal_ratio;
+    float       grit;
+    uint8_t     tune[DRUMS16_COUNT];  /* 0..100 */
+    uint8_t     decay[DRUMS16_COUNT]; /* 0..100 */
+    uint8_t     tone[DRUMS16_COUNT];  /* 0..100 */
+    uint8_t     level[DRUMS16_COUNT]; /* 0..100 */
+} drums16_kit_preset_t;
+
+/* 8 distinct drum patches x 16 drum sounds (BD808, BD909, SNR, CLP, RIM, SNP, CHH, PHH, OHH, LT, MT, HT, COW, CLV, SHK, CRS) */
+static const drums16_kit_preset_t k_kit_presets[DRUMS16_NUM_KITS] = {
+    {
+        /* 1. Classic TR-808 Electro / Hip-Hop */
+        .name = "808 CLASSIC", .drive = 0.28f, .metal_ratio = 1.00f, .grit = 1.00f,
+        .tune  = { 45, 50, 50, 50, 52, 55, 50, 48, 50, 42, 50, 58, 50, 52, 55, 50 },
+        .decay = { 62, 42, 45, 48, 32, 35, 25, 38, 58, 55, 50, 45, 42, 30, 38, 65 },
+        .tone  = { 35, 60, 58, 55, 60, 65, 65, 55, 68, 45, 48, 52, 55, 60, 70, 62 },
+        .level = { 95, 92, 88, 85, 82, 80, 78, 76, 75, 84, 84, 84, 78, 78, 74, 72 },
+    },
+    {
+        /* 2. Punchy Club TR-909 Techno */
+        .name = "909 TECHNO", .drive = 0.48f, .metal_ratio = 1.18f, .grit = 1.25f,
+        .tune  = { 54, 62, 58, 60, 64, 62, 62, 58, 64, 52, 60, 68, 58, 62, 68, 62 },
+        .decay = { 46, 38, 42, 54, 24, 28, 20, 32, 64, 42, 38, 34, 36, 22, 26, 72 },
+        .tone  = { 58, 82, 78, 76, 78, 74, 82, 72, 84, 65, 68, 72, 72, 74, 84, 80 },
+        .level = { 92, 98, 92, 90, 84, 78, 82, 78, 84, 86, 86, 86, 78, 76, 74, 78 },
+    },
+    {
+        /* 3. Tight Organic Acoustic Kit */
+        .name = "ACOUSTIC LIVE", .drive = 0.14f, .metal_ratio = 1.32f, .grit = 0.78f,
+        .tune  = { 58, 54, 64, 46, 72, 68, 70, 66, 72, 36, 48, 62, 64, 70, 66, 72 },
+        .decay = { 34, 28, 36, 32, 22, 24, 18, 28, 52, 46, 42, 38, 30, 20, 30, 76 },
+        .tone  = { 42, 52, 66, 48, 74, 60, 72, 64, 74, 38, 44, 50, 48, 64, 62, 74 },
+        .level = { 90, 94, 92, 76, 86, 74, 80, 78, 80, 86, 86, 86, 72, 74, 72, 78 },
+    },
+    {
+        /* 4. Deep Modern Trap / Drill */
+        .name = "TRAP / DRILL", .drive = 0.56f, .metal_ratio = 1.24f, .grit = 1.38f,
+        .tune  = { 28, 46, 72, 66, 78, 76, 78, 72, 76, 30, 40, 52, 66, 76, 78, 66 },
+        .decay = { 88, 34, 30, 38, 20, 22, 14, 24, 48, 60, 52, 44, 34, 18, 22, 58 },
+        .tone  = { 52, 74, 86, 82, 84, 82, 88, 78, 86, 40, 46, 54, 74, 82, 86, 78 },
+        .level = { 99, 92, 94, 90, 84, 82, 82, 76, 78, 82, 82, 82, 78, 78, 74, 70 },
+    },
+    {
+        /* 5. Warm Dusty Lo-Fi MPC / SP-1200 */
+        .name = "LO-FI DUSTY", .drive = 0.42f, .metal_ratio = 0.76f, .grit = 1.15f,
+        .tune  = { 34, 38, 34, 36, 38, 40, 36, 34, 36, 28, 36, 44, 38, 40, 40, 36 },
+        .decay = { 48, 36, 38, 42, 26, 30, 22, 32, 46, 48, 44, 40, 36, 26, 42, 54 },
+        .tone  = { 22, 30, 28, 26, 32, 34, 32, 28, 34, 24, 26, 30, 30, 34, 36, 32 },
+        .level = { 94, 90, 88, 84, 80, 78, 72, 70, 72, 84, 84, 84, 74, 74, 72, 66 },
+    },
+    {
+        /* 6. Big 1980s Synthwave / LinnDrum Gated */
+        .name = "SYNTHWAVE 84", .drive = 0.34f, .metal_ratio = 1.12f, .grit = 1.10f,
+        .tune  = { 48, 56, 42, 48, 56, 58, 60, 56, 62, 38, 50, 64, 54, 58, 62, 58 },
+        .decay = { 56, 50, 76, 72, 34, 38, 24, 34, 68, 72, 68, 64, 48, 32, 38, 82 },
+        .tone  = { 48, 70, 72, 74, 68, 70, 78, 70, 80, 58, 62, 68, 66, 68, 74, 78 },
+        .level = { 94, 96, 94, 92, 82, 80, 78, 76, 80, 90, 90, 90, 80, 78, 74, 80 },
+    },
+    {
+        /* 7. Harsh Metallic Industrial / EBM FM */
+        .name = "INDUSTRIAL FM", .drive = 0.78f, .metal_ratio = 0.64f, .grit = 1.55f,
+        .tune  = { 24, 76, 84, 78, 88, 86, 44, 40, 48, 22, 54, 86, 82, 88, 74, 42 },
+        .decay = { 66, 52, 62, 68, 44, 46, 34, 46, 78, 64, 58, 54, 62, 42, 48, 88 },
+        .tone  = { 84, 94, 92, 90, 92, 88, 92, 86, 94, 82, 86, 90, 92, 90, 90, 94 },
+        .level = { 96, 96, 92, 90, 88, 84, 82, 80, 84, 88, 88, 88, 86, 84, 80, 84 },
+    },
+    {
+        /* 8. Crisp Afro / Latin Percussion Groove */
+        .name = "AFRO / LATIN", .drive = 0.18f, .metal_ratio = 1.42f, .grit = 0.88f,
+        .tune  = { 60, 64, 68, 62, 74, 76, 74, 70, 74, 64, 76, 88, 70, 78, 74, 70 },
+        .decay = { 38, 30, 32, 34, 28, 30, 18, 26, 44, 38, 34, 30, 44, 34, 46, 60 },
+        .tone  = { 44, 58, 64, 62, 76, 72, 70, 66, 72, 54, 60, 66, 74, 80, 82, 68 },
+        .level = { 88, 86, 82, 82, 92, 86, 78, 76, 76, 90, 90, 90, 90, 92, 88, 72 },
+    },
+};
+
 const drums16_info_t *drums16_get_info(uint8_t id)
 {
     return &k_drum_info[id < DRUMS16_COUNT ? id : 0];
+}
+
+const char *drums16_get_kit_name(uint8_t kit_idx)
+{
+    return k_kit_presets[kit_idx < DRUMS16_NUM_KITS ? kit_idx : 0].name;
 }
 
 void drums16_reset_voice_defaults(drums16_kit_t *kit, uint8_t id)
@@ -47,11 +131,26 @@ void drums16_reset_voice_defaults(drums16_kit_t *kit, uint8_t id)
     if (!kit || id >= DRUMS16_COUNT) return;
     drums16_voice_t *v = &kit->voices[id];
     const drums16_info_t *info = &k_drum_info[id];
-    v->tune  = info->def_tune;
-    v->decay = info->def_decay;
-    v->tone  = info->def_tone;
-    v->level = info->def_level;
+    const drums16_kit_preset_t *kp = &k_kit_presets[kit->kit_idx < DRUMS16_NUM_KITS ? kit->kit_idx : 0];
+    v->tune  = (float)kp->tune[id] * 0.01f;
+    v->decay = (float)kp->decay[id] * 0.01f;
+    v->tone  = (float)kp->tone[id] * 0.01f;
+    v->level = (float)kp->level[id] * 0.01f;
     v->pan   = info->def_pan;
+}
+
+void drums16_load_kit(drums16_kit_t *kit, uint8_t kit_idx)
+{
+    if (!kit) return;
+    if (kit_idx >= DRUMS16_NUM_KITS) kit_idx = 0;
+    const drums16_kit_preset_t *kp = &k_kit_presets[kit_idx];
+    kit->kit_idx     = kit_idx;
+    kit->drive       = kp->drive;
+    kit->metal_ratio = kp->metal_ratio;
+    kit->grit        = kp->grit;
+    for (uint8_t i = 0; i < DRUMS16_COUNT; i++) {
+        drums16_reset_voice_defaults(kit, i);
+    }
 }
 
 void drums16_init(drums16_kit_t *kit, float sample_rate)
@@ -61,11 +160,8 @@ void drums16_init(drums16_kit_t *kit, float sample_rate)
     kit->sr     = (sample_rate > 1000.0f) ? sample_rate : 48000.0f;
     kit->inv_sr = 1.0f / kit->sr;
     kit->rng    = 0x2468ACE1U;
-    kit->drive  = 0.28f;
     p4_vel_init(&kit->vel_track);
-    for (uint8_t i = 0; i < DRUMS16_COUNT; i++) {
-        drums16_reset_voice_defaults(kit, i);
-    }
+    drums16_load_kit(kit, 0);
 }
 
 void drums16_trigger(drums16_kit_t *kit, uint8_t id, float vel01)
@@ -105,7 +201,8 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
     static const float k_hat_f[6]   = { 205.3f, 304.4f, 369.6f, 522.7f, 540.0f, 800.0f };
     static const float k_crash_f[6] = { 296.0f, 412.7f, 587.3f, 774.2f, 1021.5f, 1485.0f };
 
-    const float drv_gain = 1.0f + kit->drive * 2.2f;
+    const float drv_gain = (1.0f + kit->drive * 2.2f) * (kit->grit > 0.1f ? kit->grit : 1.0f);
+    const float m_ratio  = (kit->metal_ratio > 0.1f) ? kit->metal_ratio : 1.0f;
 
     for (size_t i = 0; i < n; i++) {
         float mix_l = 0.0f;
@@ -118,7 +215,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
                         kit->voices[DRUM16_OHH].active;
         if (need_hat) {
             for (int k = 0; k < 6; k++) {
-                kit->hat_ph[k] += k_hat_f[k] * inv_sr;
+                kit->hat_ph[k] += k_hat_f[k] * m_ratio * inv_sr;
                 if (kit->hat_ph[k] >= 1.0f) kit->hat_ph[k] -= 1.0f;
                 hat_metal += (kit->hat_ph[k] < 0.5f) ? 0.166f : -0.166f;
             }
@@ -127,7 +224,7 @@ void drums16_process_block(drums16_kit_t *kit, float *out_l, float *out_r, size_
         float crash_metal = 0.0f;
         if (kit->voices[DRUM16_CRASH].active) {
             for (int k = 0; k < 6; k++) {
-                kit->crash_ph[k] += k_crash_f[k] * inv_sr;
+                kit->crash_ph[k] += k_crash_f[k] * m_ratio * inv_sr;
                 if (kit->crash_ph[k] >= 1.0f) kit->crash_ph[k] -= 1.0f;
                 crash_metal += (kit->crash_ph[k] < 0.5f) ? 0.166f : -0.166f;
             }
