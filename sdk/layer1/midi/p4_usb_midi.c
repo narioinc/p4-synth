@@ -44,6 +44,7 @@ static usb_midi_dev_t s_devs[P4_USB_MIDI_MAX_DEVS];
 static volatile uint8_t s_pending_addrs[16];
 static volatile uint8_t s_pending_head = 0;
 static volatile uint8_t s_pending_tail = 0;
+static uint32_t s_non_midi_addr_mask = 0; /* Bitmask of non-MIDI USB addresses (e.g. hub) */
 
 static void refresh_aggregate_status(void)
 {
@@ -178,14 +179,16 @@ static void midi_in_transfer_cb(usb_transfer_t *xfer)
         }
     }
 
-    /* Resubmit immediately while device is attached; recover automatically on STALL/ERROR */
+    /* Resubmit immediately while device is attached; mark gone on NO_DEVICE, recover on STALL */
     if (d->active && !d->dev_gone && d->dev_hdl != NULL) {
-        if (xfer->status == USB_TRANSFER_STATUS_COMPLETED ||
-            xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
+        if (xfer->status == USB_TRANSFER_STATUS_NO_DEVICE) {
+            d->dev_gone = true;
+        } else if (xfer->status == USB_TRANSFER_STATUS_COMPLETED ||
+                   xfer->status == USB_TRANSFER_STATUS_TIMED_OUT) {
             if (usb_host_transfer_submit(xfer) != ESP_OK) {
                 d->need_ep_recover = true;
             }
-        } else {
+        } else if (xfer->status != USB_TRANSFER_STATUS_CANCELED) {
             ESP_LOGW(TAG, "USB-MIDI [%s] IN xfer status=%d — scheduling endpoint recovery",
                      d->product_name, (int)xfer->status);
             d->need_ep_recover = true;
@@ -268,7 +271,22 @@ static bool find_midi_streaming_endpoints(const usb_config_desc_t *cfg_desc,
 static void close_device_slot(usb_midi_dev_t *d)
 {
     if (!d) return;
-    ESP_LOGI(TAG, "USB-MIDI controller disconnected: '%s'", d->product_name);
+    ESP_LOGI(TAG, "USB-MIDI controller disconnected: '%s' (addr=%u)", d->product_name, d->dev_addr);
+    if (d->dev_addr > 0 && d->dev_addr < 32) {
+        s_non_midi_addr_mask &= ~(1UL << d->dev_addr);
+    }
+    if (d->dev_hdl) {
+        /* Halt & flush endpoints first so any in-flight URBs complete before interface release */
+        if (d->in_ep) {
+            usb_host_endpoint_halt(d->dev_hdl, d->in_ep);
+            usb_host_endpoint_flush(d->dev_hdl, d->in_ep);
+        }
+        if (d->out_ep) {
+            usb_host_endpoint_halt(d->dev_hdl, d->out_ep);
+            usb_host_endpoint_flush(d->dev_hdl, d->out_ep);
+        }
+        usb_host_client_handle_events(s_client_hdl, pdMS_TO_TICKS(15));
+    }
     if (d->in_xfer) {
         usb_host_transfer_free(d->in_xfer);
         d->in_xfer = NULL;
@@ -291,7 +309,10 @@ static void open_midi_device(uint8_t dev_addr)
     /* Avoid opening an already-bound address and find a free hub slot */
     int free_idx = -1;
     for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
-        if (s_devs[i].active && s_devs[i].dev_addr == dev_addr) return;
+        if (s_devs[i].active && s_devs[i].dev_addr == dev_addr) {
+            if (!s_devs[i].dev_gone) return;
+            close_device_slot(&s_devs[i]);
+        }
         if (!s_devs[i].active && free_idx < 0) free_idx = i;
     }
     if (free_idx < 0) {
@@ -301,8 +322,12 @@ static void open_midi_device(uint8_t dev_addr)
     }
 
     usb_device_handle_t dev = NULL;
-    if (usb_host_device_open(s_client_hdl, dev_addr, &dev) != ESP_OK) {
-        return;
+    esp_err_t err = usb_host_device_open(s_client_hdl, dev_addr, &dev);
+    if (err != ESP_OK) {
+        /* Brief retry for newly hot-plugged devices still finishing hub enumeration */
+        vTaskDelay(pdMS_TO_TICKS(40));
+        err = usb_host_device_open(s_client_hdl, dev_addr, &dev);
+        if (err != ESP_OK) return;
     }
 
     const usb_device_desc_t *dev_desc = NULL;
@@ -318,6 +343,9 @@ static void open_midi_device(uint8_t dev_addr)
     if (!find_midi_streaming_endpoints(cfg_desc, &iface, &ep, &mps, &out_ep, &out_mps)) {
         ESP_LOGD(TAG, "USB device addr=%u (VID=0x%04X PID=0x%04X) has no MIDIStreaming interface",
                  dev_addr, dev_desc->idVendor, dev_desc->idProduct);
+        if (dev_addr > 0 && dev_addr < 32) {
+            s_non_midi_addr_mask |= (1UL << dev_addr);
+        }
         usb_host_device_close(s_client_hdl, dev);
         return;
     }
@@ -437,13 +465,57 @@ static void usb_midi_client_task(void *arg)
         }
     }
 
+    uint32_t rescan_ticks = 0;
     while (1) {
         usb_host_client_handle_events(s_client_hdl, pdMS_TO_TICKS(4));
 
         while (s_pending_tail != s_pending_head) {
             uint8_t addr = s_pending_addrs[s_pending_tail];
             s_pending_tail = (uint8_t)((s_pending_tail + 1u) & 15u);
+            if (addr > 0 && addr < 32) s_non_midi_addr_mask &= ~(1UL << addr);
             open_midi_device(addr);
+        }
+
+        /* Periodic hot-plug reconciliation every ~400 ms (handles hub port swaps & missed NEW_DEV) */
+        if (++rescan_ticks >= 100U) {
+            rescan_ticks = 0;
+            uint8_t addrs[16] = {0};
+            int num_addrs = 0;
+            if (usb_host_device_addr_list_fill(16, addrs, &num_addrs) == ESP_OK) {
+                uint32_t present_mask = 0;
+                for (int k = 0; k < num_addrs; k++) {
+                    if (addrs[k] > 0 && addrs[k] < 32) {
+                        present_mask |= (1UL << addrs[k]);
+                    }
+                }
+                /* Clear cached non-MIDI bits for unplugged addresses so reused addresses are re-probed */
+                s_non_midi_addr_mask &= present_mask;
+
+                /* Detect any silently disconnected active MIDI device */
+                for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+                    if (s_devs[i].active && s_devs[i].dev_addr > 0 && s_devs[i].dev_addr < 32 &&
+                        !(present_mask & (1UL << s_devs[i].dev_addr))) {
+                        s_devs[i].dev_gone = true;
+                    }
+                }
+
+                /* Probe any newly enumerated device not yet bound or classified */
+                for (int k = 0; k < num_addrs; k++) {
+                    uint8_t a = addrs[k];
+                    if (a == 0 || a >= 32) continue;
+                    if (s_non_midi_addr_mask & (1UL << a)) continue;
+                    bool already = false;
+                    for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
+                        if (s_devs[i].active && s_devs[i].dev_addr == a && !s_devs[i].dev_gone) {
+                            already = true;
+                            break;
+                        }
+                    }
+                    if (!already) {
+                        open_midi_device(a);
+                    }
+                }
+            }
         }
 
         for (int i = 0; i < P4_USB_MIDI_MAX_DEVS; i++) {
