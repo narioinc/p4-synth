@@ -13,6 +13,9 @@
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
+#include "nvs.h"
+
+#define P4_HW_CAL_NVS_NS "p4_hw_cal"
 
 static const char *TAG = "p4_controls";
 
@@ -181,6 +184,35 @@ esp_err_t p4_controls_init(const char *synth_name, const char *layout_mode)
     return ESP_OK;
 }
 
+static uint8_t s_adc1_ch_mask = 0;
+
+static bool ensure_adc1_channel(int8_t adc_channel)
+{
+    if (adc_channel < 0 || adc_channel > 7) return false;
+    if (!s_adc1) {
+        adc_oneshot_unit_init_cfg_t init_cfg = {
+            .unit_id = ADC_UNIT_1,
+            .ulp_mode = ADC_ULP_MODE_DISABLE,
+        };
+        if (adc_oneshot_new_unit(&init_cfg, &s_adc1) != ESP_OK) {
+            s_adc1 = NULL;
+            return false;
+        }
+    }
+    uint8_t bit = (uint8_t)(1u << (unsigned)adc_channel);
+    if (!(s_adc1_ch_mask & bit)) {
+        adc_oneshot_chan_cfg_t ch_cfg = {
+            .atten = ADC_ATTEN_DB_12,
+            .bitwidth = ADC_BITWIDTH_DEFAULT,
+        };
+        if (adc_oneshot_config_channel(s_adc1, (adc_channel_t)adc_channel, &ch_cfg) != ESP_OK) {
+            return false;
+        }
+        s_adc1_ch_mask |= bit;
+    }
+    return true;
+}
+
 static void init_hw_pin(const p4_hw_binding_t *hw)
 {
     if (!hw || hw->type == P4_HW_NONE) return;
@@ -208,22 +240,7 @@ static void init_hw_pin(const p4_hw_binding_t *hw)
     } else if (hw->type == P4_HW_MCP23017_BTN || hw->type == P4_HW_MCP23017_ENC) {
         mcp23017_ensure_chip(hw->mux_addr ? hw->mux_addr : 0x20);
     } else if ((hw->type == P4_HW_ADC || hw->type == P4_HW_FSR_PAD) && hw->adc_channel >= 0) {
-        if (!s_adc1) {
-            adc_oneshot_unit_init_cfg_t init_cfg = {
-                .unit_id = ADC_UNIT_1,
-                .ulp_mode = ADC_ULP_MODE_DISABLE,
-            };
-            if (adc_oneshot_new_unit(&init_cfg, &s_adc1) != ESP_OK) {
-                s_adc1 = NULL;
-            }
-        }
-        if (s_adc1) {
-            adc_oneshot_chan_cfg_t ch_cfg = {
-                .atten = ADC_ATTEN_DB_12,
-                .bitwidth = ADC_BITWIDTH_DEFAULT,
-            };
-            adc_oneshot_config_channel(s_adc1, (adc_channel_t)hw->adc_channel, &ch_cfg);
-        }
+        ensure_adc1_channel(hw->adc_channel);
     }
 
     if (hw->led_gpio >= 0) {
@@ -256,6 +273,13 @@ esp_err_t p4_ctrl_register(const p4_ctrl_desc_t *desc)
         s_cc_lut[desc->midi_cc] = (s_cc_lut[desc->midi_cc] == -1) ? idx : -2;
     }
     init_hw_pin(&desc->hw);
+    if (slot->desc.hw.type == P4_HW_ADC && slot->desc.hw.adc_channel >= 0) {
+        uint16_t cal_min = 0, cal_max = 0;
+        if (p4_hw_cal_load_adc(slot->desc.hw.adc_channel, &cal_min, &cal_max)) {
+            slot->desc.hw.adc_min = cal_min;
+            slot->desc.hw.adc_max = cal_max;
+        }
+    }
     return ESP_OK;
 }
 
@@ -320,6 +344,107 @@ void p4_ctrl_set_adc_cal(uint16_t id, uint16_t adc_min, uint16_t adc_max)
     if (idx < 0) return;
     s_slots[idx].desc.hw.adc_min = adc_min;
     s_slots[idx].desc.hw.adc_max = adc_max;
+}
+
+bool p4_hw_cal_load_adc(int8_t adc_channel, uint16_t *out_min, uint16_t *out_max)
+{
+    if (adc_channel < 0 || adc_channel > 7) return false;
+    nvs_handle_t h;
+    if (nvs_open(P4_HW_CAL_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    char kmin[12], kmax[12];
+    snprintf(kmin, sizeof(kmin), "c%d_min", (int)adc_channel);
+    snprintf(kmax, sizeof(kmax), "c%d_max", (int)adc_channel);
+    uint16_t lo = 0, hi = 0;
+    esp_err_t e1 = nvs_get_u16(h, kmin, &lo);
+    esp_err_t e2 = nvs_get_u16(h, kmax, &hi);
+    nvs_close(h);
+    if (e1 != ESP_OK || e2 != ESP_OK || hi == lo || hi > 4095 || lo > 4095) {
+        return false;
+    }
+    if (out_min) *out_min = lo;
+    if (out_max) *out_max = hi;
+    return true;
+}
+
+esp_err_t p4_hw_cal_save_adc(int8_t adc_channel, uint16_t adc_min, uint16_t adc_max)
+{
+    if (adc_channel < 0 || adc_channel > 7 || adc_min == adc_max || adc_min > 4095 || adc_max > 4095) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(P4_HW_CAL_NVS_NS, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    char kmin[12], kmax[12];
+    snprintf(kmin, sizeof(kmin), "c%d_min", (int)adc_channel);
+    snprintf(kmax, sizeof(kmax), "c%d_max", (int)adc_channel);
+    err = nvs_set_u16(h, kmin, adc_min);
+    if (err == ESP_OK) err = nvs_set_u16(h, kmax, adc_max);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err == ESP_OK) {
+        for (size_t i = 0; i < s_count; i++) {
+            if (s_slots[i].desc.hw.type == P4_HW_ADC &&
+                s_slots[i].desc.hw.adc_channel == adc_channel) {
+                s_slots[i].desc.hw.adc_min = adc_min;
+                s_slots[i].desc.hw.adc_max = adc_max;
+            }
+        }
+        ESP_LOGI(TAG, "Saved ADC1_CH%d calibration to NVS: [%u, %u]",
+                 (int)adc_channel, (unsigned)adc_min, (unsigned)adc_max);
+    }
+    return err;
+}
+
+esp_err_t p4_hw_cal_clear_all(void)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(P4_HW_CAL_NVS_NS, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_erase_all(h);
+        if (err == ESP_OK) err = nvs_commit(h);
+        nvs_close(h);
+    }
+    for (size_t i = 0; i < s_count; i++) {
+        if (s_slots[i].desc.hw.type == P4_HW_ADC) {
+            s_slots[i].desc.hw.adc_min = 0;
+            s_slots[i].desc.hw.adc_max = 0;
+        }
+    }
+    return err;
+}
+
+int p4_hw_adc_read_raw(int8_t adc_channel, uint8_t samples)
+{
+    if (!ensure_adc1_channel(adc_channel)) return -1;
+    if (samples == 0) samples = 1;
+    int sum = 0;
+    int ok = 0;
+    for (uint8_t i = 0; i < samples; i++) {
+        int raw = 0;
+        if (adc_oneshot_read(s_adc1, (adc_channel_t)adc_channel, &raw) == ESP_OK) {
+            sum += raw;
+            ok++;
+        }
+    }
+    return (ok > 0) ? (sum / ok) : -1;
+}
+
+size_t p4_hw_adc_list_channels(int8_t *out_channels, size_t max_channels)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < s_count && n < max_channels; i++) {
+        if (s_slots[i].desc.hw.type == P4_HW_ADC && s_slots[i].desc.hw.adc_channel >= 0) {
+            int8_t ch = s_slots[i].desc.hw.adc_channel;
+            bool dup = false;
+            for (size_t j = 0; j < n; j++) {
+                if (out_channels[j] == ch) { dup = true; break; }
+            }
+            if (!dup) out_channels[n++] = ch;
+        }
+    }
+    return n;
 }
 
 void p4_ctrl_set_led(uint16_t id, uint8_t level)

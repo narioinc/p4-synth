@@ -4,8 +4,10 @@
 #include "p4synth/p4_audio.h"
 #include "p4synth/p4_ota.h"
 #include "p4synth/p4_sdcard.h"
+#include "p4synth/p4_controls.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -27,6 +29,31 @@ static size_t              s_sd_cnt = 0;
 
 static char  s_status_msg[56] = "DRAG SLIDERS OR TAP BUTTONS";
 static int   s_drag_slider = -1;
+
+/* Shared 2-step Fader / ADC Calibration Wizard state (persists to NVS "p4_hw_cal") */
+#define CAL_MAX_CH 4
+static bool   s_cal_mode     = false;
+static int8_t s_cal_ch[CAL_MAX_CH];
+static size_t s_cal_ch_cnt   = 0;
+static int    s_cal_zero[CAL_MAX_CH];
+static int    s_cal_full[CAL_MAX_CH];
+static bool   s_cal_has_zero = false;
+static bool   s_cal_has_full = false;
+
+static void cal_enter(void)
+{
+    s_cal_mode = true;
+    s_cal_has_zero = false;
+    s_cal_has_full = false;
+    s_cal_ch_cnt = p4_hw_adc_list_channels(s_cal_ch, CAL_MAX_CH);
+    if (s_cal_ch_cnt == 0) {
+        /* Fallback to P4-One default fader channels: GPIO 21 (CH5) & GPIO 22 (CH6) */
+        s_cal_ch[0] = 5;
+        s_cal_ch[1] = 6;
+        s_cal_ch_cnt = 2;
+    }
+    snprintf(s_status_msg, sizeof(s_status_msg), "STEP 1: SLIDE FADERS TO 0%%, TAP CAPTURE 0%%");
+}
 
 static void apply_hw_settings(void)
 {
@@ -72,6 +99,7 @@ void p4_settings_init(void)
 void p4_settings_open(void)
 {
     s_open = true;
+    s_cal_mode = false;
     s_drag_slider = -1;
     s_ota_cnt = p4_ota_list_slots(s_ota_slots, P4_OTA_MAX_SLOTS);
     s_sd_cnt  = p4_ota_sd_list(s_sd_fws, P4_OTA_SD_MAX_BINS);
@@ -82,6 +110,7 @@ void p4_settings_open(void)
 void p4_settings_close(void)
 {
     s_open = false;
+    s_cal_mode = false;
     s_drag_slider = -1;
 }
 
@@ -137,8 +166,73 @@ void p4_settings_draw(const p4_settings_theme_t *th)
     p4_gfx_text_trans(270, 16, "GLOBAL SYSTEM SETTINGS", th->text, 2);
     p4_gfx_text_trans(270, 42, s_status_msg, th->accent2, 1);
 
-    /* Close / Back Button */
-    draw_btn(1086, 12, 170, 42, "BACK TO SYNTH", 1, th->accent, th->text_on_accent, th->text);
+    /* Top Bar Right Buttons */
+    if (!s_cal_mode) {
+        draw_btn(890, 12, 180, 42, "CAL FADERS", 1, th->panel2, th->accent2, th->accent2);
+        draw_btn(1086, 12, 170, 42, "BACK TO SYNTH", 1, th->accent, th->text_on_accent, th->text);
+    } else {
+        draw_btn(1086, 12, 170, 42, "BACK TO SET", 1, th->accent, th->text_on_accent, th->text);
+    }
+
+    if (s_cal_mode) {
+        /* 2-Step Shared NVS Fader / ADC Calibration Wizard */
+        p4_gfx_text_trans(32, 86, "2-POINT FADER CALIBRATION (SAVED FOR ALL SYNTHS)", th->accent, 2);
+        for (size_t i = 0; i < s_cal_ch_cnt; i++) {
+            int y = 126 + (int)i * 136;
+            int8_t ch = s_cal_ch[i];
+            int gpio = 16 + (int)ch; /* ESP32-P4 ADC1_CH0..7 = GPIO 16..23 */
+            int raw = p4_hw_adc_read_raw(ch, 8);
+            uint16_t lo = 0, hi = 4095;
+            bool has_cal = p4_hw_cal_load_adc(ch, &lo, &hi);
+            float norm = 0.0f;
+            if (raw >= 0 && hi != lo) {
+                norm = (float)(raw - (int)lo) / (float)((int)hi - (int)lo);
+                if (norm < 0.0f) norm = 0.0f;
+                if (norm > 1.0f) norm = 1.0f;
+            }
+
+            p4_gfx_fill_round_rect(24, y, 764, 120, 6, th->panel);
+            p4_gfx_round_rect(24, y, 764, 120, 6, th->border);
+
+            char hdr[64], info[80];
+            snprintf(hdr, sizeof(hdr), "FADER %u  (GPIO %d / ADC1_CH%d)", (unsigned)(i + 1), gpio, (int)ch);
+            p4_gfx_text_trans(42, y + 14, hdr, th->text, 2);
+            snprintf(hdr, sizeof(hdr), "RAW:%4d  %3d%%", raw >= 0 ? raw : 0, (int)(norm * 100.0f));
+            p4_gfx_text_trans(580, y + 14, hdr, th->accent, 2);
+
+            /* Live calibrated bar */
+            int bx = 42, by = y + 48, bw = 728, bh = 30;
+            p4_gfx_fill_round_rect(bx, by, bw, bh, 4, th->panel2);
+            p4_gfx_round_rect(bx, by, bw, bh, 4, th->border);
+            int fw = (int)(norm * (float)(bw - 8));
+            if (fw > 2) p4_gfx_fill_round_rect(bx + 4, by + 4, fw, bh - 8, 3, th->accent2);
+
+            if (has_cal) {
+                snprintf(info, sizeof(info), "NVS CAL: [%u .. %u]   CAPTURED 0%%:%d  100%%:%d",
+                         (unsigned)lo, (unsigned)hi,
+                         s_cal_has_zero ? s_cal_zero[i] : -1,
+                         s_cal_has_full ? s_cal_full[i] : -1);
+            } else {
+                snprintf(info, sizeof(info), "NVS CAL: DEFAULT [0 .. 4095]   CAPTURED 0%%:%d  100%%:%d",
+                         s_cal_has_zero ? s_cal_zero[i] : -1,
+                         s_cal_has_full ? s_cal_full[i] : -1);
+            }
+            p4_gfx_text_trans(42, y + 90, info, th->muted, 1);
+        }
+
+        /* Right Column Wizard Actions */
+        draw_btn(820, 126, 436, 96, "1. CAPTURE 0% (BOTTOM)", 2,
+                 s_cal_has_zero ? th->panel2 : th->accent,
+                 s_cal_has_zero ? th->accent2 : th->text_on_accent, th->text);
+        draw_btn(820, 242, 436, 96, "2. CAPTURE 100% (TOP)", 2,
+                 s_cal_has_zero ? th->accent2 : th->panel2,
+                 s_cal_has_zero ? th->text_on_accent : th->muted, th->border);
+        draw_btn(820, 368, 436, 76, "RESET TO DEFAULT (0..4095)", 1,
+                 th->danger, p4_rgb565(255, 255, 255), th->text);
+        draw_btn(820, 588, 436, 86, "DONE / BACK TO SETTINGS", 2,
+                 th->panel2, th->text, th->accent);
+        return;
+    }
 
     /* Left Column (x = 24..776): 3 Giant Global Sliders + Live Telemetry Card */
     const char *sl_lbl[3] = { "SCREEN BRIGHTNESS", "MASTER VOLUME", "OUTPUT GAIN BOOST" };
@@ -293,8 +387,71 @@ bool p4_settings_handle_touch(const p4_touch_event_t *ev, const p4_settings_them
     }
 
     if (ev->type == P4_TOUCH_DOWN) {
-        /* Back to Synth button */
-        if (ty <= 66 && tx >= 1070) {
+        /* Fader Calibration Wizard touch handling */
+        if (s_cal_mode) {
+            if ((ty <= 66 && tx >= 1070) || (tx >= 820 && tx <= 1256 && ty >= 588 && ty <= 674)) {
+                s_cal_mode = false;
+                snprintf(s_status_msg, sizeof(s_status_msg), "GLOBAL SYSTEM SETTINGS");
+                return true;
+            }
+            if (tx >= 820 && tx <= 1256 && ty >= 126 && ty <= 222) {
+                for (size_t i = 0; i < s_cal_ch_cnt; i++) {
+                    s_cal_zero[i] = p4_hw_adc_read_raw(s_cal_ch[i], 16);
+                }
+                s_cal_has_zero = true;
+                s_cal_has_full = false;
+                snprintf(s_status_msg, sizeof(s_status_msg), "STEP 2: SLIDE FADERS TO 100%%, TAP CAPTURE 100%%");
+                return true;
+            }
+            if (tx >= 820 && tx <= 1256 && ty >= 242 && ty <= 338) {
+                if (!s_cal_has_zero) {
+                    snprintf(s_status_msg, sizeof(s_status_msg), "CAPTURE 0%% FIRST!");
+                    return true;
+                }
+                int saved = 0;
+                for (size_t i = 0; i < s_cal_ch_cnt; i++) {
+                    int full = p4_hw_adc_read_raw(s_cal_ch[i], 16);
+                    s_cal_full[i] = full;
+                    int zero = s_cal_zero[i];
+                    int span = full - zero;
+                    if (zero >= 0 && full >= 0 && abs(span) >= 400) {
+                        int pad = abs(span) / 200;
+                        if (pad < 8) pad = 8;
+                        int lo = (span > 0) ? (zero + pad) : (zero - pad);
+                        int hi = (span > 0) ? (full - pad) : (full + pad);
+                        if (lo < 0) lo = 0;
+                        if (lo > 4095) lo = 4095;
+                        if (hi < 0) hi = 0;
+                        if (hi > 4095) hi = 4095;
+                        if (p4_hw_cal_save_adc(s_cal_ch[i], (uint16_t)lo, (uint16_t)hi) == ESP_OK) {
+                            saved++;
+                        }
+                    }
+                }
+                s_cal_has_full = true;
+                if (saved > 0) {
+                    snprintf(s_status_msg, sizeof(s_status_msg), "CALIBRATED %d FADER(S) -> SAVED TO NVS!", saved);
+                } else {
+                    snprintf(s_status_msg, sizeof(s_status_msg), "SPAN TOO SMALL (<400) - CHECK WIRING!");
+                }
+                return true;
+            }
+            if (tx >= 820 && tx <= 1256 && ty >= 368 && ty <= 444) {
+                p4_hw_cal_clear_all();
+                s_cal_has_zero = false;
+                s_cal_has_full = false;
+                snprintf(s_status_msg, sizeof(s_status_msg), "FADER CALIBRATION RESET TO 0..4095");
+                return true;
+            }
+            return true;
+        }
+
+        /* Top bar: CAL FADERS & Back to Synth */
+        if (ty <= 66 && tx >= 890 && tx < 1074) {
+            cal_enter();
+            return true;
+        }
+        if (ty <= 66 && tx >= 1074) {
             p4_settings_close();
             return true;
         }

@@ -143,6 +143,34 @@ float p4_ctrl_get_value(uint16_t id);
 void p4_ctrl_set_adc_cal(uint16_t id, uint16_t adc_min, uint16_t adc_max);
 
 /**
+ * @brief Save calibrated 0%/100% raw ADC endpoints for an ADC1 channel to shared board NVS
+ *        ("p4_hw_cal") and immediately apply to all controls bound to that channel.
+ */
+esp_err_t p4_hw_cal_save_adc(int8_t adc_channel, uint16_t adc_min, uint16_t adc_max);
+
+/**
+ * @brief Load calibrated 0%/100% raw ADC endpoints for an ADC1 channel from shared board NVS.
+ * @return true if a valid calibration entry exists in NVS.
+ */
+bool p4_hw_cal_load_adc(int8_t adc_channel, uint16_t *out_min, uint16_t *out_max);
+
+/**
+ * @brief Clear all saved ADC calibrations from shared board NVS ("p4_hw_cal").
+ */
+esp_err_t p4_hw_cal_clear_all(void);
+
+/**
+ * @brief Read averaged raw 12-bit ADC value (0..4095) for an ADC1 channel (for calibration UIs).
+ * @return Raw ADC reading (0..4095), or -1 on error.
+ */
+int p4_hw_adc_read_raw(int8_t adc_channel, uint8_t samples);
+
+/**
+ * @brief List all unique ADC1 channels currently bound via P4_HW_ADC controls.
+ */
+size_t p4_hw_adc_list_channels(int8_t *out_channels, size_t max_channels);
+
+/**
  * @brief Set a control's LED brightness (0..255) — mirrors to physical LED GPIO AND Web UI!
  */
 void p4_ctrl_set_led(uint16_t id, uint8_t level);
