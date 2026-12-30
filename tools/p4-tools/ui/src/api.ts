@@ -75,6 +75,38 @@ export interface SerialLogLine {
   text: string;
 }
 
+export interface ReleaseAsset {
+  name: string;
+  size: number;
+  download_url: string;
+  installed_size: number | null;
+  status: 'new' | 'update' | 'up_to_date';
+}
+
+export interface SynthReleaseInfo {
+  tag: string;
+  name: string;
+  published_at: string;
+  body: string;
+  assets: ReleaseAsset[];
+}
+
+export interface WavPrepReport {
+  orig_sr: number;
+  orig_channels: number;
+  orig_bits: number;
+  orig_frames: number;
+  out_sr: number;
+  out_channels: number;
+  out_frames: number;
+  trimmed_frames: number;
+  peak_before: number;
+  peak_after: number;
+  duration_sec: number;
+  out_bytes: number;
+  preview_peaks: number[];
+}
+
 export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -233,4 +265,41 @@ export const api = {
         }),
   startMonitor: (port: string): Promise<void> => (isTauri ? call('start_monitor', { port }) : Promise.resolve()),
   stopMonitor: (): Promise<void> => (isTauri ? call('stop_monitor') : Promise.resolve()),
+  fetchSynthRelease: (host: string): Promise<SynthReleaseInfo> =>
+    isTauri
+      ? call('fetch_synth_release', { host })
+      : Promise.resolve({
+          tag: 'synths-v0.4.0',
+          name: 'P4-1 Synth Firmwares (synths-v0.4.0)',
+          published_at: new Date().toISOString(),
+          body: 'Preview mode — run inside Tauri desktop app for live GitHub Releases fetch.',
+          assets: [
+            { name: 'p4_guitarsynth.bin', size: 745648, download_url: '#', installed_size: null, status: 'new' },
+            { name: 'p4_prism.bin', size: 712400, download_url: '#', installed_size: 712400, status: 'up_to_date' },
+            { name: 'p4_drums.bin', size: 682100, download_url: '#', installed_size: 678000, status: 'update' },
+          ],
+        }),
+  installReleaseWifi: (host: string, assetName: string, downloadUrl: string, bootAfter: boolean): Promise<any> =>
+    isTauri
+      ? call('install_release_wifi', { host, assetName, downloadUrl, bootAfter })
+      : Promise.resolve({ filename: assetName, bytes: 745648, booted: bootAfter, response: '{"ok":true}' }),
+  prepWavPreview: (path: string, monoDownmix: boolean, trimSilence: boolean): Promise<WavPrepReport> =>
+    isTauri
+      ? call('prep_wav_preview', { path, monoDownmix, trimSilence })
+      : Promise.resolve({
+          orig_sr: 44100, orig_channels: 2, orig_bits: 16, orig_frames: 88200,
+          out_sr: 48000, out_channels: monoDownmix ? 1 : 2, out_frames: 92000,
+          trimmed_frames: 4000, peak_before: 0.42, peak_after: 0.95, duration_sec: 1.92,
+          out_bytes: 368044, preview_peaks: Array.from({ length: 128 }, (_, i) => Math.round(Math.sin(i * 0.25) * 95)),
+        }),
+  prepAndSaveWav: (inPath: string, outPath: string, monoDownmix: boolean, trimSilence: boolean): Promise<WavPrepReport> =>
+    isTauri
+      ? call('prep_and_save_wav', { inPath, outPath, monoDownmix, trimSilence })
+      : api.prepWavPreview(inPath, monoDownmix, trimSilence),
+  sendOscNote: (host: string, port: number, note: number, velocity: number): Promise<number> =>
+    isTauri ? call('send_osc_note', { host, port, note, velocity }) : Promise.resolve(20),
+  sendOscCtrl: (host: string, port: number, ctrlId: number, value: number): Promise<number> =>
+    isTauri ? call('send_osc_ctrl', { host, port, ctrlId, value }) : Promise.resolve(20),
+  sendOscRaw: (host: string, port: number, address: string, value: number): Promise<number> =>
+    isTauri ? call('send_osc_raw', { host, port, address, value }) : Promise.resolve(20),
 };

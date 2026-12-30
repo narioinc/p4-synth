@@ -7,6 +7,8 @@
 #include "p4synth/p4_ringbuf.h"
 #include "p4synth/p4_fx.h"
 #include "p4synth/p4_pitch.h"
+#include "p4synth/p4_pitch_detect.h"
+#include "p4synth/p4_physical.h"
 #include "p4synth/p4_tuning.h"
 
 static int g_pass = 0, g_fail = 0;
@@ -226,6 +228,59 @@ static void test_fx_and_pitch_optimizations(void)
     CHECK(p_energy > 2.0f, "pitch shifter +12st produces strong pitched output");
 }
 
+static void test_pitch_detect_and_physical(void)
+{
+    /* 1. YIN Pitch Tracker accuracy across A2 (110 Hz), A3 (220 Hz), A4 (440 Hz) + silence */
+    static p4_pitch_detect_t pd;
+    p4_pitch_detect_init(&pd, 48000.0f);
+
+    const float test_hz[3] = { 110.0f, 220.0f, 440.0f };
+    const uint8_t test_midi[3] = { 45, 57, 69 };
+    float blk[128];
+
+    for (int t = 0; t < 3; t++) {
+        p4_pitch_detect_reset(&pd);
+        for (int b = 0; b < 24; b++) {
+            for (int i = 0; i < 128; i++) {
+                float sec = (float)(b * 128 + i) / 48000.0f;
+                blk[i] = 0.5f * sinf(2.0f * 3.14159265f * test_hz[t] * sec);
+            }
+            p4_pitch_detect_push(&pd, blk, 128);
+        }
+        p4_pitch_result_t r;
+        p4_pitch_detect_get(&pd, &r);
+        CHECK(r.voiced && r.confidence > 0.85f, "YIN detects clean sine as voiced with high confidence");
+        CHECK(fabsf(r.freq_hz - test_hz[t]) < 1.5f, "YIN frequency accuracy < 1.5 Hz");
+        CHECK(r.midi_note == test_midi[t], "YIN maps exact MIDI note");
+    }
+
+    /* Silence must gate unvoiced */
+    memset(blk, 0, sizeof(blk));
+    for (int b = 0; b < 24; b++) p4_pitch_detect_push(&pd, blk, 128);
+    p4_pitch_result_t rs;
+    p4_pitch_detect_get(&pd, &rs);
+    CHECK(!rs.voiced, "YIN gates silence as unvoiced");
+
+    /* 2. Physical Modeling Waveguides: Bowed String, Flute, Brass */
+    const p4_phys_model_t models[3] = { P4_PHYS_BOWED_STRING, P4_PHYS_FLUTE, P4_PHYS_BRASS };
+    for (int m = 0; m < 3; m++) {
+        static p4_physical_voice_t v;
+        p4_physical_init(&v, 48000.0f, models[m]);
+        p4_physical_note_on(&v, 220.0f, 0.85f);
+        float energy = 0.0f;
+        for (int b = 0; b < 40; b++) {
+            memset(blk, 0, sizeof(blk));
+            p4_physical_render_add(&v, blk, 128);
+            for (int i = 0; i < 128; i++) {
+                CHECK(isfinite(blk[i]) && fabsf(blk[i]) <= 3.0f, "physical waveguide sample finite & bounded");
+                if (b >= 10) energy += blk[i] * blk[i];
+            }
+        }
+        CHECK(energy > 0.05f, "physical waveguide sustains audible acoustic oscillation");
+        p4_physical_note_off(&v);
+    }
+}
+
 int main(void)
 {
     test_fastmath();
@@ -234,6 +289,7 @@ int main(void)
     test_filters_and_reverb();
     test_tuning();
     test_fx_and_pitch_optimizations();
+    test_pitch_detect_and_physical();
     printf("test_dsp_core: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

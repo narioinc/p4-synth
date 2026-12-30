@@ -57,6 +57,7 @@ typedef struct {
     uint8_t volume_pct;           /*!< Initial headphone volume 0..100 */
     bool enable_speaker_pa;       /*!< false = 3.5mm headphone jack only */
     bool enable_audio_in;         /*!< true = enable full-duplex ES8311 ADC I2S RX (GPIO11) */
+    uint8_t mic_gain_db;          /*!< ES8311 analog MIC/Line-In PGA gain [0..42 dB] (0 = 18 dB default) */
     p4_audio_render_cb_t render_cb;
     void *user_ctx;
 } p4_audio_config_t;
@@ -108,6 +109,16 @@ void p4_audio_render_sliced(
  * @brief Snapshot latest real-time DSP telemetry (safe from Core 0).
  */
 void p4_audio_get_stats(p4_audio_stats_t *out);
+
+/** @brief Set ES8311 analog input PGA gain [0..42 dB in 6 dB steps] and digital ADC volume [0..100%]. */
+esp_err_t p4_audio_set_input_gain(uint8_t mic_gain_db, uint8_t adc_vol_pct);
+
+/**
+ * @brief Copy the current block's live ES8311 Line-In / Mic stereo float32 audio [-1..+1]
+ *        (Core 1 render_cb only; zero-fills if enable_audio_in == false).
+ * @return Number of frames copied (0 if audio input is disabled).
+ */
+size_t p4_audio_read_in(float *left, float *right, size_t num_frames);
 
 /**
  * @brief Access the current block's live ES8311 Line-In / Mic input buffers (Core 1 render_cb only).

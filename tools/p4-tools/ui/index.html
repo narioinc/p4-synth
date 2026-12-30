@@ -22,6 +22,9 @@
         <button class="nav-btn" data-view="backup"><span class="ico">💾</span>Backup &amp; Restore</button>
         <button class="nav-btn" data-view="storage"><span class="ico">▦</span>Storage &amp; Partitions</button>
         <button class="nav-btn" data-view="sdcard"><span class="ico">▣</span>microSD Card</button>
+        <button class="nav-btn" data-view="releases"><span class="ico">⬇</span>Synth Updater</button>
+        <button class="nav-btn" data-view="studio"><span class="ico">♫</span>Sample &amp; Patch Lab</button>
+        <button class="nav-btn" data-view="bridge"><span class="ico">◎</span>HW Bench &amp; OSC</button>
         <button class="nav-btn" data-view="monitor"><span class="ico">⌘</span>Serial Monitor</button>
       </nav>
 
@@ -205,11 +208,111 @@
               <button id="sd-root-btn" class="btn-xs">Root /</button>
               <button id="sd-fw-btn" class="btn-xs">/firmwares</button>
               <button id="sd-samples-btn" class="btn-xs">/samples</button>
+              <button id="sd-rec-btn" class="btn-xs">/recordings</button>
+              <button id="sd-proj-btn" class="btn-xs">/projects</button>
               <button id="sd-refresh-btn" class="btn-xs">Refresh</button>
             </div>
           </div>
           <div id="sd-capacity-bar" class="cap-box"></div>
           <div id="sd-entries" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 6: 1-CLICK GITHUB RELEASE UPDATER -->
+      <section class="view" id="view-releases">
+        <div class="card">
+          <div class="card-hdr">
+            <span>GitHub Release Synth Updater (Over Wi-Fi)</span>
+            <div class="btn-row">
+              <input id="rel-host" type="text" class="mon-filter" value="p4-synth.local" placeholder="p4-synth.local" />
+              <button id="btn-rel-fetch" class="btn-primary">Check Latest Release</button>
+            </div>
+          </div>
+          <div id="rel-meta" class="muted" style="margin-bottom:0.75rem">Click "Check Latest Release" to fetch the latest <code>synths-v*</code> release and compare against your synth's microSD card.</div>
+          <div id="rel-table" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <!-- VIEW 7: SAMPLE & PATCH LAB -->
+      <section class="view" id="view-studio">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-hdr"><span>WAV Sample Preprocessor (48 kHz Hermite + Trim + Norm)</span><span class="pill pill-info">Zero-Click</span></div>
+            <div class="form-grid">
+              <label>Input Audio (.wav — 16/24-bit PCM or 32-bit Float)
+                <div class="file-row">
+                  <input id="wav-in-path" type="text" placeholder="/path/to/sample.wav" />
+                  <button id="btn-wav-browse" class="btn-sec">Browse…</button>
+                </div>
+              </label>
+              <div class="btn-row" style="margin-top:0.4rem">
+                <label style="display:flex;align-items:center;gap:0.4rem"><input id="wav-opt-mono" type="checkbox" /> Mono Downmix</label>
+                <label style="display:flex;align-items:center;gap:0.4rem"><input id="wav-opt-trim" type="checkbox" checked /> Auto-Trim Silence</label>
+              </div>
+            </div>
+            <div class="btn-row" style="margin-top:0.75rem">
+              <button id="btn-wav-preview" class="btn-sec">Analyze &amp; Preview</button>
+              <button id="btn-wav-save" class="btn-primary">Export 48 kHz WAV…</button>
+            </div>
+            <canvas id="wav-canvas" width="520" height="120" style="width:100%;height:120px;margin-top:0.8rem;background:#0a0e16;border-radius:6px;border:1px solid #233044"></canvas>
+            <div id="wav-report" class="kv-list" style="margin-top:0.6rem"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr"><span>Recordings &amp; Patch Librarian</span><span class="muted">/sdcard/recordings &amp; /projects</span></div>
+            <p class="desc">Browse recorded 48 kHz stereo stems (<code>take_*.wav</code>) and portable JSON presets (<code>.p4patch</code> / <code>.p4proj</code> including <strong>P4-STRATA</strong> user rigs).</p>
+            <div class="btn-row">
+              <button id="btn-lib-rec" class="btn-sec">Open /recordings</button>
+              <button id="btn-lib-proj" class="btn-sec">Open /projects</button>
+              <button id="btn-lib-samples" class="btn-sec">Open /samples</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW 8: HARDWARE TEST BENCH & WIRELESS OSC BRIDGE -->
+      <section class="view" id="view-bridge">
+        <div class="two-col">
+          <div class="card">
+            <div class="card-hdr">
+              <span>Live Hardware &amp; DSP Telemetry Bench</span>
+              <div class="btn-row">
+                <button id="btn-bench-toggle" class="btn-primary">Start 1 Hz Poll</button>
+              </div>
+            </div>
+            <canvas id="bench-canvas" width="520" height="130" style="width:100%;height:130px;background:#0a0e16;border-radius:6px;border:1px solid #233044;margin-bottom:0.75rem"></canvas>
+            <div id="bench-stats" class="kv-list"><div class="muted">Start polling to chart live Core 1 DSP %, xruns, SRAM, PSRAM, and peripheral status.</div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr"><span>Wireless DAW MIDI / OSC Bridge (UDP)</span><span class="pill pill-ok">OSC 1.0</span></div>
+            <div class="form-grid">
+              <label>Synth Host &amp; UDP Port
+                <div class="file-row">
+                  <input id="osc-host" type="text" value="p4-synth.local" />
+                  <input id="osc-port" type="number" value="9000" style="max-width:96px" />
+                </div>
+              </label>
+              <label>Control ID &amp; Normalized Value (<code>/p4/ctrl/&lt;id&gt;</code>)
+                <div class="file-row">
+                  <input id="osc-ctrl-id" type="number" value="0" style="max-width:86px" />
+                  <input id="osc-ctrl-val" type="range" min="0" max="1" step="0.01" value="0.5" style="flex:1" />
+                  <span id="osc-ctrl-readout" class="mono">0.50</span>
+                </div>
+              </label>
+              <label>Custom OSC Address &amp; Float
+                <div class="file-row">
+                  <input id="osc-addr" type="text" value="/p4/bpm" />
+                  <input id="osc-val" type="number" step="0.1" value="120" style="max-width:96px" />
+                  <button id="btn-osc-send" class="btn-sec">Send</button>
+                </div>
+              </label>
+            </div>
+            <div style="margin-top:0.85rem">
+              <div class="muted" style="margin-bottom:0.4rem">Quick Wireless Note Pads (<code>/p4/note/&lt;n&gt;</code>)</div>
+              <div id="osc-pads" class="btn-row" style="flex-wrap:wrap;gap:0.4rem"></div>
+            </div>
+          </div>
         </div>
       </section>
 

@@ -18,6 +18,8 @@ idf_component_register(
         "dsp/p4_tuning.c"
         "dsp/p4_convolver.c"
         "dsp/p4_pitch.c"
+        "dsp/p4_pitch_detect.c"
+        "dsp/p4_physical.c"
         "dsp/p4_graph.c"
         "dsp/p4_modular.c"
         "dsp/p4_granular.c"

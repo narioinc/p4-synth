@@ -88,6 +88,12 @@ void gsynth_process_block(const float *in_l, const float *in_r,
 /** @brief Snapshot live meters and oscilloscope waveforms for the 7" UI (Core 0). */
 void gsynth_get_telemetry(gsynth_telemetry_t *out);
 
+/** @brief Save full P4-STRATA rig (engine, knobs, SPACE, drums) to /sdcard/projects/strata_rig_<1..8>.p4patch (Core 0). */
+bool gsynth_preset_save(uint8_t slot);
+
+/** @brief Load full P4-STRATA rig from /sdcard/projects/strata_rig_<1..8>.p4patch (Core 0). */
+bool gsynth_preset_load(uint8_t slot);
+
 #ifdef __cplusplus
 }
 #endif

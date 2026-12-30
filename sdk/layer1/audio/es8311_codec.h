@@ -23,10 +23,13 @@ typedef struct {
     uint32_t sample_rate;
     uint8_t volume_pct;
     bool enable_speaker_pa;
+    bool enable_adc;
+    uint8_t mic_gain_db; /* 0..42 dB in 6 dB steps (default 18 dB when enable_adc=true) */
 } p4_es8311_config_t;
 
 esp_err_t p4_es8311_init(const p4_es8311_config_t *cfg);
 esp_err_t p4_es8311_set_volume(uint8_t volume_pct);
+esp_err_t p4_es8311_set_adc_gain(uint8_t mic_gain_db, uint8_t digital_vol_pct);
 esp_err_t p4_es8311_set_mute(bool mute);
 esp_err_t p4_es8311_set_speaker_pa(bool enable);
 

@@ -1,5 +1,5 @@
 use clap::{Parser, Subcommand};
-use p4_tools_core::{chip, detect, diag, flasher, monitor};
+use p4_tools_core::{chip, detect, diag, flasher, monitor, osc_bridge, releases, wav_prep};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -47,6 +47,49 @@ enum Cmd {
     },
     /// Stream live 115200-baud serial console logs with crash highlighting
     Monitor { port: String },
+    /// Fetch latest GitHub synths-v* release and compare against installed Wi-Fi synth firmwares
+    Releases {
+        #[arg(long, default_value = "p4-synth.local")]
+        host: String,
+    },
+    /// Download a synth firmware from the latest GitHub release and upload to microSD over Wi-Fi
+    UpdateSynth {
+        asset: String,
+        #[arg(long, default_value = "p4-synth.local")]
+        host: String,
+        #[arg(long)]
+        boot: bool,
+    },
+    /// Preprocess a WAV sample for P4-1 Synth (48 kHz Hermite resample, DC removal, trim & normalize)
+    PrepWav {
+        input: PathBuf,
+        output: PathBuf,
+        #[arg(long, default_value_t = 48_000)]
+        sr: u32,
+        #[arg(long)]
+        mono: bool,
+        #[arg(long)]
+        no_trim: bool,
+    },
+    /// Send a wireless OSC MIDI note (/p4/note/<n>) over Wi-Fi UDP
+    OscNote {
+        note: u8,
+        #[arg(default_value_t = 0.85)]
+        vel: f32,
+        #[arg(long, default_value = "p4-synth.local")]
+        host: String,
+        #[arg(long, default_value_t = 9000)]
+        port: u16,
+    },
+    /// Send a wireless OSC control value (/p4/ctrl/<id>) over Wi-Fi UDP
+    OscCtrl {
+        ctrl_id: u16,
+        value: f32,
+        #[arg(long, default_value = "p4-synth.local")]
+        host: String,
+        #[arg(long, default_value_t = 9000)]
+        port: u16,
+    },
 }
 
 fn main() {
@@ -91,6 +134,42 @@ fn main() {
             let stop = Arc::new(AtomicBool::new(false));
             monitor::run_serial_monitor(&port, stop, |line| {
                 println!("[{:5}] {}", line.level, line.text);
+            })
+        }
+        Cmd::Releases { host } => releases::fetch_latest_synth_release(Some(&host)).map(|r| {
+            println!("{}", serde_json::to_string_pretty(&r).unwrap());
+        }),
+        Cmd::UpdateSynth { asset, host, boot } => {
+            let rel = releases::fetch_latest_synth_release(None);
+            rel.and_then(|r| {
+                let target = r
+                    .assets
+                    .into_iter()
+                    .find(|a| a.name == asset || a.name.trim_end_matches(".bin") == asset)
+                    .ok_or_else(|| format!("Asset '{asset}' not found in release {}", r.tag))?;
+                releases::install_release_asset_wifi(&host, &target.name, &target.download_url, boot)
+            })
+            .map(|res| println!("{}", serde_json::to_string_pretty(&res).unwrap()))
+        }
+        Cmd::PrepWav { input, output, sr, mono, no_trim } => {
+            let opts = wav_prep::WavPrepOptions {
+                target_sr: sr,
+                mono_downmix: mono,
+                trim_silence: !no_trim,
+                ..Default::default()
+            };
+            wav_prep::preprocess_wav_file(&input, &output, &opts).map(|rep| {
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            })
+        }
+        Cmd::OscNote { note, vel, host, port } => {
+            osc_bridge::send_osc_note(&host, port, note, vel).map(|n| {
+                println!("Sent OSC /p4/note/{note} = {vel:.2} ({n} B -> {host}:{port})");
+            })
+        }
+        Cmd::OscCtrl { ctrl_id, value, host, port } => {
+            osc_bridge::send_osc_ctrl(&host, port, ctrl_id, value).map(|n| {
+                println!("Sent OSC /p4/ctrl/{ctrl_id} = {value:.3} ({n} B -> {host}:{port})");
             })
         }
     };

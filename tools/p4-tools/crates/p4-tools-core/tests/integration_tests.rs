@@ -72,3 +72,47 @@ fn inspect_firmware_binary_handles_c6_and_invalid_inputs() {
     assert!(!bad.valid);
     assert_eq!(bad.chip, TargetChip::Esp32C6);
 }
+
+#[test]
+fn wav_prep_resamples_trims_and_normalizes_cleanly() {
+    use p4_tools_core::wav_prep::{encode_wav_16, preprocess_wav_bytes, validate_sf2_bytes, WavPrepOptions};
+
+    // Synthesize a 44.1 kHz quiet sine with leading/trailing silence + DC offset
+    let mut pcm = vec![0.0f32; 4410];
+    for i in 441..3969 {
+        let t = (i as f32) / 44100.0;
+        pcm[i] = 0.05 + 0.20 * (2.0 * std::f32::consts::PI * 440.0 * t).sin();
+    }
+    let raw_wav = encode_wav_16(44_100, &[pcm]);
+    let opts = WavPrepOptions::default();
+    let (out_wav, rep) = preprocess_wav_bytes(&raw_wav, &opts).expect("preprocess_wav_bytes failed");
+
+    assert_eq!(rep.orig_sr, 44_100);
+    assert_eq!(rep.out_sr, 48_000);
+    assert!(rep.trimmed_frames >= 800, "expected leading/trailing silence trimmed");
+    assert!(rep.peak_after > 0.90 && rep.peak_after <= 0.96);
+    assert_eq!(rep.preview_peaks.len(), 128);
+    assert!(out_wav.len() > 44 && &out_wav[0..4] == b"RIFF" && &out_wav[8..12] == b"WAVE");
+
+    // SF2 header validation
+    assert!(validate_sf2_bytes(b"RIFF\x00\x00\x00\x00sfbk").is_ok());
+    assert!(validate_sf2_bytes(b"RIFF\x00\x00\x00\x00WAVE").is_err());
+}
+
+#[test]
+fn osc_bridge_encodes_4byte_aligned_osc_packets() {
+    use p4_tools_core::osc_bridge::{encode_osc_float, encode_osc_int};
+
+    let pf = encode_osc_float("/p4/note/60", 0.75);
+    assert_eq!(pf.len() % 4, 0);
+    assert!(pf.starts_with(b"/p4/note/60\0"));
+    assert_eq!(&pf[pf.len() - 8..pf.len() - 4], b",f\0\0");
+    let v = f32::from_be_bytes(pf[pf.len() - 4..].try_into().unwrap());
+    assert!((v - 0.75).abs() < 1e-6);
+
+    let pi = encode_osc_int("/p4/bpm", 128);
+    assert_eq!(pi.len() % 4, 0);
+    assert_eq!(&pi[pi.len() - 8..pi.len() - 4], b",i\0\0");
+    let iv = i32::from_be_bytes(pi[pi.len() - 4..].try_into().unwrap());
+    assert_eq!(iv, 128);
+}

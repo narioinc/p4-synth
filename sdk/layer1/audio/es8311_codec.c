@@ -91,6 +91,22 @@ esp_err_t p4_es8311_set_volume(uint8_t volume_pct)
     return es8311_write(ES8311_REG_DAC32, reg_val);
 }
 
+esp_err_t p4_es8311_set_adc_gain(uint8_t mic_gain_db, uint8_t digital_vol_pct)
+{
+    if (!s_i2c_dev) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (mic_gain_db > 42) mic_gain_db = 42;
+    if (digital_vol_pct > 100) digital_vol_pct = 100;
+    uint8_t pga_step = (uint8_t)(mic_gain_db / 6U); /* 0..7 => 0..42 dB */
+    esp_err_t err = es8311_write(ES8311_REG_SYSTEM14, (uint8_t)(0x10U | (pga_step & 0x07U)));
+    if (err != ESP_OK) return err;
+    uint8_t adc_vol = (digital_vol_pct == 0)
+        ? 0x00
+        : (uint8_t)(0x7F + ((uint32_t)digital_vol_pct * (0xBF - 0x7F)) / 100U);
+    return es8311_write(ES8311_REG_ADC17, adc_vol);
+}
+
 esp_err_t p4_es8311_set_mute(bool mute)
 {
     if (!s_i2c_dev) {
@@ -180,12 +196,23 @@ esp_err_t p4_es8311_init(const p4_es8311_config_t *cfg)
     ESP_ERROR_CHECK(es8311_write(ES8311_REG_SDPIN, 0x10));
     ESP_ERROR_CHECK(es8311_write(ES8311_REG_SDPOUT, 0x10));
 
-    /* Power up DAC & headphone driver ONLY; power down unused ADC/MIC PGA to eliminate mic noise floor! */
+    /* Power up DAC & headphone driver; optionally power up ES8311 ADC + MIC/Line-In PGA */
     ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM0D, 0x01)); /* Power up analog / VREF */
-    ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM0E, 0x62)); /* Power DOWN ADC & PGA (bits 6,5 = 1), keep DAC bias on */
-    ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM12, 0x00)); /* Enable DAC */
-    ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM13, 0x10)); /* Enable HP output drive */
-    ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM14, 0x00)); /* Mute/min MIC PGA gain (0 dB, unused) */
+    if (cfg->enable_adc) {
+        uint8_t gain_db = cfg->mic_gain_db ? cfg->mic_gain_db : 18;
+        if (gain_db > 42) gain_db = 42;
+        uint8_t pga_step = (uint8_t)(gain_db / 6U);
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM0E, 0x02)); /* Power UP ADC & PGA + DAC bias */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM12, 0x00)); /* Enable DAC */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM13, 0x10)); /* Enable HP output drive */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM14, (uint8_t)(0x10U | (pga_step & 0x07U))));
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_ADC17, 0xBF));    /* 0 dB ADC digital volume */
+    } else {
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM0E, 0x62)); /* Power DOWN ADC & PGA (bits 6,5 = 1) */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM12, 0x00)); /* Enable DAC */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM13, 0x10)); /* Enable HP output drive */
+        ESP_ERROR_CHECK(es8311_write(ES8311_REG_SYSTEM14, 0x00)); /* Mute/min MIC PGA gain */
+    }
     ESP_ERROR_CHECK(es8311_write(ES8311_REG_DAC37, 0x48));    /* Enable smooth DAC soft-ramp (no pops) */
     ESP_ERROR_CHECK(es8311_write(ES8311_REG_GP45, 0x00));
 

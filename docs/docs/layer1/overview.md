@@ -19,6 +19,8 @@ Use the dedicated **Layer 1 SDK** sidebar on the left to inspect every module's 
 | `p4synth/p4synth.h` | Core Runtime | Board pinout constants, `p4synth_config_t`, SDK initialization |
 | `p4synth/p4_audio.h` | Real-Time Audio | Core 1 I2S DMA engine, ES8311 codec, NS4150B speaker PA, stats |
 | `p4synth/p4_usb_audio_host.h` | USB Audio Host | Native HS UAC 1.0/2.0 dry guitar/instrument capture + PI Hermite ASRC |
+| `p4synth/p4_pitch_detect.h` | Pitch Tracking | Real-time 2×-decimated YIN fundamental pitch & MIDI note tracker (`75..1500 Hz`) |
+| `p4synth/p4_physical.h` | Physical Modeling | Zero-alloc waveguide Bowed String, Blown Flute & Brass Bore engines |
 | `p4synth/p4_ringbuf.h` | Cross-Core IPC | Lock-free SPSC `p4_event_t` queue (Core 0 → Core 1) |
 | `p4synth/p4_dsp.h` | DSP & Poly Synth | ESP-DSP PIE 128-bit SIMD PolyBLEP synth, biquad, PSRAM delay |
 | `p4synth/p4_controls.h` | Control Surface | Unified physical hardware + Web UI widgets + LED feedback |

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use p4_tools_core::{chip, detect, diag, flasher, monitor, nvs};
+use p4_tools_core::{chip, detect, diag, flasher, monitor, nvs, osc_bridge, releases, wav_prep};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -116,6 +116,64 @@ fn stop_monitor(state: State<'_, MonitorState>) {
     }
 }
 
+#[tauri::command]
+fn fetch_synth_release(host: String) -> Result<releases::SynthReleaseInfo, String> {
+    let h = if host.trim().is_empty() { None } else { Some(host.as_str()) };
+    releases::fetch_latest_synth_release(h)
+}
+
+#[tauri::command]
+fn install_release_wifi(
+    host: String,
+    asset_name: String,
+    download_url: String,
+    boot_after: bool,
+) -> Result<releases::WifiUploadResult, String> {
+    releases::install_release_asset_wifi(&host, &asset_name, &download_url, boot_after)
+}
+
+#[tauri::command]
+fn prep_wav_preview(path: String, mono_downmix: bool, trim_silence: bool) -> Result<wav_prep::WavPrepReport, String> {
+    let raw = std::fs::read(&path).map_err(|e| format!("Cannot read {path}: {e}"))?;
+    let opts = wav_prep::WavPrepOptions {
+        mono_downmix,
+        trim_silence,
+        ..Default::default()
+    };
+    let (_, report) = wav_prep::preprocess_wav_bytes(&raw, &opts)?;
+    Ok(report)
+}
+
+#[tauri::command]
+fn prep_and_save_wav(
+    in_path: String,
+    out_path: String,
+    mono_downmix: bool,
+    trim_silence: bool,
+) -> Result<wav_prep::WavPrepReport, String> {
+    let opts = wav_prep::WavPrepOptions {
+        mono_downmix,
+        trim_silence,
+        ..Default::default()
+    };
+    wav_prep::preprocess_wav_file(&PathBuf::from(&in_path), &PathBuf::from(&out_path), &opts)
+}
+
+#[tauri::command]
+fn send_osc_note(host: String, port: u16, note: u8, velocity: f32) -> Result<usize, String> {
+    osc_bridge::send_osc_note(&host, port, note, velocity)
+}
+
+#[tauri::command]
+fn send_osc_ctrl(host: String, port: u16, ctrl_id: u16, value: f32) -> Result<usize, String> {
+    osc_bridge::send_osc_ctrl(&host, port, ctrl_id, value)
+}
+
+#[tauri::command]
+fn send_osc_raw(host: String, port: u16, address: String, value: f32) -> Result<usize, String> {
+    osc_bridge::send_osc_float(&host, port, &address, value)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -137,6 +195,13 @@ fn main() {
             backup_firmware,
             start_monitor,
             stop_monitor,
+            fetch_synth_release,
+            install_release_wifi,
+            prep_wav_preview,
+            prep_and_save_wav,
+            send_osc_note,
+            send_osc_ctrl,
+            send_osc_raw,
         ])
         .run(tauri::generate_context!())
         .expect("error while running p4-tools");

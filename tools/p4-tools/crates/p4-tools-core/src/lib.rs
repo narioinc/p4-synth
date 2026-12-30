@@ -4,3 +4,6 @@ pub mod diag;
 pub mod flasher;
 pub mod monitor;
 pub mod nvs;
+pub mod osc_bridge;
+pub mod releases;
+pub mod wav_prep;

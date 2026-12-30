@@ -36,6 +36,8 @@ def main():
             str(ROOT / "sdk/layer1/dsp/p4_fastmath.c"),
             str(ROOT / "sdk/layer1/dsp/p4_fx.c"),
             str(ROOT / "sdk/layer1/dsp/p4_pitch.c"),
+            str(ROOT / "sdk/layer1/dsp/p4_pitch_detect.c"),
+            str(ROOT / "sdk/layer1/dsp/p4_physical.c"),
             str(ROOT / "sdk/layer1/dsp/p4_tuning.c"),
             "-lm", "-o", str(bin_dsp),
         ], label="Compile Layer 1 DSP Core Tests")

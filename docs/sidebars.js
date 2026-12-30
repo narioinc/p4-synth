@@ -125,6 +125,7 @@ const sidebars = {
         'layer1/sample-slicer-stretch-edit',
         'layer1/wavetable-engine-and-ui',
         'layer1/usb-audio-guitar',
+        'layer1/pitch-detect-and-physical',
       ],
     },
     {

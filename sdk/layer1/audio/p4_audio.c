@@ -210,6 +210,8 @@ esp_err_t p4_audio_init(const p4_audio_config_t *config)
         .sample_rate = s_cfg.sample_rate,
         .volume_pct = s_cfg.volume_pct,
         .enable_speaker_pa = s_cfg.enable_speaker_pa,
+        .enable_adc = s_cfg.enable_audio_in,
+        .mic_gain_db = s_cfg.mic_gain_db,
     };
     ESP_ERROR_CHECK(p4_es8311_init(&codec_cfg));
 
@@ -326,6 +328,29 @@ void p4_audio_get_stats(p4_audio_stats_t *out)
     if (out) {
         *out = s_stats;
     }
+}
+
+esp_err_t p4_audio_set_input_gain(uint8_t mic_gain_db, uint8_t adc_vol_pct)
+{
+    return p4_es8311_set_adc_gain(mic_gain_db, adc_vol_pct);
+}
+
+size_t IRAM_ATTR p4_audio_read_in(float *left, float *right, size_t num_frames)
+{
+    if (!left || !right || num_frames == 0) return 0;
+    size_t n = (num_frames > s_cfg.block_frames) ? s_cfg.block_frames : num_frames;
+    if (!s_rx_chan) {
+        memset(left, 0, num_frames * sizeof(float));
+        memset(right, 0, num_frames * sizeof(float));
+        return 0;
+    }
+    memcpy(left, s_in_left, n * sizeof(float));
+    memcpy(right, s_in_right, n * sizeof(float));
+    if (n < num_frames) {
+        memset(left + n, 0, (num_frames - n) * sizeof(float));
+        memset(right + n, 0, (num_frames - n) * sizeof(float));
+    }
+    return n;
 }
 
 const float *p4_audio_in_left(void)  { return s_in_left; }

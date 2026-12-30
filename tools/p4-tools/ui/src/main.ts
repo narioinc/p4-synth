@@ -9,6 +9,9 @@ const VIEW_META: Record<string, { title: string; sub: string }> = {
   backup: { title: 'Backup & Restore', sub: 'Read-back SPI flash partitions & user presets into SHA-256 verified .p4bak archives' },
   storage: { title: 'Storage & Partition Map', sub: '16 MB ESP32-P4 / 8 MB ESP32-C6 flash layout, NVS usage & RAM budget' },
   sdcard: { title: 'microSD Card Browser', sub: 'Inspect /sdcard/firmwares, samples, drums, patches & recordings directly over USB' },
+  releases: { title: '1-Click GitHub Release Updater', sub: 'Fetch latest synths-v* releases and push updated .bin firmwares over Wi-Fi' },
+  studio: { title: 'Sample & Patch Lab', sub: '48 kHz Hermite WAV preprocessor, silence trim, normalization & recordings/patch librarian' },
+  bridge: { title: 'Hardware Bench & Wireless OSC Bridge', sub: 'Live 1 Hz Core 1 DSP telemetry sparkline + wireless UDP OSC MIDI/CC sender' },
   monitor: { title: 'Live Serial Monitor & Crash Decoder', sub: '115200-baud UART console with automatic Guru Meditation / WDT / assert highlighting' },
 };
 
@@ -427,6 +430,8 @@ $('sd-filter').addEventListener('input', () => { curSdPage = 0; renderSdEntries(
 $('sd-root-btn').addEventListener('click', () => refreshSd('/'));
 $('sd-fw-btn').addEventListener('click', () => refreshSd('/firmwares'));
 $('sd-samples-btn').addEventListener('click', () => refreshSd('/samples'));
+$('sd-rec-btn').addEventListener('click', () => refreshSd('/recordings'));
+$('sd-proj-btn').addEventListener('click', () => refreshSd('/projects'));
 $('sd-refresh-btn').addEventListener('click', () => refreshSd(curSdPath));
 $('sd-up-btn').addEventListener('click', () => {
   const parts = curSdPath.split('/').filter(Boolean);
@@ -451,6 +456,197 @@ $('mon-filter').addEventListener('input', renderMonitor);
 $('btn-mon-copy').addEventListener('click', () => {
   navigator.clipboard?.writeText(monLines.map((l) => l.text).join('\n'));
   showAlert('Copied serial log to clipboard.', 'ok');
+});
+
+// ── 1-Click GitHub Release Updater ──
+$('btn-rel-fetch').addEventListener('click', async () => {
+  const host = $<HTMLInputElement>('rel-host').value.trim();
+  showAlert('Fetching latest synths-v* release from GitHub…', 'info');
+  try {
+    const rel = await api.fetchSynthRelease(host);
+    $('rel-meta').innerHTML = `<strong>${rel.tag}</strong> — ${rel.name} (${rel.assets.length} synths)`;
+    $('rel-table').innerHTML = `<table>
+      <thead><tr><th>Synth Binary</th><th>Release Size</th><th>On Synth</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody>
+        ${rel.assets
+          .map(
+            (a) => `<tr>
+            <td class="mono"><strong>${a.name}</strong></td>
+            <td class="mono">${fmtBytes(a.size)}</td>
+            <td class="mono">${a.installed_size ? fmtBytes(a.installed_size) : '—'}</td>
+            <td><span class="pill ${a.status === 'up_to_date' ? 'pill-ok' : a.status === 'update' ? 'pill-warn' : 'pill-info'}">${a.status.toUpperCase()}</span></td>
+            <td>
+              <button class="btn-xs rel-inst" data-name="${a.name}" data-url="${a.download_url}" data-boot="0">Install</button>
+              <button class="btn-xs rel-inst" data-name="${a.name}" data-url="${a.download_url}" data-boot="1">Install &amp; Boot</button>
+            </td>
+          </tr>`,
+          )
+          .join('')}
+      </tbody>
+    </table>`;
+    document.querySelectorAll('.rel-inst').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const name = btn.getAttribute('data-name') || '';
+        const url = btn.getAttribute('data-url') || '';
+        const boot = btn.getAttribute('data-boot') === '1';
+        showAlert(`Downloading & uploading ${name} to ${host}…`, 'info');
+        try {
+          const r = await api.installReleaseWifi(host, name, url, boot);
+          showAlert(`Installed ${r.filename} (${fmtBytes(r.bytes)})${r.booted ? ' & booting!' : ''}`, 'ok');
+        } catch (e) { showAlert(String(e), 'err'); }
+      });
+    });
+    hideAlert();
+  } catch (e) { showAlert(String(e), 'err'); }
+});
+
+// ── WAV Sample Preprocessor & Librarian ──
+function drawWavPeaks(peaks: number[]) {
+  const c = $<HTMLCanvasElement>('wav-canvas');
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.fillStyle = '#0a0e16';
+  ctx.fillRect(0, 0, c.width, c.height);
+  const mid = c.height / 2;
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2;
+  const step = c.width / Math.max(1, peaks.length);
+  peaks.forEach((p, i) => {
+    const h = (Math.abs(p) / 127) * (mid - 8);
+    ctx.beginPath();
+    ctx.moveTo(i * step + step * 0.5, mid - h);
+    ctx.lineTo(i * step + step * 0.5, mid + h);
+    ctx.stroke();
+  });
+}
+
+$('btn-wav-browse').addEventListener('click', async () => {
+  if (!isTauri) { $<HTMLInputElement>('wav-in-path').value = 'demo_loop_44k.wav'; return; }
+  const { open } = await import('@tauri-apps/plugin-dialog');
+  const picked = await open({ filters: [{ name: 'WAV Audio', extensions: ['wav'] }] });
+  if (typeof picked === 'string') $<HTMLInputElement>('wav-in-path').value = picked;
+});
+
+$('btn-wav-preview').addEventListener('click', async () => {
+  const path = $<HTMLInputElement>('wav-in-path').value.trim();
+  if (!path) return;
+  try {
+    const rep = await api.prepWavPreview(path, $<HTMLInputElement>('wav-opt-mono').checked, $<HTMLInputElement>('wav-opt-trim').checked);
+    drawWavPeaks(rep.preview_peaks);
+    $('wav-report').innerHTML = [
+      ['Source', `${rep.orig_sr} Hz · ${rep.orig_channels}ch · ${rep.orig_bits}-bit (${rep.orig_frames} frames)`],
+      ['Output', `${rep.out_sr} Hz · ${rep.out_channels}ch · 16-bit (${rep.duration_sec.toFixed(2)}s · ${fmtBytes(rep.out_bytes)})`],
+      ['Trimmed / Peak', `-${rep.trimmed_frames} silent frames · Peak ${rep.peak_before.toFixed(2)} → ${rep.peak_after.toFixed(2)}`],
+    ].map(([k, v]) => `<div class="kv-row"><span>${k}</span><span>${v}</span></div>`).join('');
+  } catch (e) { showAlert(String(e), 'err'); }
+});
+
+$('btn-wav-save').addEventListener('click', async () => {
+  const inPath = $<HTMLInputElement>('wav-in-path').value.trim();
+  if (!inPath) return;
+  let outPath = inPath.replace(/\.wav$/i, '_48k.wav');
+  if (isTauri) {
+    const { save } = await import('@tauri-apps/plugin-dialog');
+    const picked = await save({ defaultPath: outPath, filters: [{ name: '48 kHz WAV', extensions: ['wav'] }] });
+    if (!picked) return;
+    outPath = picked;
+  }
+  try {
+    const rep = await api.prepAndSaveWav(inPath, outPath, $<HTMLInputElement>('wav-opt-mono').checked, $<HTMLInputElement>('wav-opt-trim').checked);
+    drawWavPeaks(rep.preview_peaks);
+    showAlert(`Exported 48 kHz WAV (${fmtBytes(rep.out_bytes)}) to ${outPath}`, 'ok');
+  } catch (e) { showAlert(String(e), 'err'); }
+});
+
+$('btn-lib-rec').addEventListener('click', () => { curSdPath = '/recordings'; setView('sdcard'); });
+$('btn-lib-proj').addEventListener('click', () => { curSdPath = '/projects'; setView('sdcard'); });
+$('btn-lib-samples').addEventListener('click', () => { curSdPath = '/samples'; setView('sdcard'); });
+
+// ── Live Hardware Telemetry Bench & Wireless OSC Bridge ──
+let benchTimer: number | null = null;
+const benchCpuHistory: number[] = [];
+
+function drawBenchChart() {
+  const c = $<HTMLCanvasElement>('bench-canvas');
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.fillStyle = '#0a0e16';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  benchCpuHistory.forEach((v, i) => {
+    const x = (i / Math.max(1, 59)) * c.width;
+    const y = c.height - (Math.min(100, v) / 100) * (c.height - 16) - 8;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+}
+
+$('btn-bench-toggle').addEventListener('click', () => {
+  if (benchTimer !== null) {
+    window.clearInterval(benchTimer);
+    benchTimer = null;
+    $('btn-bench-toggle').textContent = 'Start 1 Hz Poll';
+    return;
+  }
+  $('btn-bench-toggle').textContent = 'Stop Poll';
+  benchTimer = window.setInterval(async () => {
+    if (!activePort) return;
+    try {
+      const d = await api.queryLiveDiag(activePort);
+      benchCpuHistory.push(d.dsp.cpu_pct);
+      if (benchCpuHistory.length > 60) benchCpuHistory.shift();
+      drawBenchChart();
+      $('bench-stats').innerHTML = [
+        ['Core 1 DSP Load', `${d.dsp.cpu_pct.toFixed(1)}% (peak ${d.dsp.peak_pct.toFixed(1)}%, ${d.dsp.xruns} xruns)`],
+        ['Internal SRAM', `${Math.round(d.mem.sram_free / 1024)} KB free (min ${Math.round(d.mem.sram_min / 1024)} KB)`],
+        ['PSRAM', `${(d.mem.psram_free / (1024 * 1024)).toFixed(1)} MB free`],
+        ['Peripherals', `SDIO=${d.sdio_online ? 'OK' : 'OFF'} · MIDI=${d.midi_connected ? 'YES' : 'NO'} · SD=${d.sd.mounted ? 'OK' : 'NO'}`],
+      ].map(([k, v]) => `<div class="kv-row"><span>${k}</span><span>${v}</span></div>`).join('');
+    } catch { /* ignore transient poll error */ }
+  }, 1000);
+});
+
+const oscNotes = [
+  ['C3', 48], ['D3', 50], ['E3', 52], ['F3', 53],
+  ['G3', 55], ['A3', 57], ['B3', 59], ['C4', 60],
+] as const;
+$('osc-pads').innerHTML = oscNotes
+  .map(([lbl, n]) => `<button class="btn-sec osc-pad-btn" data-note="${n}">${lbl} (${n})</button>`)
+  .join('');
+document.querySelectorAll('.osc-pad-btn').forEach((b) => {
+  const note = Number(b.getAttribute('data-note'));
+  b.addEventListener('pointerdown', () => {
+    const h = $<HTMLInputElement>('osc-host').value.trim();
+    const p = Number($<HTMLInputElement>('osc-port').value) || 9000;
+    api.sendOscNote(h, p, note, 0.85).catch((e) => showAlert(String(e), 'err'));
+  });
+  b.addEventListener('pointerup', () => {
+    const h = $<HTMLInputElement>('osc-host').value.trim();
+    const p = Number($<HTMLInputElement>('osc-port').value) || 9000;
+    api.sendOscNote(h, p, note, 0.0).catch(() => {});
+  });
+});
+
+$('osc-ctrl-val').addEventListener('input', () => {
+  const v = Number($<HTMLInputElement>('osc-ctrl-val').value);
+  $('osc-ctrl-readout').textContent = v.toFixed(2);
+  const h = $<HTMLInputElement>('osc-host').value.trim();
+  const p = Number($<HTMLInputElement>('osc-port').value) || 9000;
+  const id = Number($<HTMLInputElement>('osc-ctrl-id').value) || 0;
+  api.sendOscCtrl(h, p, id, v).catch(() => {});
+});
+
+$('btn-osc-send').addEventListener('click', async () => {
+  const h = $<HTMLInputElement>('osc-host').value.trim();
+  const p = Number($<HTMLInputElement>('osc-port').value) || 9000;
+  const addr = $<HTMLInputElement>('osc-addr').value.trim();
+  const val = Number($<HTMLInputElement>('osc-val').value);
+  try {
+    const n = await api.sendOscRaw(h, p, addr, val);
+    showAlert(`Sent OSC ${addr} = ${val} (${n} B -> ${h}:${p})`, 'ok');
+  } catch (e) { showAlert(String(e), 'err'); }
 });
 
 // Support ?view=sdcard etc. for automated documentation screenshots

@@ -3,7 +3,9 @@
 #include "p4synth/p4_fx.h"
 #include "p4synth/p4_pitch.h"
 #include "p4synth/p4_fastmath.h"
+#include "p4synth/p4_patch_io.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include "esp_attr.h"
@@ -1348,4 +1350,75 @@ void gsynth_get_telemetry(gsynth_telemetry_t *out)
     out->gate_open = s_gate_gain;
     s_dry_pk *= 0.72f;
     s_wet_pk *= 0.72f;
+}
+
+bool gsynth_preset_save(uint8_t slot)
+{
+    if (slot >= 8) return false;
+    static p4_patch_doc_t doc;
+    char name[32], path[64];
+    const gsynth_engine_meta_t *m = gsynth_get_meta(s_engine);
+    snprintf(name, sizeof(name), "RIG%u %s", (unsigned)(slot + 1), m->name);
+    snprintf(path, sizeof(path), "/sdcard/projects/strata_rig_%u.p4patch", (unsigned)(slot + 1));
+
+    const strata_drums_state_t *ds = strata_drums_state();
+    p4_patch_doc_init(&doc, name, "p4-strata");
+    doc.bpm   = ds->bpm;
+    doc.swing = ds->swing;
+
+    p4_patch_doc_set(&doc, "engine",   (float)s_engine);
+    p4_patch_doc_set(&doc, "p0",       s_params.p[0]);
+    p4_patch_doc_set(&doc, "p1",       s_params.p[1]);
+    p4_patch_doc_set(&doc, "p2",       s_params.p[2]);
+    p4_patch_doc_set(&doc, "p3",       s_params.p[3]);
+    p4_patch_doc_set(&doc, "in_gain",  s_params.in_gain);
+    p4_patch_doc_set(&doc, "gate",     s_params.gate);
+    p4_patch_doc_set(&doc, "mix",      s_params.mix);
+    p4_patch_doc_set(&doc, "dly_time", s_params.dly_time);
+    p4_patch_doc_set(&doc, "dly_fb",   s_params.dly_fb);
+    p4_patch_doc_set(&doc, "dly_mix",  s_params.dly_mix);
+    p4_patch_doc_set(&doc, "rev_size", s_params.rev_size);
+    p4_patch_doc_set(&doc, "rev_damp", s_params.rev_damp);
+    p4_patch_doc_set(&doc, "rev_mix",  s_params.rev_mix);
+    p4_patch_doc_set(&doc, "drum_kit", (float)ds->kit);
+    p4_patch_doc_set(&doc, "drum_vol", ds->volume);
+
+    return (p4_patch_save_file(&doc, path) == ESP_OK);
+}
+
+bool gsynth_preset_load(uint8_t slot)
+{
+    if (slot >= 8) return false;
+    static p4_patch_doc_t doc;
+    char path[64];
+    snprintf(path, sizeof(path), "/sdcard/projects/strata_rig_%u.p4patch", (unsigned)(slot + 1));
+    if (p4_patch_load_file(path, &doc) != ESP_OK) {
+        return false;
+    }
+
+    int eng = (int)(p4_patch_doc_get(&doc, "engine", 0.0f) + 0.5f);
+    if (eng < 0 || eng >= GSYNTH_NUM_ENGINES) eng = 0;
+    gsynth_select_engine((uint8_t)eng);
+
+    s_params.p[0]     = clampf(p4_patch_doc_get(&doc, "p0",       s_params.p[0]), 0.0f, 1.0f);
+    s_params.p[1]     = clampf(p4_patch_doc_get(&doc, "p1",       s_params.p[1]), 0.0f, 1.0f);
+    s_params.p[2]     = clampf(p4_patch_doc_get(&doc, "p2",       s_params.p[2]), 0.0f, 1.0f);
+    s_params.p[3]     = clampf(p4_patch_doc_get(&doc, "p3",       s_params.p[3]), 0.0f, 1.0f);
+    s_params.in_gain  = clampf(p4_patch_doc_get(&doc, "in_gain",  s_params.in_gain), 0.0f, 1.0f);
+    s_params.gate     = clampf(p4_patch_doc_get(&doc, "gate",     s_params.gate), 0.0f, 1.0f);
+    s_params.mix      = clampf(p4_patch_doc_get(&doc, "mix",      s_params.mix), 0.0f, 1.0f);
+    s_params.dly_time = clampf(p4_patch_doc_get(&doc, "dly_time", s_params.dly_time), 0.0f, 1.0f);
+    s_params.dly_fb   = clampf(p4_patch_doc_get(&doc, "dly_fb",   s_params.dly_fb), 0.0f, 1.0f);
+    s_params.dly_mix  = clampf(p4_patch_doc_get(&doc, "dly_mix",  s_params.dly_mix), 0.0f, 1.0f);
+    s_params.rev_size = clampf(p4_patch_doc_get(&doc, "rev_size", s_params.rev_size), 0.0f, 1.0f);
+    s_params.rev_damp = clampf(p4_patch_doc_get(&doc, "rev_damp", s_params.rev_damp), 0.0f, 1.0f);
+    s_params.rev_mix  = clampf(p4_patch_doc_get(&doc, "rev_mix",  s_params.rev_mix), 0.0f, 1.0f);
+
+    strata_drums_state_t *ds = strata_drums_state();
+    if (doc.bpm >= 60.0f && doc.bpm <= 180.0f) ds->bpm = doc.bpm;
+    if (doc.swing >= 0.0f && doc.swing <= 0.45f) ds->swing = doc.swing;
+    int kit = (int)(p4_patch_doc_get(&doc, "drum_kit", (float)ds->kit) + 0.5f);
+    if (kit >= 0 && kit < STRATA_DRUM_KITS) strata_drums_select_kit((uint8_t)kit, false);
+    ds->volume = clampf(p4_patch_doc_get(&doc, "drum_vol", ds->volume), 0.0f, 1.0f);
+    return true;
 }

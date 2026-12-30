@@ -37,6 +37,9 @@ typedef enum {
 static ui_page_t s_page = PAGE_SYNTH;
 static uint8_t   s_bank_view = 0;
 static uint8_t   s_drum_half = 0; /* 0 = voices 0..7, 1 = voices 8..15 */
+static uint8_t   s_rig_slot  = 0; /* 0..7 user SD preset slot */
+static char      s_rig_msg[32] = "";
+static int       s_rig_msg_ttl = 0;
 
 /* Active rotary touch-knob drag state */
 static int   s_drag_knob = -1; /* 0..7 on current page */
@@ -202,8 +205,8 @@ static int hit_test_knob(ui_page_t page, int tx, int ty)
             }
         }
     } else if (page == PAGE_SPACE) {
-        int y_rows[2] = { 112, 414 };
-        int h_row = 280;
+        int y_rows[2] = { 142, 430 };
+        int h_row = 272;
         for (int r = 0; r < 2; r++) {
             if (ty >= y_rows[r] && ty <= y_rows[r] + h_row) {
                 for (int c = 0; c < 4; c++) {
@@ -313,8 +316,28 @@ void guitar_ui_handle_touch(const p4_touch_event_t *ev)
         return;
     }
 
-    /* ── Page 2: DELAY & REV Studio Rack ── */
+    /* ── Page 2: DELAY & REV Studio Rack + 8 User SD Rig Slots ── */
     if (s_page == PAGE_SPACE) {
+        if (ty >= 74 && ty <= 130) {
+            /* R1..R8 slot selector buttons (x = 138 .. 770) */
+            if (tx >= 138 && tx < 778) {
+                int sl = (tx - 138) / 80;
+                if (sl >= 0 && sl < 8) s_rig_slot = (uint8_t)sl;
+                return;
+            }
+            if (tx >= 788 && tx <= 938) {
+                bool ok = gsynth_preset_load(s_rig_slot);
+                snprintf(s_rig_msg, sizeof(s_rig_msg), ok ? "LOADED RIG %u" : "RIG %u EMPTY", (unsigned)(s_rig_slot + 1));
+                s_rig_msg_ttl = 45;
+                return;
+            }
+            if (tx >= 948 && tx <= 1098) {
+                bool ok = gsynth_preset_save(s_rig_slot);
+                snprintf(s_rig_msg, sizeof(s_rig_msg), ok ? "SAVED RIG %u" : "NO SD CARD", (unsigned)(s_rig_slot + 1));
+                s_rig_msg_ttl = 45;
+                return;
+            }
+        }
         int k = hit_test_knob(PAGE_SPACE, tx, ty);
         if (k >= 0) {
             float *ptr = get_knob_ptr(PAGE_SPACE, k);
@@ -528,9 +551,24 @@ void guitar_ui_draw(const p4_usb_audio_host_status_t *ust,
         }
     }
 
-    /* ── PAGE 2: DELAY & REVERB STUDIO RACK ── */
+    /* ── PAGE 2: DELAY & REVERB STUDIO RACK + SD RIG PRESETS ── */
     else if (s_page == PAGE_SPACE) {
-        p4_gfx_text_trans(24, 78, "INPUT PREAMP + STEREO TAPE DELAY + 4x4 HADAMARD FDN STUDIO REVERB", COL_AMBER, 2);
+        draw_pill(20, 76, 110, 52, "SD RIGS", 2, COL_PANEL2, COL_AMBER, COL_BORDER);
+        for (int s = 0; s < 8; s++) {
+            char sl[8];
+            snprintf(sl, sizeof(sl), "R%d", s + 1);
+            bool sel = (s_rig_slot == (uint8_t)s);
+            draw_pill(138 + s * 80, 76, 72, 52, sl, 2,
+                      sel ? COL_CYAN : COL_PANEL, sel ? COL_BG : COL_TEXT, sel ? COL_TEXT : COL_BORDER);
+        }
+        draw_pill(788, 76, 150, 52, "LOAD RIG", 2, COL_PANEL2, COL_EMERALD, COL_EMERALD);
+        draw_pill(948, 76, 150, 52, "SAVE RIG", 2, COL_PANEL2, COL_AMBER, COL_AMBER);
+        if (s_rig_msg_ttl > 0) {
+            s_rig_msg_ttl--;
+            draw_pill(1108, 76, 152, 52, s_rig_msg, 1, COL_PANEL, COL_CYAN, COL_CYAN);
+        } else {
+            draw_pill(1108, 76, 152, 52, "/sdcard/proj", 1, COL_BG, COL_MUTED, COL_BORDER);
+        }
 
         const char *lbl[8] = {
             "INPUT GAIN", "NOISE GATE", "DELAY TIME", "DELAY FDBK",
@@ -548,7 +586,7 @@ void guitar_ui_draw(const p4_usb_audio_host_status_t *ust,
         for (int k = 0; k < 8; k++) {
             int r = k / 4, c = k % 4;
             int kx = 20 + c * 314;
-            int ky = (r == 0) ? 112 : 414;
+            int ky = (r == 0) ? 142 : 430;
             char vt[24];
             if (k == 0) {
                 snprintf(vt, sizeof(vt), "%.1fX", 0.5f + val[k] * 3.5f);
@@ -557,7 +595,7 @@ void guitar_ui_draw(const p4_usb_audio_host_status_t *ust,
             } else {
                 snprintf(vt, sizeof(vt), "%3d%%", (int)(val[k] * 100.0f + 0.5f));
             }
-            draw_knob(kx, ky, 298, 280, lbl[k], vt, val[k], acc[k], s_drag_knob == k);
+            draw_knob(kx, ky, 298, 272, lbl[k], vt, val[k], acc[k], s_drag_knob == k);
         }
     }
 
