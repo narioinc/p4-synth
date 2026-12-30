@@ -6,6 +6,7 @@
 #include "p4synth/p4_velocity.h"
 #include "p4synth/p4_ringbuf.h"
 #include "p4synth/p4_fx.h"
+#include "p4synth/p4_pitch.h"
 #include "p4synth/p4_tuning.h"
 
 static int g_pass = 0, g_fail = 0;
@@ -163,6 +164,68 @@ static void test_tuning(void)
     CHECK(fabsf(fifth - 660.0f) < 0.5f, "Just Intonation A4+7st == 660 Hz (pure 3:2)");
 }
 
+static void test_fx_and_pitch_optimizations(void)
+{
+    /* 1. Bitcrusher mid-tread quiet-tail invariant: noise < 1 LSB must stay dead-silent (zero +-1 LSB chatter) */
+    p4_bitcrusher_t bc;
+    p4_bitcrusher_init(&bc);
+    p4_bitcrusher_set(&bc, 5.0f, 3, 1.0f); /* 5 bits => levels = 16, 1 LSB = 0.0625 */
+    float ql[128], qr[128];
+    for (int i = 0; i < 128; i++) {
+        ql[i] = (i & 1) ? 0.015f : -0.015f; /* Well below 1/16 = 0.0625 */
+        qr[i] = (i & 1) ? -0.020f : 0.020f;
+    }
+    p4_bitcrusher_process_block(&bc, ql, qr, 128);
+    for (int i = 0; i < 128; i++) {
+        CHECK(ql[i] == 0.0f && qr[i] == 0.0f, "bitcrusher mid-tread eliminates quiet-tail +-1 LSB chatter");
+    }
+
+    /* 2. Wavefolder, Phaser & Flanger IRAM fastmath stability & energy */
+    p4_wavefolder_t wf;
+    p4_wavefolder_init(&wf);
+    p4_wavefolder_set(&wf, 3.5f, 0.1f, 0.8f);
+    p4_phaser_t ph;
+    p4_phaser_init(&ph, 48000.0f);
+    p4_phaser_set(&ph, 1.2f, 0.7f, 0.5f, 0.8f);
+    p4_flanger_t fl;
+    p4_flanger_init(&fl, 48000.0f);
+    p4_flanger_set(&fl, 0.8f, 2.5f, 0.5f, 0.8f);
+
+    float al[256], ar[256];
+    float energy = 0.0f;
+    for (int i = 0; i < 256; i++) {
+        float s = 0.5f * sinf(2.0f * 3.14159265f * 220.0f * (float)i / 48000.0f);
+        al[i] = s; ar[i] = s;
+    }
+    p4_wavefolder_process_block(&wf, al, ar, 256);
+    p4_phaser_process_block(&ph, al, ar, 256);
+    p4_flanger_process_block(&fl, al, ar, 256);
+    for (int i = 0; i < 256; i++) {
+        CHECK(isfinite(al[i]) && isfinite(ar[i]), "wavefolder+phaser+flanger output finite");
+        energy += al[i] * al[i] + ar[i] * ar[i];
+    }
+    CHECK(energy > 1.0f, "wavefolder+phaser+flanger produce healthy audio energy");
+
+    /* 3. Pitch Shifter (+12 st shimmer & -12 st sub): complementary Hann crossfade stability */
+    static p4_pitch_shifter_t ps;
+    p4_pitch_init(&ps, 48000.0f);
+    p4_pitch_set(&ps, 12.0f, 0.85f, 0.35f);
+    float p_energy = 0.0f;
+    for (int blk = 0; blk < 16; blk++) {
+        for (int i = 0; i < 256; i++) {
+            float t = (float)(blk * 256 + i) / 48000.0f;
+            al[i] = 0.4f * sinf(2.0f * 3.14159265f * 196.0f * t);
+            ar[i] = al[i];
+        }
+        p4_pitch_process_block(&ps, al, ar, 256);
+        for (int i = 0; i < 256; i++) {
+            CHECK(isfinite(al[i]) && isfinite(ar[i]) && fabsf(al[i]) <= 2.0f, "pitch shifter sample finite & bounded");
+            if (blk >= 8) p_energy += al[i] * al[i];
+        }
+    }
+    CHECK(p_energy > 2.0f, "pitch shifter +12st produces strong pitched output");
+}
+
 int main(void)
 {
     test_fastmath();
@@ -170,6 +233,7 @@ int main(void)
     test_ringbuf();
     test_filters_and_reverb();
     test_tuning();
+    test_fx_and_pitch_optimizations();
     printf("test_dsp_core: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

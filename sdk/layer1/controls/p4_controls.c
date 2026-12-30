@@ -9,6 +9,7 @@
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "esp_adc/adc_oneshot.h"
@@ -185,8 +186,24 @@ esp_err_t p4_controls_init(const char *synth_name, const char *layout_mode)
 }
 
 static uint8_t s_adc1_ch_mask = 0;
+static SemaphoreHandle_t s_adc_mutex = NULL;
+static bool     s_cal_cache_init = false;
+static uint8_t  s_cal_valid_mask = 0;
+static uint16_t s_cal_min_cache[8];
+static uint16_t s_cal_max_cache[8];
 
-static bool ensure_adc1_channel(int8_t adc_channel)
+static inline void adc_lock(void)
+{
+    if (!s_adc_mutex) s_adc_mutex = xSemaphoreCreateMutex();
+    if (s_adc_mutex) xSemaphoreTake(s_adc_mutex, portMAX_DELAY);
+}
+
+static inline void adc_unlock(void)
+{
+    if (s_adc_mutex) xSemaphoreGive(s_adc_mutex);
+}
+
+static bool ensure_adc1_channel_locked(int8_t adc_channel)
 {
     if (adc_channel < 0 || adc_channel > 7) return false;
     if (!s_adc1) {
@@ -211,6 +228,24 @@ static bool ensure_adc1_channel(int8_t adc_channel)
         s_adc1_ch_mask |= bit;
     }
     return true;
+}
+
+static bool ensure_adc1_channel(int8_t adc_channel)
+{
+    adc_lock();
+    bool ok = ensure_adc1_channel_locked(adc_channel);
+    adc_unlock();
+    return ok;
+}
+
+static esp_err_t adc1_read_safe(int8_t adc_channel, int *out_raw)
+{
+    adc_lock();
+    esp_err_t err = (s_adc1 && adc_channel >= 0)
+        ? adc_oneshot_read(s_adc1, (adc_channel_t)adc_channel, out_raw)
+        : ESP_ERR_INVALID_STATE;
+    adc_unlock();
+    return err;
 }
 
 static void init_hw_pin(const p4_hw_binding_t *hw)
@@ -349,22 +384,32 @@ void p4_ctrl_set_adc_cal(uint16_t id, uint16_t adc_min, uint16_t adc_max)
 bool p4_hw_cal_load_adc(int8_t adc_channel, uint16_t *out_min, uint16_t *out_max)
 {
     if (adc_channel < 0 || adc_channel > 7) return false;
-    nvs_handle_t h;
-    if (nvs_open(P4_HW_CAL_NVS_NS, NVS_READONLY, &h) != ESP_OK) {
+    if (!s_cal_cache_init) {
+        s_cal_cache_init = true;
+        s_cal_valid_mask = 0;
+        nvs_handle_t h;
+        if (nvs_open(P4_HW_CAL_NVS_NS, NVS_READONLY, &h) == ESP_OK) {
+            for (int ch = 0; ch < 8; ch++) {
+                char kmin[12], kmax[12];
+                snprintf(kmin, sizeof(kmin), "c%d_min", ch);
+                snprintf(kmax, sizeof(kmax), "c%d_max", ch);
+                uint16_t lo = 0, hi = 0;
+                if (nvs_get_u16(h, kmin, &lo) == ESP_OK &&
+                    nvs_get_u16(h, kmax, &hi) == ESP_OK &&
+                    hi != lo && hi <= 4095 && lo <= 4095) {
+                    s_cal_min_cache[ch] = lo;
+                    s_cal_max_cache[ch] = hi;
+                    s_cal_valid_mask |= (uint8_t)(1u << (unsigned)ch);
+                }
+            }
+            nvs_close(h);
+        }
+    }
+    if (!(s_cal_valid_mask & (uint8_t)(1u << (unsigned)adc_channel))) {
         return false;
     }
-    char kmin[12], kmax[12];
-    snprintf(kmin, sizeof(kmin), "c%d_min", (int)adc_channel);
-    snprintf(kmax, sizeof(kmax), "c%d_max", (int)adc_channel);
-    uint16_t lo = 0, hi = 0;
-    esp_err_t e1 = nvs_get_u16(h, kmin, &lo);
-    esp_err_t e2 = nvs_get_u16(h, kmax, &hi);
-    nvs_close(h);
-    if (e1 != ESP_OK || e2 != ESP_OK || hi == lo || hi > 4095 || lo > 4095) {
-        return false;
-    }
-    if (out_min) *out_min = lo;
-    if (out_max) *out_max = hi;
+    if (out_min) *out_min = s_cal_min_cache[adc_channel];
+    if (out_max) *out_max = s_cal_max_cache[adc_channel];
     return true;
 }
 
@@ -384,6 +429,9 @@ esp_err_t p4_hw_cal_save_adc(int8_t adc_channel, uint16_t adc_min, uint16_t adc_
     if (err == ESP_OK) err = nvs_commit(h);
     nvs_close(h);
     if (err == ESP_OK) {
+        s_cal_min_cache[adc_channel] = adc_min;
+        s_cal_max_cache[adc_channel] = adc_max;
+        s_cal_valid_mask |= (uint8_t)(1u << (unsigned)adc_channel);
         for (size_t i = 0; i < s_count; i++) {
             if (s_slots[i].desc.hw.type == P4_HW_ADC &&
                 s_slots[i].desc.hw.adc_channel == adc_channel) {
@@ -406,6 +454,7 @@ esp_err_t p4_hw_cal_clear_all(void)
         if (err == ESP_OK) err = nvs_commit(h);
         nvs_close(h);
     }
+    s_cal_valid_mask = 0;
     for (size_t i = 0; i < s_count; i++) {
         if (s_slots[i].desc.hw.type == P4_HW_ADC) {
             s_slots[i].desc.hw.adc_min = 0;
@@ -417,7 +466,11 @@ esp_err_t p4_hw_cal_clear_all(void)
 
 int p4_hw_adc_read_raw(int8_t adc_channel, uint8_t samples)
 {
-    if (!ensure_adc1_channel(adc_channel)) return -1;
+    adc_lock();
+    if (!ensure_adc1_channel_locked(adc_channel)) {
+        adc_unlock();
+        return -1;
+    }
     if (samples == 0) samples = 1;
     int sum = 0;
     int ok = 0;
@@ -428,6 +481,7 @@ int p4_hw_adc_read_raw(int8_t adc_channel, uint8_t samples)
             ok++;
         }
     }
+    adc_unlock();
     return (ok > 0) ? (sum / ok) : -1;
 }
 
@@ -559,7 +613,7 @@ static void hw_scanner_task(void *arg)
                 }
             } else if (hw->type == P4_HW_ADC && s_adc1 && hw->adc_channel >= 0) {
                 int raw = 0;
-                if (adc_oneshot_read(s_adc1, (adc_channel_t)hw->adc_channel, &raw) == ESP_OK) {
+                if (adc1_read_safe(hw->adc_channel, &raw) == ESP_OK) {
                     int lo = (int)hw->adc_min;
                     int hi = (hw->adc_max != 0) ? (int)hw->adc_max : 4095;
                     float norm = (hi != lo) ? (float)(raw - lo) / (float)(hi - lo) : 0.0f;
@@ -575,7 +629,7 @@ static void hw_scanner_task(void *arg)
                 }
             } else if (hw->type == P4_HW_FSR_PAD && s_adc1 && hw->adc_channel >= 0) {
                 int raw = 0;
-                if (adc_oneshot_read(s_adc1, (adc_channel_t)hw->adc_channel, &raw) == ESP_OK) {
+                if (adc1_read_safe(hw->adc_channel, &raw) == ESP_OK) {
                     uint16_t thr = hw->threshold ? hw->threshold : 250;
                     if (raw >= (int)thr) {
                         float vel = (float)(raw - thr) / (float)(4095 - thr);

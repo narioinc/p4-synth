@@ -2,9 +2,11 @@
 #include "strata_drums.h"
 #include "p4synth/p4_fx.h"
 #include "p4synth/p4_pitch.h"
+#include "p4synth/p4_fastmath.h"
 
 #include <string.h>
 #include <math.h>
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 
 #ifndef M_PI
@@ -263,16 +265,13 @@ static float    s_tri_acc = 0.0f;
 static float    s_stutter_sm = 1.0f;
 
 static float s_dry_pk = 0.0f, s_wet_pk = 0.0f;
-static float s_scope_d[GSYNTH_SCOPE_LEN];
-static float s_scope_w[GSYNTH_SCOPE_LEN];
-static uint32_t s_scope_wr = 0;
 
-static inline float clampf(float v, float lo, float hi)
+static inline float IRAM_ATTR clampf(float v, float lo, float hi)
 {
     return (v < lo) ? lo : ((v > hi) ? hi : v);
 }
 
-static inline float fast_tanh(float x)
+static inline float IRAM_ATTR fast_tanh(float x)
 {
     if (x < -3.0f) return -1.0f;
     if (x >  3.0f) return  1.0f;
@@ -281,7 +280,7 @@ static inline float fast_tanh(float x)
 }
 
 /* Transparent C1 soft-knee mastering ceiling: linear below 0.78, smoothly rounds off to 0.96 */
-static inline float soft_ceiling(float x)
+static inline float IRAM_ATTR soft_ceiling(float x)
 {
     float ax = fabsf(x);
     if (ax <= 0.78f) return x;
@@ -290,10 +289,16 @@ static inline float soft_ceiling(float x)
     return (x < 0.0f) ? -rounded : rounded;
 }
 
-static inline float next_rand01(void)
+static inline float IRAM_ATTR next_rand01(void)
 {
     s_rng = s_rng * 1664525u + 1013904223u;
     return (float)((s_rng >> 8) & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+/* Fast IRAM power base^exp via p4_fast_exp2f(log2(base) * exp) — avoids Flash-XIP libm powf() */
+static inline float IRAM_ATTR fast_pow2_base(float log2_base, float exp)
+{
+    return p4_fast_exp2f(log2_base * exp);
 }
 
 bool gsynth_init(float sample_rate)
@@ -362,8 +367,8 @@ const gsynth_engine_meta_t *gsynth_get_meta(uint8_t engine_idx)
 
 gsynth_params_t *gsynth_params(void) { return &s_params; }
 
-void gsynth_process_block(const float *in_l, const float *in_r,
-                          float *out_l, float *out_r, size_t nframes)
+void IRAM_ATTR gsynth_process_block(const float *in_l, const float *in_r,
+                                    float *out_l, float *out_r, size_t nframes)
 {
     if (!in_l || !in_r || !out_l || !out_r || nframes == 0) return;
 
@@ -493,15 +498,14 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         float sub2 = fast_tanh(s_sub2_sm) * s_gate_gain;
 
         /* Advance Master LFO */
-        float prev_lfo = s_lfo_ph;
-        s_lfo_ph += lfo_rate / s_sr;
+        const float inv_sr = 1.0f / s_sr;
+        s_lfo_ph += lfo_rate * inv_sr;
         if (s_lfo_ph >= 1.0f) {
             s_lfo_ph -= 1.0f;
             s_step_idx = (uint8_t)((s_step_idx + 1u) & 7u);
             s_sh_val = next_rand01();
         }
-        (void)prev_lfo;
-        float lfo_sin = sinf(s_lfo_ph * 2.0f * M_PI);
+        float lfo_sin = p4_fast_sin_turns(s_lfo_ph);
         s_sh_sm += (0.002f + (1.0f - p3) * 0.08f) * (s_sh_val - s_sh_sm);
 
         /* Record dry into internal SRAM grain buffer for reverse cloud (when not frozen) */
@@ -527,74 +531,92 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         s_tri_acc += (s_sub1_ff > 0.0f ? 0.028f : -0.028f);
         if (s_tri_acc >  1.0f) s_tri_acc =  1.0f;
         if (s_tri_acc < -1.0f) s_tri_acc = -1.0f;
-        float nes_tri = floorf(s_tri_acc * 7.5f + 0.5f) * (1.0f / 7.5f) * clampf(s_env_smooth * 4.0f, 0.0f, 1.0f) * s_gate_gain;
+        float nes_tri = (float)(int32_t)(s_tri_acc * 7.5f + (s_tri_acc >= 0.0f ? 0.5f : -0.5f))
+                      * (1.0f / 7.5f) * clampf(s_env_smooth * 4.0f, 0.0f, 1.0f) * s_gate_gain;
 
         /* Use ripple-free envelope for all downstream synth & chiptune modulation */
         const float env_mod = s_env_smooth;
+        const bool ctrl_tick = ((i & 7u) == 0);
 
         float sl = dry, sr = dry;
 
         switch (eng) {
         /* ── BANK 1: ANALOG SYNTHS ── */
-        case 0: { /* MOOG SUB BASS */
+        case 0: { /* LADDER SUB */
             float sig = p0 * sub1 + p1 * sub2 + 0.30f * sus;
-            float fc = 90.0f * powf(65.0f, clampf(p2 * 0.85f + env_mod * 1.4f, 0.02f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, p3 * 0.85f, 1.4f);
+            if (ctrl_tick) {
+                float fc = 90.0f * fast_pow2_base(6.0223678f, clampf(p2 * 0.85f + env_mod * 1.4f, 0.02f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, p3 * 0.85f, 1.4f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 1: { /* PROPHET POLY SAW */
+        case 1: { /* POLY SAW V */
             float oct_up = (fabsf(sus) - env_mod * 0.55f) * 1.5f;
             float sig = sus * 0.65f + oct_up * p1 * 0.75f + sub1 * 0.25f;
-            float fc = 180.0f * powf(48.0f, clampf(p2 * 0.9f + env_mod * 0.6f, 0.04f, 0.98f));
-            p4_svf_set(&s_svf_a, fc, 1.2f);
+            if (ctrl_tick) {
+                float fc = 180.0f * fast_pow2_base(5.5849625f, clampf(p2 * 0.9f + env_mod * 0.6f, 0.04f, 0.98f));
+                p4_svf_set(&s_svf_a, fc, 1.2f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 2: { /* JUNO PWM PAD */
+        case 2: { /* PWM ENSEMBLE */
             float thresh = (p0 - 0.5f) * 0.45f + lfo_sin * 0.12f;
             float pwm = fast_tanh((sus - thresh) * 5.0f) * env_mod * 2.2f;
             float sig = (pwm * 0.75f + sus * 0.35f) * (1.0f - p1 * 0.85f + p1 * 0.85f * s_swell_env);
-            float fc = 200.0f * powf(42.0f, clampf(p2, 0.04f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, 0.35f, 1.2f);
+            if (ctrl_tick) {
+                float fc = 200.0f * fast_pow2_base(5.3923174f, clampf(p2, 0.04f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.35f, 1.2f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 3: { /* OB-X BRASS */
+        case 3: { /* BRASS SWELL */
             float sig = (sus * 0.6f + sub1 * 0.45f + (fabsf(sus) - env_mod * 0.5f) * 0.5f) * s_swell_env;
-            float fc = 120.0f * powf(55.0f, clampf(p2 * 0.7f + s_swell_env * p1 * 0.7f, 0.03f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, p3 * 0.78f, 1.3f);
+            if (ctrl_tick) {
+                float fc = 120.0f * fast_pow2_base(5.7813597f, clampf(p2 * 0.7f + s_swell_env * p1 * 0.7f, 0.03f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, p3 * 0.78f, 1.3f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 4: { /* TB-303 ACID */
+        case 4: { /* ACID SQUELCH */
             float sig = fast_tanh((sus * 0.75f + sub1 * 0.55f) * (1.2f + p1 * 3.0f));
-            float fc = 110.0f * powf(60.0f, clampf(p2 * 0.75f + env_mod * p0 * 2.4f, 0.02f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.68f, 1.8f);
+            if (ctrl_tick) {
+                float fc = 110.0f * fast_pow2_base(5.9068906f, clampf(p2 * 0.75f + env_mod * p0 * 2.4f, 0.02f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.68f, 1.8f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 5: { /* BUCHLA FOLD */
-            float lpg = clampf(env_mod * (1.5f + p2 * 3.5f), 0.02f, 1.0f);
-            float fc = 150.0f * powf(50.0f, lpg);
-            p4_svf_set(&s_svf_a, fc, 0.8f + p3 * 4.5f);
+        case 5: { /* WEST FOLD LPG */
+            if (ctrl_tick) {
+                float lpg = clampf(env_mod * (1.5f + p2 * 3.5f), 0.02f, 1.0f);
+                float fc = 150.0f * fast_pow2_base(5.6438562f, lpg);
+                p4_svf_set(&s_svf_a, fc, 0.8f + p3 * 4.5f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sus, P4_SVF_LP);
             break;
         }
-        case 6: { /* MS-20 ESP LEAD */
+        case 6: { /* DUAL-FILT LEAD */
             float drv = fast_tanh((sus + sub1 * 0.4f) * (1.0f + p3 * 2.8f));
-            float hp_fc = 80.0f * powf(16.0f, p0);
-            float lp_fc = 220.0f * powf(40.0f, clampf(p1 * 0.8f + env_mod * p2 * 1.8f, 0.03f, 0.98f));
-            p4_svf_set(&s_svf_a, hp_fc, 2.2f);
-            p4_svf_set(&s_svf_b, lp_fc, 2.6f);
+            if (ctrl_tick) {
+                float hp_fc = 80.0f * fast_pow2_base(4.0f, p0);
+                float lp_fc = 220.0f * fast_pow2_base(5.3219281f, clampf(p1 * 0.8f + env_mod * p2 * 1.8f, 0.03f, 0.98f));
+                p4_svf_set(&s_svf_a, hp_fc, 2.2f);
+                p4_svf_set(&s_svf_b, lp_fc, 2.6f);
+            }
             float x1 = p4_svf_process(&s_svf_a, drv, P4_SVF_HP);
             sl = sr = p4_svf_process(&s_svf_b, x1, P4_SVF_LP);
             break;
         }
-        case 7: { /* SYNTH ORGAN B3 */
+        case 7: { /* DRAWBAR ORGAN */
             float sig = sus * 0.55f + sub1 * p0 * 0.65f;
-            float fc = 450.0f * powf(18.0f, p3);
-            p4_svf_set(&s_svf_a, fc, 0.8f);
+            if (ctrl_tick) {
+                float fc = 450.0f * fast_pow2_base(4.1699250f, p3);
+                p4_svf_set(&s_svf_a, fc, 0.8f);
+            }
             float y = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             float pan = 0.5f + 0.35f * lfo_sin;
             sl = y * (0.65f + 0.35f * pan);
@@ -603,60 +625,73 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
 
         /* ── BANK 2: ENVELOPE, FILTER & FORMANT SYNTHS ── */
-        case 8: { /* MU-TRON WAH */
-            float fc = 140.0f * powf(36.0f, clampf(p1 * 0.65f + env_mod * p0 * 3.2f, 0.03f, 0.98f));
-            p4_svf_set(&s_svf_a, fc, 1.0f + p2 * 6.5f);
+        case 8: { /* FUNK ENV WAH */
+            if (ctrl_tick) {
+                float fc = 140.0f * fast_pow2_base(5.1699250f, clampf(p1 * 0.65f + env_mod * p0 * 3.2f, 0.03f, 0.98f));
+                float q = 1.0f + p2 * 6.5f;
+                p4_svf_set(&s_svf_a, fc, q);
+                p4_svf_set(&s_svf_b, fc, q);
+            }
             float lp = p4_svf_process(&s_svf_a, sus, P4_SVF_LP);
-            p4_svf_set(&s_svf_b, fc, 1.0f + p2 * 6.5f);
             float bp = p4_svf_process(&s_svf_b, sus, P4_SVF_BP);
             sl = sr = (1.0f - p3) * lp + p3 * bp * 1.6f;
             break;
         }
         case 9: { /* TALKBOX VOWEL */
-            float vpos = clampf(p0 * 4.0f + env_mod * p1 * 5.0f, 0.0f, 3.99f);
-            int vi = (int)vpos;
-            float vf = vpos - (float)vi;
-            float f1 = k_vf1[vi] + vf * (k_vf1[vi + 1] - k_vf1[vi]);
-            float f2 = k_vf2[vi] + vf * (k_vf2[vi + 1] - k_vf2[vi]);
-            float q = 2.5f + p2 * 7.0f;
+            if (ctrl_tick) {
+                float vpos = clampf(p0 * 4.0f + env_mod * p1 * 5.0f, 0.0f, 3.99f);
+                int vi = (int)vpos;
+                float vf = vpos - (float)vi;
+                float f1 = k_vf1[vi] + vf * (k_vf1[vi + 1] - k_vf1[vi]);
+                float f2 = k_vf2[vi] + vf * (k_vf2[vi + 1] - k_vf2[vi]);
+                float q = 2.5f + p2 * 7.0f;
+                p4_svf_set(&s_svf_a, f1, q);
+                p4_svf_set(&s_svf_b, f2, q);
+            }
             float drv = fast_tanh(sus * (1.0f + p3 * 2.5f));
-            p4_svf_set(&s_svf_a, f1, q);
-            p4_svf_set(&s_svf_b, f2, q);
             sl = sr = (p4_svf_process(&s_svf_a, drv, P4_SVF_BP) +
                        p4_svf_process(&s_svf_b, drv, P4_SVF_BP) * 0.85f) * 1.6f;
             break;
         }
         case 10: { /* STEP FILTER 8 */
-            int pat = (int)(p3 * 3.99f);
-            float stv = k_step_pat[pat][s_step_idx];
-            float fc = 140.0f * powf(48.0f, clampf(0.15f + stv * p1 * 0.82f, 0.03f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, 0.25f + p2 * 0.65f, 1.3f);
+            if (ctrl_tick) {
+                int pat = (int)(p3 * 3.99f);
+                float stv = k_step_pat[pat][s_step_idx];
+                float fc = 140.0f * fast_pow2_base(5.5849625f, clampf(0.15f + stv * p1 * 0.82f, 0.03f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.25f + p2 * 0.65f, 1.3f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sus + sub1 * 0.35f);
             break;
         }
         case 11: { /* LFO WOBBLE */
-            float mod = 0.5f + 0.5f * lfo_sin;
-            float fc = 95.0f * powf(52.0f, clampf(0.10f + mod * p1 * 0.85f, 0.02f, 0.98f));
-            p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.65f, 1.5f);
+            if (ctrl_tick) {
+                float mod = 0.5f + 0.5f * lfo_sin;
+                float fc = 95.0f * fast_pow2_base(5.7004397f, clampf(0.10f + mod * p1 * 0.85f, 0.02f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.65f, 1.5f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sus * 0.55f + sub1 * p2 * 0.85f);
             break;
         }
         case 12: { /* SAMPLE & HOLD */
-            float fc = 140.0f * powf(45.0f, clampf(0.10f + s_sh_sm * p1 * 0.88f, 0.03f, 0.98f));
-            p4_svf_set(&s_svf_a, fc, 1.5f + p2 * 7.5f);
+            if (ctrl_tick) {
+                float fc = 140.0f * fast_pow2_base(5.4918531f, clampf(0.10f + s_sh_sm * p1 * 0.88f, 0.03f, 0.98f));
+                p4_svf_set(&s_svf_a, fc, 1.5f + p2 * 7.5f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sus + sub1 * 0.25f, P4_SVF_BP) * 1.8f;
             break;
         }
         case 13: { /* CHOIR FORMANT */
-            float vpos = clampf(p0 * 4.0f + lfo_sin * 0.5f, 0.0f, 3.99f);
-            int vi = (int)vpos;
-            float vf = vpos - (float)vi;
-            float f1 = k_vf1[vi] + vf * (k_vf1[vi + 1] - k_vf1[vi]);
-            float f2 = k_vf2[vi] + vf * (k_vf2[vi + 1] - k_vf2[vi]);
+            if (ctrl_tick) {
+                float vpos = clampf(p0 * 4.0f + lfo_sin * 0.5f, 0.0f, 3.99f);
+                int vi = (int)vpos;
+                float vf = vpos - (float)vi;
+                float f1 = k_vf1[vi] + vf * (k_vf1[vi + 1] - k_vf1[vi]);
+                float f2 = k_vf2[vi] + vf * (k_vf2[vi + 1] - k_vf2[vi]);
+                p4_svf_set(&s_svf_a, f1, 4.5f);
+                p4_svf_set(&s_svf_b, f2, 5.0f);
+                p4_svf_set(&s_svf_c, 2600.0f + p3 * 1200.0f, 3.0f);
+            }
             float sig = sus * (1.0f - p1 * 0.85f + p1 * 0.85f * s_swell_env);
-            p4_svf_set(&s_svf_a, f1, 4.5f);
-            p4_svf_set(&s_svf_b, f2, 5.0f);
-            p4_svf_set(&s_svf_c, 2600.0f + p3 * 1200.0f, 3.0f);
             float y = p4_svf_process(&s_svf_a, sig, P4_SVF_BP) +
                       p4_svf_process(&s_svf_b, sig, P4_SVF_BP) * 0.8f +
                       p4_svf_process(&s_svf_c, sig, P4_SVF_BP) * (0.35f * p3);
@@ -665,7 +700,7 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 14: { /* COMB SITAR */
             if (s_comb_buf) {
-                float hz = 55.0f * powf(8.0f, p0);
+                float hz = 55.0f * fast_pow2_base(3.0f, p0);
                 uint32_t dlen = (uint32_t)(s_sr / hz);
                 if (dlen < 16U) dlen = 16U;
                 if (dlen >= COMB_BUF_LEN - 2U) dlen = COMB_BUF_LEN - 2U;
@@ -680,8 +715,10 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             break;
         }
         case 15: { /* PHASER SYNTH */
-            float fc = 300.0f * powf(16.0f, clampf(0.5f + 0.45f * lfo_sin, 0.05f, 0.95f));
-            p4_svf_set(&s_svf_a, fc, 2.0f + p3 * 4.0f);
+            if (ctrl_tick) {
+                float fc = 300.0f * fast_pow2_base(4.0f, clampf(0.5f + 0.45f * lfo_sin, 0.05f, 0.95f));
+                p4_svf_set(&s_svf_a, fc, 2.0f + p3 * 4.0f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sus, P4_SVF_NOTCH);
             break;
         }
@@ -705,15 +742,15 @@ void gsynth_process_block(const float *in_l, const float *in_r,
                 if (s_rev_phase >= 1.0f) s_rev_phase -= 1.0f;
                 float p_b = s_rev_phase + 0.5f;
                 if (p_b >= 1.0f) p_b -= 1.0f;
-                float w_a = 0.5f - 0.5f * cosf(2.0f * M_PI * s_rev_phase);
-                float w_b = 0.5f - 0.5f * cosf(2.0f * M_PI * p_b);
+                float w_a = 0.5f - 0.5f * p4_fast_cos_turns(s_rev_phase);
+                float w_b = 1.0f - w_a;
                 uint32_t off_a = (uint32_t)((1.0f - s_rev_phase) * glen) + 64U;
                 uint32_t off_b = (uint32_t)((1.0f - p_b) * glen) + 64U;
                 float ga = (float)s_grain_l[(s_grain_wr - off_a) & GRAIN_BUF_MSK] * (1.0f / 32768.0f);
                 float gb = (float)s_grain_l[(s_grain_wr - off_b) & GRAIN_BUF_MSK] * (1.0f / 32768.0f);
                 float rev = ga * w_a + gb * w_b;
-                if ((i & 7u) == 0) {
-                    float fc = 400.0f * powf(24.0f, p1);
+                if (ctrl_tick) {
+                    float fc = 400.0f * fast_pow2_base(4.5849625f, p1);
                     p4_svf_set(&s_svf_a, fc, 0.9f);
                 }
                 float f = p4_svf_process(&s_svf_a, rev, P4_SVF_LP);
@@ -723,18 +760,18 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 22: { /* FREEZE DRONE */
             if (s_grain_l && s_grain_r) {
-                float glen = 12000.0f; /* 250 ms smooth Hann grain */
-                s_frz_phase += 1.0f / glen;
+                const float glen = 12000.0f; /* 250 ms smooth Hann grain */
+                s_frz_phase += (1.0f / 12000.0f);
                 if (s_frz_phase >= 1.0f) s_frz_phase -= 1.0f;
                 float pb = s_frz_phase + 0.5f;
                 if (pb >= 1.0f) pb -= 1.0f;
-                float wa = 0.5f - 0.5f * cosf(2.0f * M_PI * s_frz_phase);
-                float wb = 0.5f - 0.5f * cosf(2.0f * M_PI * pb);
+                float wa = 0.5f - 0.5f * p4_fast_cos_turns(s_frz_phase);
+                float wb = 1.0f - wa;
                 uint32_t base = freeze ? s_frz_start : ((s_grain_wr - 14000U) & GRAIN_BUF_MSK);
                 float gl = ((float)s_grain_l[(base + (uint32_t)(s_frz_phase * glen)) & GRAIN_BUF_MSK] * wa +
                             (float)s_grain_l[(base + (uint32_t)(pb * glen)) & GRAIN_BUF_MSK] * wb) * (1.0f / 32768.0f);
-                if ((i & 7u) == 0) {
-                    float fc = 180.0f * powf(42.0f, clampf(p1 + lfo_sin * p2 * 0.22f, 0.04f, 0.98f));
+                if (ctrl_tick) {
+                    float fc = 180.0f * fast_pow2_base(5.3923174f, clampf(p1 + lfo_sin * p2 * 0.22f, 0.04f, 0.98f));
                     p4_moog_set(&s_moog_l, fc, 0.35f, 1.1f);
                 }
                 float pad = p4_moog_process(&s_moog_l, gl * (1.2f + p0));
@@ -745,15 +782,17 @@ void gsynth_process_block(const float *in_l, const float *in_r,
 
         /* ── BANK 4: MODULATION, RING, LO-FI & SCI-FI ── */
         case 24: { /* RINGMOD BELLS */
-            float hz = 65.0f * powf(32.0f, clampf(p0 + env_mod * p1 * 0.7f + lfo_sin * p2 * 0.12f, 0.0f, 1.0f));
-            s_car_ph += hz / s_sr;
+            float hz = 65.0f * fast_pow2_base(5.0f, clampf(p0 + env_mod * p1 * 0.7f + lfo_sin * p2 * 0.12f, 0.0f, 1.0f));
+            s_car_ph += hz * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
-            float cs = sinf(s_car_ph * 2.0f * M_PI);
-            float cc = cosf(s_car_ph * 2.0f * M_PI);
-            float fc = 300.0f * powf(28.0f, p3);
-            p4_svf_set(&s_svf_a, fc, 0.9f);
+            float cs = p4_fast_sin_turns(s_car_ph);
+            float cc = p4_fast_cos_turns(s_car_ph);
+            if (ctrl_tick) {
+                float fc = 300.0f * fast_pow2_base(4.8073549f, p3);
+                p4_svf_set(&s_svf_a, fc, 0.9f);
+                p4_svf_set(&s_svf_b, fc, 0.9f);
+            }
             float rl = p4_svf_process(&s_svf_a, sus * cs * 1.4f, P4_SVF_LP);
-            p4_svf_set(&s_svf_b, fc, 0.9f);
             float rr = p4_svf_process(&s_svf_b, sus * cc * 1.4f, P4_SVF_LP);
             sl = rl; sr = rr;
             break;
@@ -761,7 +800,7 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         case 25: { /* FREQ SHIFTER (Quadrature Bode-style) */
             float max_hz = 12.0f + p1 * 380.0f;
             float hz = (p0 - 0.5f) * 2.0f * max_hz;
-            s_car_ph += hz / s_sr;
+            s_car_ph += hz * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
             if (s_car_ph <  0.0f) s_car_ph += 1.0f;
             /* 2-stage all-pass 90-deg Hilbert approximation */
@@ -769,8 +808,8 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             s_hilb_z[0] = sus; s_hilb_z[1] = ap1;
             float ap2 = 0.9360654f * (sus - s_hilb_z[3]) + s_hilb_z[2];
             s_hilb_z[2] = sus; s_hilb_z[3] = ap2;
-            float c = cosf(s_car_ph * 2.0f * M_PI);
-            float s = sinf(s_car_ph * 2.0f * M_PI);
+            float c = p4_fast_cos_turns(s_car_ph);
+            float s = p4_fast_sin_turns(s_car_ph);
             sl = ap1 * c - ap2 * s;
             sr = ap1 * c + ap2 * s * p3;
             break;
@@ -779,14 +818,14 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         case 28: /* VINYL LO-FI */
             sl = sr = sus;
             break;
-        case 27: { /* ROTARY LESLIE */
+        case 27: { /* ROTARY CAB */
             float drv = fast_tanh(sus * (1.0f + p2 * 2.2f));
             float rate = 0.8f + p0 * 6.5f;
-            s_car_ph += rate / s_sr;
+            s_car_ph += rate * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
-            float horn = sinf(s_car_ph * 2.0f * M_PI);
-            float drum = sinf(s_car_ph * 0.65f * 2.0f * M_PI);
-            p4_svf_set(&s_svf_a, 800.0f, 0.7f);
+            float horn = p4_fast_sin_turns(s_car_ph);
+            float drum = p4_fast_sin_turns(s_car_ph * 0.65f);
+            if (ctrl_tick) p4_svf_set(&s_svf_a, 800.0f, 0.7f);
             float lo = p4_svf_process(&s_svf_a, drv, P4_SVF_LP);
             float hi = drv - lo;
             float dp = p3 * 0.45f;
@@ -794,11 +833,13 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             sr = lo * (1.0f - dp * drum) + hi * p1 * 1.4f * (1.0f - dp * horn);
             break;
         }
-        case 29: { /* ATARI 8-BIT */
+        case 29: { /* PULSE 8-BIT */
             float sq = (sus > 0.015f ? 0.55f : (sus < -0.015f ? -0.55f : 0.0f)) * s_gate_gain;
             float sig = sq * 0.7f + sub1 * p1 * 0.65f;
-            float fc = 350.0f * powf(24.0f, p3);
-            p4_svf_set(&s_svf_a, fc, 1.2f);
+            if (ctrl_tick) {
+                float fc = 350.0f * fast_pow2_base(4.5849625f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.2f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
@@ -813,7 +854,7 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             break;
         }
         case 31: { /* STUDIO CLEAN */
-            p4_svf_set(&s_svf_a, 240.0f, 0.7f);
+            if (ctrl_tick) p4_svf_set(&s_svf_a, 240.0f, 0.7f);
             float lo = p4_svf_process(&s_svf_a, dry, P4_SVF_LP);
             float hi = dry - lo;
             float sig = dry * (1.0f - p0 * 0.5f) + sus * (p0 * 0.5f);
@@ -823,91 +864,106 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
 
         /* ── BANK 5: CLASSIC CHIPTUNE SOUND CHIPS (32..39) ── */
-        case 32: { /* NES 2A03 PULSE (12.5/25/50/75% duty + 4-bit NES Triangle Sub) */
+        case 32: { /* PULSE 2A-03 */
             float duty_thr = -0.35f + p0 * 0.70f;
-            float env_q = floorf(clampf(env_mod * 4.0f, 0.0f, 1.0f) * 15.0f) * (1.0f / 15.0f);
+            float env_q = (float)(int32_t)(clampf(env_mod * 4.0f, 0.0f, 1.0f) * 15.0f) * (1.0f / 15.0f);
             float pulse = ((sus > duty_thr) ? 0.65f : -0.65f) * env_q * s_gate_gain;
             float sig = pulse * 0.75f + nes_tri * p1 * 0.75f;
-            float fc = 600.0f * powf(18.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 0.85f);
+            if (ctrl_tick) {
+                float fc = 600.0f * fast_pow2_base(4.1699250f, p3);
+                p4_svf_set(&s_svf_a, fc, 0.85f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 33: { /* GAME BOY DMG (Duty sweep + 4-bit wave channel) */
+        case 33: { /* POCKET DMG-01 */
             float duty_thr = lfo_sin * p0 * 0.42f;
-            float env_q = floorf(clampf(env_mod * 4.5f, 0.0f, 1.0f) * (4.0f + (1.0f - p2) * 12.0f))
-                        / (4.0f + (1.0f - p2) * 12.0f);
+            float steps_q = 4.0f + (1.0f - p2) * 12.0f;
+            float env_q = (float)(int32_t)(clampf(env_mod * 4.5f, 0.0f, 1.0f) * steps_q) / steps_q;
             float pulse = ((sus > duty_thr) ? 0.62f : -0.62f) * env_q * s_gate_gain;
-            float wave4 = floorf(fast_tanh(sus * 2.2f + nes_tri * 0.8f) * 7.5f) * (1.0f / 7.5f);
+            float wave4 = (float)(int32_t)(fast_tanh(sus * 2.2f + nes_tri * 0.8f) * 7.5f) * (1.0f / 7.5f);
             float sig = pulse * (1.0f - p1 * 0.5f) + wave4 * p1 * 0.85f;
-            float fc = 550.0f * powf(16.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 1.1f);
+            if (ctrl_tick) {
+                float fc = 550.0f * fast_pow2_base(4.0f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.1f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 34: { /* C64 SID 6581 (Fat PWM + Saw hybrid + 6581 resonant filter) */
+        case 34: { /* SILICON 6581 */
             float pwm_thr = (p0 - 0.5f) * 0.6f + lfo_sin * 0.18f;
             float pulse = fast_tanh((sus - pwm_thr) * 7.0f) * clampf(env_mod * 3.5f, 0.0f, 1.0f);
             float saw = fast_tanh(sus * 3.0f) + (fabsf(sus) - env_mod * 0.5f) * 0.9f;
             float sig = (pulse * 0.55f + saw * 0.45f + nes_tri * p3 * 0.65f) * s_gate_gain;
-            float fc = 140.0f * powf(52.0f, clampf(p1 * 0.8f + env_mod * 1.1f, 0.03f, 0.98f));
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.2f + p2 * 0.72f, 1.6f);
+            if (ctrl_tick) {
+                float fc = 140.0f * fast_pow2_base(5.7004397f, clampf(p1 * 0.8f + env_mod * 1.1f, 0.03f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.2f + p2 * 0.72f, 1.6f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 35: { /* SEGA GENESIS YM2612 (Audio-rate FM + 9-bit DAC grit) */
-            float car_hz = 110.0f * powf(12.0f, p1);
-            s_car_ph += car_hz / s_sr;
+        case 35: { /* FM CHIP 2612 */
+            float car_hz = 110.0f * fast_pow2_base(3.5849625f, p1);
+            s_car_ph += car_hz * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
-            float fm = sinf(s_car_ph * 2.0f * M_PI + sus * (1.2f + p0 * 6.5f)) * clampf(env_mod * 4.0f, 0.0f, 1.0f);
+            float fm = p4_fast_sin_rad(s_car_ph * 2.0f * M_PI + sus * (1.2f + p0 * 6.5f)) * clampf(env_mod * 4.0f, 0.0f, 1.0f);
             float sig = (fm * 0.75f + sus * 0.35f) * s_gate_gain;
-            /* 9-bit YM2612 DAC crossover staircase */
             float q = 32.0f + (1.0f - p2) * 224.0f;
-            sig = floorf(sig * q) / q;
-            float fc = 500.0f * powf(20.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 1.0f);
+            sig = (float)(int32_t)(sig * q) / q;
+            if (ctrl_tick) {
+                float fc = 500.0f * fast_pow2_base(4.3219281f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.0f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 36: { /* ATARI POKEY (Aggressive Square + Poly-LFSR Buzz + Sub -1/-2) */
+        case 36: { /* POLY LFSR-8 */
             float sq = ((sus > 0.0f) ? 0.58f : -0.58f) * clampf(env_mod * 3.8f, 0.0f, 1.0f) * s_gate_gain;
             float poly = sq * (1.0f - p0 * 0.65f + p0 * 0.65f * lfsr_nz);
             float sig = poly * 0.65f + sub1 * p1 * 0.65f + sub2 * p2 * 0.55f;
-            float fc = 450.0f * powf(20.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 1.4f);
+            if (ctrl_tick) {
+                float fc = 450.0f * fast_pow2_base(4.3219281f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.4f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 37: { /* SNES SPC700 (Warm 32kHz Gaussian BRR Crunch + Swell) */
+        case 37: { /* BRR ECHO 700 */
             float sig = sus * (1.0f - p3 * 0.75f + p3 * 0.75f * s_swell_env);
-            float fc = 900.0f * powf(10.0f, p1);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 0.75f);
+            if (ctrl_tick) {
+                float fc = 900.0f * fast_pow2_base(3.3219281f, p1);
+                p4_svf_set(&s_svf_a, fc, 0.75f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 38: { /* ARCADE CHIP ARP (Fast 60Hz NES Square Chord Arpeggio) */
+        case 38: { /* ARCADE 60HZ */
             float duty_thr = -0.30f + p2 * 0.60f;
             float sq = ((sus > duty_thr) ? 0.62f : -0.62f) * clampf(env_mod * 3.8f, 0.0f, 1.0f) * s_gate_gain;
-            float fc = 550.0f * powf(20.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 1.0f);
+            if (ctrl_tick) {
+                float fc = 550.0f * fast_pow2_base(4.3219281f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.0f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sq, P4_SVF_LP);
             break;
         }
-        case 39: { /* CHIP LASER + NOISE (NES Square + Pick-Attack LFSR Noise + Tri Sub) */
+        case 39: { /* LASER LFSR-NZ */
             float sq = ((sus > 0.0f) ? 0.60f : -0.60f) * clampf(env_mod * 3.8f, 0.0f, 1.0f) * s_gate_gain;
             float nz = lfsr_nz * s_chip_atk_env * p0 * 0.55f * s_gate_gain;
             float sig = sq * 0.65f + nz + nes_tri * p2 * 0.70f;
-            float fc = 500.0f * powf(22.0f, p3);
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 1.2f);
+            if (ctrl_tick) {
+                float fc = 500.0f * fast_pow2_base(4.4594316f, p3);
+                p4_svf_set(&s_svf_a, fc, 1.2f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
 
         /* ── BANK 6: LUSH / AMBIENT SYNTHS (40..47) ── */
-        case 40: { /* BLACKHOLE PAD */
+        case 40: { /* EVENT HORIZON */
             float sig = (sus * 0.70f + sub1 * p2 * 0.55f) * s_swell_env;
-            if ((i & 7u) == 0) {
-                float fc = 180.0f * powf(28.0f, clampf(p1 * 0.85f + s_swell_env * 0.25f, 0.04f, 0.96f));
+            if (ctrl_tick) {
+                float fc = 180.0f * fast_pow2_base(4.8073549f, clampf(p1 * 0.85f + s_swell_env * 0.25f, 0.04f, 0.96f));
                 p4_moog_set(&s_moog_l, fc, 0.28f, 1.1f);
             }
             sl = sr = p4_moog_process(&s_moog_l, sig);
@@ -915,17 +971,17 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 41: { /* ETHEREAL BLOOM */
             float sig = sus * s_swell_env;
-            if ((i & 7u) == 0) {
-                float fc = 400.0f * powf(22.0f, p3);
+            if (ctrl_tick) {
+                float fc = 400.0f * fast_pow2_base(4.4594316f, p3);
                 p4_svf_set(&s_svf_a, fc, 0.8f);
             }
             sl = sr = p4_svf_process(&s_svf_a, sig, P4_SVF_LP);
             break;
         }
-        case 42: { /* SOLAR WIND DRONE */
-            if ((i & 7u) == 0) {
-                float f1 = 260.0f * powf(14.0f, clampf(0.5f + 0.42f * lfo_sin * p1, 0.04f, 0.96f));
-                float f2 = 620.0f * powf(12.0f, clampf(0.5f - 0.42f * lfo_sin * p1, 0.04f, 0.96f));
+        case 42: { /* SOLAR WIND */
+            if (ctrl_tick) {
+                float f1 = 260.0f * fast_pow2_base(3.8073549f, clampf(0.5f + 0.42f * lfo_sin * p1, 0.04f, 0.96f));
+                float f2 = 620.0f * fast_pow2_base(3.5849625f, clampf(0.5f - 0.42f * lfo_sin * p1, 0.04f, 0.96f));
                 p4_svf_set(&s_svf_a, f1, 2.2f);
                 p4_svf_set(&s_svf_b, f2, 2.2f);
             }
@@ -935,18 +991,18 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             break;
         }
         case 43: { /* GLASS MARIMBA */
-            if ((i & 7u) == 0) {
-                float fc = 650.0f * powf(16.0f, p2);
+            if (ctrl_tick) {
+                float fc = 650.0f * fast_pow2_base(4.0f, p2);
                 p4_svf_set(&s_svf_a, fc, 1.4f + p1 * 3.5f);
             }
             float chime = p4_svf_process(&s_svf_a, dry, P4_SVF_BP) * 1.15f + dry * 0.45f;
             sl = sr = chime;
             break;
         }
-        case 44: { /* TAPE MEMORY (warm wow pad) */
+        case 44: { /* TAPE MEMORY */
             float sig = sus * (1.0f - p2 * 0.8f + p2 * 0.8f * s_swell_env);
-            if ((i & 7u) == 0) {
-                float fc = 260.0f * powf(24.0f, clampf(p1 + lfo_sin * p0 * 0.14f, 0.04f, 0.96f));
+            if (ctrl_tick) {
+                float fc = 260.0f * fast_pow2_base(4.5849625f, clampf(p1 + lfo_sin * p0 * 0.14f, 0.04f, 0.96f));
                 p4_moog_set(&s_moog_l, fc, 0.22f, 1.15f);
             }
             sl = sr = p4_moog_process(&s_moog_l, sig);
@@ -955,8 +1011,8 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         case 45: { /* DEEP OCEAN SUB */
             float sig = (sub1 * p0 * 0.85f + sub2 * p0 * 0.30f + sus * 0.28f) *
                         (1.0f - p2 * 0.75f + p2 * 0.75f * s_swell_env);
-            if ((i & 7u) == 0) {
-                float fc = 110.0f * powf(24.0f, clampf(p1 + lfo_sin * p3 * 0.18f, 0.03f, 0.95f));
+            if (ctrl_tick) {
+                float fc = 110.0f * fast_pow2_base(4.5849625f, clampf(p1 + lfo_sin * p3 * 0.18f, 0.03f, 0.95f));
                 p4_moog_set(&s_moog_l, fc, 0.30f, 1.1f);
             }
             float y = p4_moog_process(&s_moog_l, sig);
@@ -967,7 +1023,7 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 46: { /* CELESTIAL CHOIR */
             float sig = sus * (1.0f - p1 * 0.85f + p1 * 0.85f * s_swell_env);
-            if ((i & 7u) == 0) {
+            if (ctrl_tick) {
                 float vpos = clampf(p0 * 4.0f + lfo_sin * 0.45f, 0.0f, 3.99f);
                 int vi = (int)vpos;
                 float vf = vpos - (float)vi;
@@ -982,18 +1038,18 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 47: { /* CLOUD FREEZE */
             if (s_grain_l && s_grain_r) {
-                float glen = 12000.0f; /* 250 ms lush cloud grain */
-                s_frz_phase += 1.0f / glen;
+                const float glen = 12000.0f; /* 250 ms lush cloud grain */
+                s_frz_phase += (1.0f / 12000.0f);
                 if (s_frz_phase >= 1.0f) s_frz_phase -= 1.0f;
                 float pb = s_frz_phase + 0.5f;
                 if (pb >= 1.0f) pb -= 1.0f;
-                float wa = 0.5f - 0.5f * cosf(2.0f * M_PI * s_frz_phase);
-                float wb = 0.5f - 0.5f * cosf(2.0f * M_PI * pb);
+                float wa = 0.5f - 0.5f * p4_fast_cos_turns(s_frz_phase);
+                float wb = 1.0f - wa;
                 uint32_t base = freeze ? s_frz_start : ((s_grain_wr - 14000U) & GRAIN_BUF_MSK);
                 float gl = ((float)s_grain_l[(base + (uint32_t)(s_frz_phase * glen)) & GRAIN_BUF_MSK] * wa +
                             (float)s_grain_l[(base + (uint32_t)(pb * glen)) & GRAIN_BUF_MSK] * wb) * (1.0f / 32768.0f);
-                if ((i & 7u) == 0) {
-                    float fc = 200.0f * powf(36.0f, clampf(p1 + lfo_sin * p3 * 0.25f, 0.04f, 0.96f));
+                if (ctrl_tick) {
+                    float fc = 200.0f * fast_pow2_base(5.1699250f, clampf(p1 + lfo_sin * p3 * 0.25f, 0.04f, 0.96f));
                     p4_moog_set(&s_moog_l, fc, 0.30f, 1.1f);
                 }
                 float pad = p4_moog_process(&s_moog_l, gl * (1.1f + p0 * 0.9f));
@@ -1003,34 +1059,38 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
 
         /* ── BANK 7: INDUSTRIAL / DARK SYNTHS (48..55) ── */
-        case 48: { /* NIN SAW GRIND */
+        case 48: { /* IRON SAW GRIND */
             float asym = fast_tanh((sus + 0.18f * fabsf(sus)) * (1.6f + p0 * 3.5f));
             float sig = asym * 0.72f + sub1 * p1 * 0.65f;
-            float fc = 140.0f * powf(48.0f, clampf(p2 * 0.85f + env_mod * 1.1f, 0.03f, 0.98f));
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.20f + p3 * 0.70f, 1.9f);
+            if (ctrl_tick) {
+                float fc = 140.0f * fast_pow2_base(5.5849625f, clampf(p2 * 0.85f + env_mod * 1.1f, 0.03f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.20f + p3 * 0.70f, 1.9f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 49: { /* CYBERPUNK BASS (FM Reese + -1 Oct) */
+        case 49: { /* CYBERPUNK BASS */
             float car_hz = 55.0f + lfo_sin * p2 * 18.0f;
-            s_car_ph += car_hz / s_sr;
+            s_car_ph += car_hz * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
-            float fm = sinf(s_car_ph * 2.0f * M_PI + sus * (1.5f + p0 * 5.0f)) * clampf(env_mod * 3.5f, 0.0f, 1.0f);
+            float fm = p4_fast_sin_rad(s_car_ph * 2.0f * M_PI + sus * (1.5f + p0 * 5.0f)) * clampf(env_mod * 3.5f, 0.0f, 1.0f);
             float sig = (fm * 0.55f + sub1 * p1 * 0.75f + sus * 0.35f) * s_gate_gain;
-            float fc = 110.0f * powf(44.0f, clampf(p3 * 0.85f + lfo_sin * p2 * 0.25f, 0.03f, 0.97f));
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.48f, 1.7f);
+            if (ctrl_tick) {
+                float fc = 110.0f * fast_pow2_base(5.4594316f, clampf(p3 * 0.85f + lfo_sin * p2 * 0.25f, 0.03f, 0.97f));
+                p4_moog_set(&s_moog_l, fc, 0.48f, 1.7f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
-        case 50: { /* METAL RING CRUSH */
-            float hz = 90.0f * powf(28.0f, p0);
-            s_car_ph += hz / s_sr;
+        case 50: { /* METAL RING */
+            float hz = 90.0f * fast_pow2_base(4.8073549f, p0);
+            s_car_ph += hz * inv_sr;
             if (s_car_ph >= 1.0f) s_car_ph -= 1.0f;
-            float cs = sinf(s_car_ph * 2.0f * M_PI);
-            float cc = cosf(s_car_ph * 2.0f * M_PI);
+            float cs = p4_fast_sin_turns(s_car_ph);
+            float cc = p4_fast_cos_turns(s_car_ph);
             float drv = fast_tanh(sus * (1.2f + p3 * 3.2f));
-            float fc = 350.0f * powf(16.0f, p2);
-            if ((i & 7u) == 0) {
+            if (ctrl_tick) {
+                float fc = 350.0f * fast_pow2_base(4.0f, p2);
                 p4_svf_set(&s_svf_a, fc, 1.2f + p2 * 4.0f);
                 p4_svf_set(&s_svf_b, fc, 1.2f + p2 * 4.0f);
             }
@@ -1042,14 +1102,18 @@ void gsynth_process_block(const float *in_l, const float *in_r,
             float drv = fast_tanh(sus * (1.5f + p3 * 3.0f));
             float st = lfsr_nz * clampf(env_mod * 2.6f, 0.0f, 1.0f) * p0 * 0.60f * s_gate_gain;
             float sig = drv * 0.60f + sub1 * p1 * 0.65f + st;
-            float fc = 240.0f * powf(32.0f, p2);
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.45f, 1.6f);
+            if (ctrl_tick) {
+                float fc = 240.0f * fast_pow2_base(5.0f, p2);
+                p4_moog_set(&s_moog_l, fc, 0.45f, 1.6f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sig);
             break;
         }
         case 52: { /* DISTORTED ACID */
-            float fc = 110.0f * powf(56.0f, clampf(p2 * 0.75f + env_mod * p1 * 2.4f, 0.02f, 0.98f));
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.68f, 2.2f);
+            if (ctrl_tick) {
+                float fc = 110.0f * fast_pow2_base(5.8073549f, clampf(p2 * 0.75f + env_mod * p1 * 2.4f, 0.02f, 0.98f));
+                p4_moog_set(&s_moog_l, fc, 0.25f + p3 * 0.68f, 2.2f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, sus + sub1 * 0.45f);
             break;
         }
@@ -1062,14 +1126,18 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         }
         case 54: { /* SUB-ZERO DRONE */
             float drv = fast_tanh((sus * 0.50f + sub1 * 0.55f + sub2 * p0 * 0.75f) * (1.0f + p3 * 2.5f));
-            float fc = 120.0f * powf(30.0f, p2);
-            if ((i & 7u) == 0) p4_moog_set(&s_moog_l, fc, 0.40f, 1.4f);
+            if (ctrl_tick) {
+                float fc = 120.0f * fast_pow2_base(4.9068906f, p2);
+                p4_moog_set(&s_moog_l, fc, 0.40f, 1.4f);
+            }
             sl = sr = p4_moog_process(&s_moog_l, drv);
             break;
         }
         case 55: { /* GLITCH BITFOLD */
-            float fc = 220.0f * powf(24.0f, clampf(0.12f + s_sh_sm * p3 * 0.85f, 0.04f, 0.96f));
-            if ((i & 7u) == 0) p4_svf_set(&s_svf_a, fc, 2.5f + p3 * 4.0f);
+            if (ctrl_tick) {
+                float fc = 220.0f * fast_pow2_base(4.5849625f, clampf(0.12f + s_sh_sm * p3 * 0.85f, 0.04f, 0.96f));
+                p4_svf_set(&s_svf_a, fc, 2.5f + p3 * 4.0f);
+            }
             sl = sr = p4_svf_process(&s_svf_a, sus, P4_SVF_NOTCH);
             break;
         }
@@ -1120,7 +1188,7 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         p4_pitch_set(&s_pitch_a, -12.0f, (eng == 18) ? p0 : 0.65f, 0.0f);
         p4_pitch_process_block(&s_pitch_a, wet_l, wet_r, nframes);
         if (eng == 18) {
-            float fc = 180.0f * powf(36.0f, p1);
+            float fc = 180.0f * fast_pow2_base(5.1699250f, p1);
             p4_moog_set(&s_moog_l, fc, p2 * 0.65f, 1.0f + p3 * 1.8f);
             p4_moog_set(&s_moog_r, fc, p2 * 0.65f, 1.0f + p3 * 1.8f);
             for (size_t i = 0; i < nframes; i++) {
@@ -1219,12 +1287,12 @@ void gsynth_process_block(const float *in_l, const float *in_r,
         /* Smooth global FREEZE envelope (click-free fade in/out on all 56 engines!) */
         s_frz_env += (freeze ? 0.0012f : 0.0008f) * ((freeze ? 1.0f : 0.0f) - s_frz_env);
         if (s_frz_env > 0.0005f && s_grain_l && s_grain_r) {
-            s_frz_phase += 1.0f / frz_glen;
+            s_frz_phase += (1.0f / 12000.0f);
             if (s_frz_phase >= 1.0f) s_frz_phase -= 1.0f;
             float pb = s_frz_phase + 0.5f;
             if (pb >= 1.0f) pb -= 1.0f;
-            float wa = 0.5f - 0.5f * cosf(2.0f * M_PI * s_frz_phase);
-            float wb = 0.5f - 0.5f * cosf(2.0f * M_PI * pb);
+            float wa = 0.5f - 0.5f * p4_fast_cos_turns(s_frz_phase);
+            float wb = 1.0f - wa;
             uint32_t ia = (s_frz_start + (uint32_t)(s_frz_phase * frz_glen)) & GRAIN_BUF_MSK;
             uint32_t ib = (s_frz_start + (uint32_t)(pb * frz_glen)) & GRAIN_BUF_MSK;
             float fl = ((float)s_grain_l[ia] * wa + (float)s_grain_l[ib] * wb) * (1.0f / 32768.0f);
@@ -1255,24 +1323,17 @@ void gsynth_process_block(const float *in_l, const float *in_r,
     /* Mix 16-voice x 16-step Drum Sequencer cleanly onto master bus before soft limiter */
     strata_drums_render_add(out_l, out_r, nframes);
 
-    /* Studio Output Soft Limiter + Final Transparent Soft-Knee Ceiling (zero hard clipping) */
+    /* Studio Output Soft Limiter + Final Transparent Soft-Knee Ceiling + Peak Meters (fused pass) */
     p4_comp_process_block(&s_limiter, out_l, out_r, nframes);
     for (size_t i = 0; i < nframes; i++) {
-        out_l[i] = soft_ceiling(out_l[i]);
-        out_r[i] = soft_ceiling(out_r[i]);
-    }
-
-    /* Update Meters & Oscilloscope */
-    for (size_t i = 0; i < nframes; i++) {
+        float ol = soft_ceiling(out_l[i]);
+        float orr = soft_ceiling(out_r[i]);
+        out_l[i] = ol;
+        out_r[i] = orr;
         float ad = fabsf(dry_buf[i]);
-        float aw = fmaxf(fabsf(out_l[i]), fabsf(out_r[i]));
+        float aw = fmaxf(fabsf(ol), fabsf(orr));
         if (ad > pk_d) pk_d = ad;
         if (aw > pk_w) pk_w = aw;
-        if ((i & 1u) == 0) {
-            uint32_t si = (s_scope_wr++) & (GSYNTH_SCOPE_LEN - 1U);
-            s_scope_d[si] = dry_buf[i];
-            s_scope_w[si] = out_l[i];
-        }
     }
     if (pk_d > s_dry_pk) s_dry_pk = pk_d;
     if (pk_w > s_wet_pk) s_wet_pk = pk_w;
@@ -1287,6 +1348,4 @@ void gsynth_get_telemetry(gsynth_telemetry_t *out)
     out->gate_open = s_gate_gain;
     s_dry_pk *= 0.72f;
     s_wet_pk *= 0.72f;
-    memcpy(out->scope_dry, s_scope_d, sizeof(s_scope_d));
-    memcpy(out->scope_wet, s_scope_w, sizeof(s_scope_w));
 }

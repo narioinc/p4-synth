@@ -364,14 +364,16 @@ void p4_wavefolder_set(p4_wavefolder_t *wf, float drive, float symmetry, float m
     wf->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_wavefolder_process_block(p4_wavefolder_t *wf, float *left, float *right, size_t n)
+void IRAM_ATTR p4_wavefolder_process_block(p4_wavefolder_t *wf, float *left, float *right, size_t n)
 {
     if (!wf || wf->mix <= 0.001f) return;
     const float dry = 1.0f - wf->mix;
     const float wet = wf->mix;
+    const float sym = wf->symmetry;
+    const float drv = wf->drive;
     for (size_t i = 0; i < n; i++) {
-        float wl = sinf((left[i]  + wf->symmetry) * wf->drive) * 0.85f;
-        float wr = sinf((right[i] + wf->symmetry) * wf->drive) * 0.85f;
+        float wl = p4_fast_sin_rad((left[i]  + sym) * drv) * 0.85f;
+        float wr = p4_fast_sin_rad((right[i] + sym) * drv) * 0.85f;
         left[i]  = left[i]  * dry + wl * wet;
         right[i] = right[i] * dry + wr * wet;
     }
@@ -397,10 +399,10 @@ void p4_bitcrusher_set(p4_bitcrusher_t *bc, float bits, uint16_t downsample, flo
     bc->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right, size_t n)
+void IRAM_ATTR p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right, size_t n)
 {
     if (!bc || bc->mix <= 0.001f) return;
-    const float levels = powf(2.0f, bc->bits - 1.0f);
+    const float levels = p4_fast_exp2f(bc->bits - 1.0f);
     const float inv_lvl = 1.0f / levels;
     const float dry = 1.0f - bc->mix;
     const float wet = bc->mix;
@@ -413,15 +415,17 @@ void p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right,
 
     for (size_t i = 0; i < n; i++) {
         if (bc->hold_cnt == 0) {
-            /* Mid-tread truncation eliminates random +-1 LSB crackles on quiet note tails */
-            float ql = truncf(left[i]  * levels) * inv_lvl;
-            float qr = truncf(right[i] * levels) * inv_lvl;
-            bc->hold_l = ql;
-            bc->hold_r = qr;
+            /* Mid-tread truncation (single-cycle RV32F fcvt.w.s rtz) eliminates +-1 LSB tail chatter */
+            float sl = left[i]  * levels;
+            float sr = right[i] * levels;
+            if (sl >  65536.0f) sl =  65536.0f; else if (sl < -65536.0f) sl = -65536.0f;
+            if (sr >  65536.0f) sr =  65536.0f; else if (sr < -65536.0f) sr = -65536.0f;
+            bc->hold_l = (float)(int32_t)sl * inv_lvl;
+            bc->hold_r = (float)(int32_t)sr * inv_lvl;
         }
         if (++bc->hold_cnt >= ds) bc->hold_cnt = 0;
-        bc->lp_l += lp_coef * (bc->hold_l - bc->lp_l);
-        bc->lp_r += lp_coef * (bc->hold_r - bc->lp_r);
+        bc->lp_l = flush_denorm(bc->lp_l + lp_coef * (bc->hold_l - bc->lp_l));
+        bc->lp_r = flush_denorm(bc->lp_r + lp_coef * (bc->hold_r - bc->lp_r));
         left[i]  = left[i]  * dry + bc->lp_l * wet;
         right[i] = right[i] * dry + bc->lp_r * wet;
     }
@@ -450,20 +454,25 @@ void p4_phaser_set(p4_phaser_t *ph, float rate_hz, float depth, float feedback, 
     ph->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_phaser_process_block(p4_phaser_t *ph, float *left, float *right, size_t n)
+void IRAM_ATTR p4_phaser_process_block(p4_phaser_t *ph, float *left, float *right, size_t n)
 {
     if (!ph || ph->mix <= 0.001f) return;
     const float inc = (2.0f * (float)M_PI * ph->rate_hz) / ph->sr;
+    const float inv_sr = 1.0f / ph->sr;
     const float wet = ph->mix;
+    float al = 0.0f, ar = 0.0f;
     for (size_t i = 0; i < n; i++) {
-        float lfo_l = 0.5f + 0.5f * sinf(ph->phase);
-        float lfo_r = 0.5f + 0.5f * cosf(ph->phase);
-        float fl = 280.0f + ph->depth * 2600.0f * lfo_l;
-        float fr = 280.0f + ph->depth * 2600.0f * lfo_r;
-        float gl = tanf((float)M_PI * fl / ph->sr);
-        float gr = tanf((float)M_PI * fr / ph->sr);
-        float al = (gl - 1.0f) / (gl + 1.0f);
-        float ar = (gr - 1.0f) / (gr + 1.0f);
+        if ((i & 3u) == 0) {
+            /* 12 kHz control-rate LFO update (>= 2000x oversampled for <= 6 Hz phaser LFO) */
+            float lfo_l = 0.5f + 0.5f * p4_fast_sin_rad(ph->phase);
+            float lfo_r = 0.5f + 0.5f * p4_fast_cos_rad(ph->phase);
+            float fl = 280.0f + ph->depth * 2600.0f * lfo_l;
+            float fr = 280.0f + ph->depth * 2600.0f * lfo_r;
+            float gl = p4_fast_tan_pi(fl * inv_sr);
+            float gr = p4_fast_tan_pi(fr * inv_sr);
+            al = (gl - 1.0f) / (gl + 1.0f);
+            ar = (gr - 1.0f) / (gr + 1.0f);
+        }
 
         float xl = left[i]  + ph->fb_l * ph->feedback;
         float xr = right[i] + ph->fb_r * ph->feedback;
@@ -475,8 +484,8 @@ void p4_phaser_process_block(p4_phaser_t *ph, float *left, float *right, size_t 
             ph->z_r[s] = flush_denorm(xr + ar * yr);
             xr = yr;
         }
-        ph->fb_l = tanhf(xl);
-        ph->fb_r = tanhf(xr);
+        ph->fb_l = fx_fast_tanhf(xl);
+        ph->fb_r = fx_fast_tanhf(xr);
         left[i]  = left[i]  * (1.0f - wet * 0.5f) + xl * wet * 0.5f;
         right[i] = right[i] * (1.0f - wet * 0.5f) + xr * wet * 0.5f;
 
@@ -508,7 +517,7 @@ void p4_flanger_set(p4_flanger_t *fl, float rate_hz, float depth_ms, float feedb
     fl->mix = fmaxf(0.0f, fminf(mix, 1.0f));
 }
 
-void p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_t n)
+void IRAM_ATTR p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_t n)
 {
     if (!fl || fl->mix <= 0.001f) return;
     const uint32_t mask = P4_FLANGER_BUF_LEN - 1u;
@@ -516,12 +525,12 @@ void p4_flanger_process_block(p4_flanger_t *fl, float *left, float *right, size_
     const float depth = (fl->depth_ms * 0.001f) * fl->sr;
     const float wet = fl->mix;
     for (size_t i = 0; i < n; i++) {
-        float dl = 4.0f + (0.5f + 0.5f * sinf(fl->phase)) * depth;
-        float dr = 4.0f + (0.5f + 0.5f * cosf(fl->phase)) * depth;
+        float dl = 4.0f + (0.5f + 0.5f * p4_fast_sin_rad(fl->phase)) * depth;
+        float dr = 4.0f + (0.5f + 0.5f * p4_fast_cos_rad(fl->phase)) * depth;
         float wl = read_delay_lin(fl->buf_l, mask, fl->wr, dl);
         float wr = read_delay_lin(fl->buf_r, mask, fl->wr, dr);
-        fl->buf_l[fl->wr] = tanhf(left[i]  + wl * fl->feedback);
-        fl->buf_r[fl->wr] = tanhf(right[i] + wr * fl->feedback);
+        fl->buf_l[fl->wr] = fx_fast_tanhf(left[i]  + wl * fl->feedback);
+        fl->buf_r[fl->wr] = fx_fast_tanhf(right[i] + wr * fl->feedback);
         left[i]  = left[i]  * (1.0f - wet * 0.5f) + wl * wet * 0.5f;
         right[i] = right[i] * (1.0f - wet * 0.5f) + wr * wet * 0.5f;
         fl->wr = (fl->wr + 1u) & mask;

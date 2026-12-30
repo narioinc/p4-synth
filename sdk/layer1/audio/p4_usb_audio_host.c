@@ -5,7 +5,7 @@
 #include <math.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/semphr.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "usb/usb_host.h"
@@ -45,7 +45,6 @@ static uint8_t                    s_dev_addr = 0;
 static uac_stream_info_t          s_stream;
 static usb_transfer_t            *s_iso_xfers[UAC_NUM_ISO_URBS];
 static usb_transfer_t            *s_ctrl_xfer = NULL;
-static SemaphoreHandle_t          s_ctrl_sem = NULL;
 static volatile bool              s_dev_gone = false;
 static volatile uint8_t           s_pending_addr = 0;
 
@@ -55,8 +54,10 @@ static float    *s_ring_r = NULL;
 static volatile uint32_t s_ring_w = 0;
 static volatile uint32_t s_ring_r_idx = 0;
 
-/* Core 1 drift-compensating fractional resampler state */
-static double s_frac_pos = 0.0;
+/* Core 1 drift-compensating fractional resampler state (single-precision float32:
+ * wraps [0, 1) every sample -> 0.06 ppm precision in 1 RV32F hardware cycle, avoiding
+ * ~45-cycle libgcc software double emulation on ESP32-P4 rv32imafc) */
+static float  s_frac_pos = 0.0f;
 static float  s_hist_l[4] = {0};
 static float  s_hist_r[4] = {0};
 static bool   s_primed = false;
@@ -222,7 +223,7 @@ static void iso_in_cb(usb_transfer_t *xfer)
 
     size_t offset = 0;
     uint32_t w = s_ring_w;
-    uint32_t r = s_ring_r_idx;
+    uint32_t r = __atomic_load_n(&s_ring_r_idx, __ATOMIC_ACQUIRE);
     float pk_l = s_st.peak_l;
     float pk_r = s_st.peak_r;
     int32_t raw_pk = s_st.raw_peak_i32;
@@ -232,33 +233,63 @@ static void iso_in_cb(usb_transfer_t *xfer)
         if (pkt->status == USB_TRANSFER_STATUS_COMPLETED && pkt->actual_num_bytes >= frame_bytes && frame_bytes > 0) {
             s_st.rx_packets++;
             const uint8_t *buf = xfer->data_buffer + offset;
-            size_t nframes = pkt->actual_num_bytes / frame_bytes;
-            for (size_t f = 0; f < nframes; f++) {
-                const uint8_t *fp = buf + f * frame_bytes;
-                float fl = unpack_sample(fp, subslot, bit_res, &raw_pk);
-                float fr = (ch >= 2) ? unpack_sample(fp + subslot, subslot, bit_res, &raw_pk) : fl;
+            if (ch == 2 && subslot == 4) {
+                /* Fast path: UAC 2.0 stereo S32_LE (8 bytes/frame -> shift instead of divide, zero per-sample branches) */
+                const float k_s32 = 1.0f / 2147483648.0f;
+                size_t nframes = (size_t)pkt->actual_num_bytes >> 3;
+                for (size_t f = 0; f < nframes; f++) {
+                    const uint8_t *fp = buf + (f << 3);
+                    int32_t vl = (int32_t)((uint32_t)fp[0] | ((uint32_t)fp[1] << 8) |
+                                           ((uint32_t)fp[2] << 16) | ((uint32_t)fp[3] << 24));
+                    int32_t vr = (int32_t)((uint32_t)fp[4] | ((uint32_t)fp[5] << 8) |
+                                           ((uint32_t)fp[6] << 16) | ((uint32_t)fp[7] << 24));
+                    int32_t avl = (vl < 0) ? ((vl == INT32_MIN) ? INT32_MAX : -vl) : vl;
+                    int32_t avr = (vr < 0) ? ((vr == INT32_MIN) ? INT32_MAX : -vr) : vr;
+                    if (avl > raw_pk) raw_pk = avl;
+                    if (avr > raw_pk) raw_pk = avr;
+                    float fl = (float)vl * k_s32;
+                    float fr = (float)vr * k_s32;
+                    float al = fabsf(fl), ar = fabsf(fr);
+                    if (al > pk_l) pk_l = al;
+                    if (ar > pk_r) pk_r = ar;
+                    if ((w - r) < UAC_RING_FRAMES) {
+                        uint32_t idx = w & UAC_RING_MASK;
+                        s_ring_l[idx] = fl;
+                        s_ring_r[idx] = fr;
+                        w++;
+                        s_st.rx_frames++;
+                    } else {
+                        s_st.overruns++;
+                    }
+                }
+            } else {
+                size_t nframes = pkt->actual_num_bytes / frame_bytes;
+                for (size_t f = 0; f < nframes; f++) {
+                    const uint8_t *fp = buf + f * frame_bytes;
+                    float fl = unpack_sample(fp, subslot, bit_res, &raw_pk);
+                    float fr = (ch >= 2) ? unpack_sample(fp + subslot, subslot, bit_res, &raw_pk) : fl;
 
-                float al = fabsf(fl);
-                float ar = fabsf(fr);
-                if (al > pk_l) pk_l = al;
-                if (ar > pk_r) pk_r = ar;
+                    float al = fabsf(fl);
+                    float ar = fabsf(fr);
+                    if (al > pk_l) pk_l = al;
+                    if (ar > pk_r) pk_r = ar;
 
-                if ((w - r) < UAC_RING_FRAMES) {
-                    uint32_t idx = w & UAC_RING_MASK;
-                    s_ring_l[idx] = fl;
-                    s_ring_r[idx] = fr;
-                    w++;
-                    s_st.rx_frames++;
-                } else {
-                    s_st.overruns++;
+                    if ((w - r) < UAC_RING_FRAMES) {
+                        uint32_t idx = w & UAC_RING_MASK;
+                        s_ring_l[idx] = fl;
+                        s_ring_r[idx] = fr;
+                        w++;
+                        s_st.rx_frames++;
+                    } else {
+                        s_st.overruns++;
+                    }
                 }
             }
         }
         offset += pkt->num_bytes;
     }
 
-    __sync_synchronize();
-    s_ring_w = w;
+    __atomic_store_n(&s_ring_w, w, __ATOMIC_RELEASE);
     s_st.peak_l = pk_l;
     s_st.peak_r = pk_r;
     s_st.raw_peak_i32 = raw_pk;
@@ -473,7 +504,6 @@ esp_err_t p4_usb_audio_host_start(const p4_usb_audio_host_config_t *cfg)
     if (!s_ring_l || !s_ring_r) {
         return ESP_ERR_NO_MEM;
     }
-    s_ctrl_sem = xSemaphoreCreateBinary();
 
     if (s_cfg.install_usb_host) {
         usb_host_config_t hcfg = {
@@ -507,7 +537,7 @@ void p4_usb_audio_host_get_status(p4_usb_audio_host_status_t *out)
     s_st.peak_r *= 0.65f;
 }
 
-static inline float hermite4(float y0, float y1, float y2, float y3, float t)
+static inline float IRAM_ATTR hermite4(float y0, float y1, float y2, float y3, float t)
 {
     float c0 = y1;
     float c1 = 0.5f * (y2 - y0);
@@ -516,7 +546,7 @@ static inline float hermite4(float y0, float y1, float y2, float y3, float t)
     return ((c3 * t + c2) * t + c1) * t + c0;
 }
 
-size_t p4_usb_audio_host_read(float *left, float *right, size_t num_frames)
+size_t IRAM_ATTR p4_usb_audio_host_read(float *left, float *right, size_t num_frames)
 {
     if (!left || !right || num_frames == 0) return 0;
     if (!s_st.streaming || !s_ring_l || !s_ring_r) {
@@ -525,7 +555,7 @@ size_t p4_usb_audio_host_read(float *left, float *right, size_t num_frames)
         return 0;
     }
 
-    uint32_t w = s_ring_w;
+    uint32_t w = __atomic_load_n(&s_ring_w, __ATOMIC_ACQUIRE);
     uint32_t r = s_ring_r_idx;
     uint32_t avail = w - r;
     const uint32_t target = s_cfg.target_fill_frames ? s_cfg.target_fill_frames : 192U;
@@ -542,25 +572,25 @@ size_t p4_usb_audio_host_read(float *left, float *right, size_t num_frames)
             s_hist_l[k] = s_ring_l[idx];
             s_hist_r[k] = s_ring_r[idx];
         }
-        s_ring_r_idx = r;
-        s_frac_pos = 0.0;
+        __atomic_store_n(&s_ring_r_idx, r, __ATOMIC_RELEASE);
+        s_frac_pos = 0.0f;
         s_pi_integ = 0.0f;
         s_primed = true;
         avail = w - r;
     }
 
-    /* PI controller nudges resampling step by +-0.25% to lock ring fill to target */
+    /* PI controller nudges resampling step by +-0.25% to lock ring fill to target (single-precision RV32F) */
     float err = (float)((int32_t)avail - (int32_t)target);
     s_pi_integ += err * 1.5e-8f;
     if (s_pi_integ > 0.002f) s_pi_integ = 0.002f;
     if (s_pi_integ < -0.002f) s_pi_integ = -0.002f;
-    double step = 1.0 + (double)(err * 6.0e-6f + s_pi_integ);
-    if (step < 0.996) step = 0.996;
-    if (step > 1.004) step = 1.004;
+    float step = 1.0f + (err * 6.0e-6f + s_pi_integ);
+    if (step < 0.996f) step = 0.996f;
+    if (step > 1.004f) step = 1.004f;
 
     for (size_t i = 0; i < num_frames; i++) {
-        while (s_frac_pos >= 1.0) {
-            s_frac_pos -= 1.0;
+        while (s_frac_pos >= 1.0f) {
+            s_frac_pos -= 1.0f;
             if (r != w) {
                 uint32_t idx = (r++) & UAC_RING_MASK;
                 s_hist_l[0] = s_hist_l[1]; s_hist_l[1] = s_hist_l[2]; s_hist_l[2] = s_hist_l[3];
@@ -575,13 +605,12 @@ size_t p4_usb_audio_host_read(float *left, float *right, size_t num_frames)
                 s_hist_r[3] = 0.0f;
             }
         }
-        float t = (float)s_frac_pos;
+        float t = s_frac_pos;
         left[i]  = hermite4(s_hist_l[0], s_hist_l[1], s_hist_l[2], s_hist_l[3], t);
         right[i] = hermite4(s_hist_r[0], s_hist_r[1], s_hist_r[2], s_hist_r[3], t);
         s_frac_pos += step;
     }
 
-    __sync_synchronize();
-    s_ring_r_idx = r;
+    __atomic_store_n(&s_ring_r_idx, r, __ATOMIC_RELEASE);
     return num_frames;
 }

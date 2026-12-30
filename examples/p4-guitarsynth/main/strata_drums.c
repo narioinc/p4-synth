@@ -1,7 +1,9 @@
 #include "strata_drums.h"
+#include "p4synth/p4_fastmath.h"
 
 #include <string.h>
 #include <math.h>
+#include "esp_attr.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846f
@@ -158,11 +160,11 @@ strata_drums_state_t *strata_drums_state(void) { return &s_st; }
 const char *strata_drums_voice_name(uint8_t voice) { return k_voice_names[voice & 15u]; }
 const char *strata_drums_kit_name(uint8_t kit_idx) { return k_kit_names[kit_idx < STRATA_DRUM_KITS ? kit_idx : 0]; }
 
-static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile_t *kp)
+static float IRAM_ATTR render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile_t *kp,
+                                           float inv_sr, float inv_dm)
 {
     float out = 0.0f;
     float pm = kp->pitch_mul;
-    float dm = kp->decay_mul;
     float nz = white_noise();
 
     switch (idx) {
@@ -171,27 +173,28 @@ static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile
         float base = (idx == 0) ? 48.0f : 38.0f;
         float sweep = (idx == 0) ? 145.0f : 95.0f;
         float hz = (base + sweep * v->p_env) * pm;
-        v->phase += hz / s_sr;
+        v->phase += hz * inv_sr;
         if (v->phase >= 1.0f) v->phase -= 1.0f;
-        float body = sinf(v->phase * 2.0f * M_PI);
-        if (kp->chip_bits > 0.0f) body = (v->phase < 0.5f) ? (1.0f - 4.0f * fabsf(v->phase - 0.25f)) : -(1.0f - 4.0f * fabsf(v->phase - 0.75f));
-        float click = (v->age < 120) ? (nz * 0.25f * (1.0f - (float)v->age / 120.0f)) : 0.0f;
+        float body = (kp->chip_bits > 0.0f)
+            ? ((v->phase < 0.5f) ? (1.0f - 4.0f * fabsf(v->phase - 0.25f)) : -(1.0f - 4.0f * fabsf(v->phase - 0.75f)))
+            : p4_fast_sin_turns(v->phase);
+        float click = (v->age < 120) ? (nz * 0.25f * (1.0f - (float)v->age * (1.0f / 120.0f))) : 0.0f;
         out = (body * 0.92f + click) * v->env;
         v->p_env *= 0.9962f;
-        v->env   *= (idx == 0) ? (1.0f - 0.00018f / dm) : (1.0f - 0.00011f / dm);
+        v->env   *= (idx == 0) ? (1.0f - 0.00018f * inv_dm) : (1.0f - 0.00011f * inv_dm);
         break;
     }
     case 2: /* SNARE */
     case 3: /* SNARE 2 (Tight) */ {
         float hz = ((idx == 2 ? 175.0f : 230.0f) + 90.0f * v->p_env) * pm;
-        v->phase += hz / s_sr;
+        v->phase += hz * inv_sr;
         if (v->phase >= 1.0f) v->phase -= 1.0f;
         float hp = 0.78f * (v->hp_y1 + nz - v->hp_x1);
         v->hp_x1 = nz; v->hp_y1 = hp;
-        float body = sinf(v->phase * 2.0f * M_PI) * v->p_env;
+        float body = p4_fast_sin_turns(v->phase) * v->p_env;
         out = (body * 0.55f + hp * 0.65f) * v->env;
         v->p_env *= 0.9945f;
-        v->env   *= (idx == 2) ? (1.0f - 0.00028f / dm) : (1.0f - 0.00042f / dm);
+        v->env   *= (idx == 2) ? (1.0f - 0.00028f * inv_dm) : (1.0f - 0.00042f * inv_dm);
         break;
     }
     case 4: /* CLAP (3-tap burst) */ {
@@ -203,26 +206,26 @@ static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile
             burst = (m < 260) ? 1.0f : 0.25f;
         }
         out = hp * burst * v->env * 0.90f;
-        v->env *= (1.0f - 0.00026f / dm);
+        v->env *= (1.0f - 0.00026f * inv_dm);
         break;
     }
     case 5: /* RIM */ {
         float hz = 780.0f * pm;
-        v->phase += hz / s_sr;
+        v->phase += hz * inv_sr;
         if (v->phase >= 1.0f) v->phase -= 1.0f;
-        out = (sinf(v->phase * 2.0f * M_PI) * 0.7f + nz * 0.35f) * v->env;
-        v->env *= (1.0f - 0.0014f / dm);
+        out = (p4_fast_sin_turns(v->phase) * 0.7f + nz * 0.35f) * v->env;
+        v->env *= (1.0f - 0.0014f * inv_dm);
         break;
     }
     case 6: /* CLOSED HAT */
     case 7: /* OPEN HAT */ {
         float hp = 0.92f * (v->hp_y1 + nz - v->hp_x1);
         v->hp_x1 = nz; v->hp_y1 = hp;
-        v->phase  += (3120.0f * pm) / s_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
-        v->phase2 += (4780.0f * pm) / s_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
+        v->phase  += (3120.0f * pm) * inv_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
+        v->phase2 += (4780.0f * pm) * inv_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
         float met = ((v->phase < 0.5f) ? 0.35f : -0.35f) * ((v->phase2 < 0.5f) ? 1.0f : -1.0f);
         out = (hp * 0.55f + met * 0.45f) * v->env * 0.65f;
-        v->env *= (idx == 6) ? (1.0f - 0.0011f / dm) : (1.0f - 0.00018f / dm);
+        v->env *= (idx == 6) ? (1.0f - 0.0011f * inv_dm) : (1.0f - 0.00018f * inv_dm);
         break;
     }
     case 8:  /* LO TOM */
@@ -230,10 +233,10 @@ static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile
     case 10: /* HI TOM */ {
         float base = (idx == 8) ? 72.0f : ((idx == 9) ? 112.0f : 165.0f);
         float hz = (base + base * 0.8f * v->p_env) * pm;
-        v->phase += hz / s_sr; if (v->phase >= 1.0f) v->phase -= 1.0f;
-        out = sinf(v->phase * 2.0f * M_PI) * v->env * 0.85f;
+        v->phase += hz * inv_sr; if (v->phase >= 1.0f) v->phase -= 1.0f;
+        out = p4_fast_sin_turns(v->phase) * v->env * 0.85f;
         v->p_env *= 0.9965f;
-        v->env   *= (1.0f - 0.00022f / dm);
+        v->env   *= (1.0f - 0.00022f * inv_dm);
         break;
     }
     case 11: /* CRASH */
@@ -242,42 +245,42 @@ static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile
         v->hp_x1 = nz; v->hp_y1 = hp;
         float f1 = (idx == 11) ? 2640.0f : 3420.0f;
         float f2 = (idx == 11) ? 3910.0f : 5180.0f;
-        v->phase  += (f1 * pm) / s_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
-        v->phase2 += (f2 * pm) / s_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
-        float bell = sinf(v->phase * 2.0f * M_PI) * sinf(v->phase2 * 2.0f * M_PI);
+        v->phase  += (f1 * pm) * inv_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
+        v->phase2 += (f2 * pm) * inv_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
+        float bell = p4_fast_sin_turns(v->phase) * p4_fast_sin_turns(v->phase2);
         out = (hp * (idx == 11 ? 0.55f : 0.25f) + bell * (idx == 11 ? 0.45f : 0.75f)) * v->env * 0.65f;
-        v->env *= (idx == 11) ? (1.0f - 0.00009f / dm) : (1.0f - 0.00016f / dm);
+        v->env *= (idx == 11) ? (1.0f - 0.00009f * inv_dm) : (1.0f - 0.00016f * inv_dm);
         break;
     }
     case 13: /* PERC 1 (Cowbell / Metallic FM) */ {
-        v->phase  += (540.0f * pm) / s_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
-        v->phase2 += (800.0f * pm) / s_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
+        v->phase  += (540.0f * pm) * inv_sr; if (v->phase  >= 1.0f) v->phase  -= 1.0f;
+        v->phase2 += (800.0f * pm) * inv_sr; if (v->phase2 >= 1.0f) v->phase2 -= 1.0f;
         float s1 = (v->phase  < 0.5f) ? 0.5f : -0.5f;
         float s2 = (v->phase2 < 0.5f) ? 0.5f : -0.5f;
         out = (s1 + s2) * 0.55f * v->env;
-        v->env *= (1.0f - 0.00042f / dm);
+        v->env *= (1.0f - 0.00042f * inv_dm);
         break;
     }
     case 14: /* PERC 2 (Conga / Blip) */ {
         float hz = (260.0f + 220.0f * v->p_env) * pm;
-        v->phase += hz / s_sr; if (v->phase >= 1.0f) v->phase -= 1.0f;
-        out = sinf(v->phase * 2.0f * M_PI) * v->env * 0.78f;
+        v->phase += hz * inv_sr; if (v->phase >= 1.0f) v->phase -= 1.0f;
+        out = p4_fast_sin_turns(v->phase) * v->env * 0.78f;
         v->p_env *= 0.993f;
-        v->env   *= (1.0f - 0.00045f / dm);
+        v->env   *= (1.0f - 0.00045f * inv_dm);
         break;
     }
     case 15: /* SHAKER */ {
         float hp = 0.88f * (v->hp_y1 + nz - v->hp_x1);
         v->hp_x1 = nz; v->hp_y1 = hp;
         out = hp * v->env * 0.45f;
-        v->env *= (1.0f - 0.00085f / dm);
+        v->env *= (1.0f - 0.00085f * inv_dm);
         break;
     }
     }
 
     v->age++;
     if (kp->chip_bits > 0.0f) {
-        out = truncf(out * kp->chip_bits) / kp->chip_bits;
+        out = (float)(int32_t)(out * kp->chip_bits) * (1.0f / kp->chip_bits);
     }
     v->lp_y1 += kp->tone_lp * (out - v->lp_y1);
     if (v->env < 0.0005f) {
@@ -287,7 +290,7 @@ static float render_voice_sample(uint8_t idx, drum_voice_t *v, const kit_profile
     return fast_tanh(v->lp_y1 * kp->drive) * v->vel;
 }
 
-void strata_drums_render_add(float *out_l, float *out_r, size_t nframes)
+void IRAM_ATTR strata_drums_render_add(float *out_l, float *out_r, size_t nframes)
 {
     if (!out_l || !out_r || nframes == 0) return;
 
@@ -315,6 +318,8 @@ void strata_drums_render_add(float *out_l, float *out_r, size_t nframes)
     const float bpm = (s_st.bpm < 60.0f) ? 60.0f : ((s_st.bpm > 180.0f) ? 180.0f : s_st.bpm);
     const float base_step_samples = (s_sr * 15.0f) / bpm; /* 16th note in samples */
     const float vol = s_st.volume * 0.58f;
+    const float inv_sr = 1.0f / s_sr;
+    const float inv_dm = 1.0f / kp->decay_mul;
 
     /* Subtle stereo pan table across the 16 voices */
     static const float k_pan[STRATA_DRUM_VOICES] = {
@@ -348,7 +353,7 @@ void strata_drums_render_add(float *out_l, float *out_r, size_t nframes)
         float dl = 0.0f, dr = 0.0f;
         for (uint8_t v = 0; v < STRATA_DRUM_VOICES; v++) {
             if (!s_v[v].active) continue;
-            float s = render_voice_sample(v, &s_v[v], kp);
+            float s = render_voice_sample(v, &s_v[v], kp, inv_sr, inv_dm);
             dl += s * (1.0f - k_pan[v] * 0.55f);
             dr += s * (0.45f + k_pan[v] * 0.55f);
         }

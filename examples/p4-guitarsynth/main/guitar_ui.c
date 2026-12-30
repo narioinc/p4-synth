@@ -44,6 +44,8 @@ static int   s_drag_y0   = 0;
 static float s_drag_v0   = 0.0f;
 
 static p4_settings_theme_t s_set_theme;
+static float s_knob_cos[49];
+static float s_knob_sin[49];
 
 static uint16_t bank_color(uint8_t bank)
 {
@@ -80,6 +82,13 @@ void guitar_ui_init(void)
         .synth_title    = "P4-STRATA",
         .on_panic       = NULL,
     };
+    const float a_start = 135.0f * (M_PI / 180.0f);
+    const float a_span  = 270.0f * (M_PI / 180.0f);
+    for (int s = 0; s <= 48; s++) {
+        float ang = a_start + a_span * ((float)s / 48.0f);
+        s_knob_cos[s] = cosf(ang);
+        s_knob_sin[s] = sinf(ang);
+    }
     p4_settings_init();
 }
 
@@ -125,8 +134,7 @@ static void draw_knob(int x, int y, int w, int h, const char *label,
     int lit_steps = (int)(val * (float)steps + 0.5f);
 
     for (int s = 0; s <= steps; s++) {
-        float ang = a_start + a_span * ((float)s / (float)steps);
-        float ca = cosf(ang), sa = sinf(ang);
+        float ca = s_knob_cos[s], sa = s_knob_sin[s];
         uint16_t col = (s <= lit_steps) ? accent : COL_PANEL2;
         for (int dr = -2; dr <= 2; dr++) {
             int px = cx + (int)((float)(r_arc + dr) * ca);
