@@ -55,41 +55,39 @@ Complete conflict-free wiring guide for the full **P4-One** desktop console: **1
 ## 3. Control Surface Connection Diagram
 
 ```text
-                WAVESHARE ESP32-P4-WIFI6-DEV-KIT (40-Pin Header)
-  ┌───────────────────────────────────────────────────────────────────────────┐
-  │  3.3V ────┬──────────────────┬──────────────────┬────────────────────┐    │
-  │  GND  ────┼──┬───────────────┼──┬───────────────┼──┬─────────────────┤    │
-  │           │  │               │  │               │  │                 │    │
-  │  GPIO 7  (SDA) ──────────────┼──┼───────────────┼──┼───────────┐     │    │
-  │  GPIO 8  (SCL) ──────────────┼──┼───────────────┼──┼────────┐  │     │    │
-  │  GPIO 2  (INT1) ─────────────┼──┼─────────┐     │  │        │  │     │    │
-  │  GPIO 3  (INT2) ─────────────┼──┼─────────┼─────┼──┼─────┐  │  │     │    │
-  │  GPIO 22 (ADC1_CH6) ─────────┼──┼────┐    │     │  │     │  │  │     │    │
-  │  GPIO 23 (ADC1_CH7) ─────────┼──┼──┐ │    │     │  │     │  │  │     │    │
-  └───────────┴──┴───────────────┴──┴──┼─┼────┼─────┴──┴─────┼──┼──┼─────┴────┘
-              │  │                     │ │    │              │  │  │
-              │  │     ┌───────────────┘ │    │              │  │  │
-              ▼  ▼     ▼                 ▼    │              │  │  │
-       ┌──────────────┐ ┌──────────────┐      │              │  │  │
-       │  FADER 1     │ │  FADER 2     │      │              │  │  │
-       │  (92mm 10k)  │ │  (92mm 10k)  │      │              │  │  │
-       │  VCC -> 3.3V │ │  VCC -> 3.3V │      │              │  │  │
-       │  GND -> GND  │ │  GND -> GND  │      │              │  │  │
-       │  OTA -> G22  │ │  OTA -> G23  │      │              │  │  │
-       └──────────────┘ └──────────────┘      │              │  │  │
-                                              ▼              │  ▼  ▼
-             ┌──────────────────────────────────────┐        │ ┌──────────────────────────────────────┐
-             │  DFRobot Gravity MCP23017 #1 (0x20)  │        │ │  DFRobot Gravity MCP23017 #2 (0x21)  │
-             │  DIP: A2=0, A1=0, A0=0               │        │ │  DIP: A2=0, A1=0, A0=1               │
-             │  Gravity I2C: +=3.3V -=GND D=G7 C=G8 │        │ │  Gravity I2C: +=3.3V -=GND D=G7 C=G8 │
-             │  Interrupt:   IA -> GPIO 2           │        └►│  Interrupt:   IA -> GPIO 3           │
-             ├──────────────────────────────────────┤          ├──────────────────────────────────────┤
-             │  PA0..PA7 : ENC 1..4  (A, B pairs)   │          │  PA0..PA3 : ENC 9..10 (A, B pairs)   │
-             │  PB0..PB7 : ENC 5..8  (A, B pairs)   │          │  PA4..PA7 : ENC 1..4  (SW push)      │
-             └──────────────────────────────────────┘          │  PB0..PB5 : ENC 5..10 (SW push)      │
-                                                               │  PB6..PB7 : 2 SPARE DIGITAL PINS     │
-                                                               └──────────────────────────────────────┘
+               WAVESHARE ESP32-P4-WIFI6-DEV-KIT (40-Pin Header)
+  ┌─────────────────────────────────────────────────────────────────────────┐
+  │  3.3V / GND      GPIO 7 (SDA)       GPIO 2 (INT1)    GPIO 22 (ADC1_CH6) │
+  │  (Power Bus)     GPIO 8 (SCL)       GPIO 3 (INT2)    GPIO 23 (ADC1_CH7) │
+  └───────┬────────────────┬─────────────────┬────────────────────┬─────────┘
+          │                │                 │                    │
+          │ 3.3V & GND     │ Shared I2C Bus  │ Interrupts         │ Fader Wipers
+          │ (all devices)  │ (G7=D, G8=C)    │ (IA only; IB=NC)   │
+          │                │                 │                    │
+          ├──► FADER 1 (92mm 10k): VCC=3.3V, GND=GND, OTA ◄───────┼── GPIO 22
+          ├──► FADER 2 (92mm 10k): VCC=3.3V, GND=GND, OTA ◄───────┴── GPIO 23
+          │                │                 │
+          ├────────────────┼─────────────────┼─────────────────────┐
+          │                ├─────────────────┼─────────────────────┼────────┐
+          │                │                 ├─────────────────────┼────────┼────────┐
+          ▼                ▼                 ▼                     ▼        ▼        ▼
+       (+ / -)          (D / C)          (IA=G2)                (+ / -)  (D / C)  (IA=G3)
+  ┌────────────────────────────────────────────┐   ┌────────────────────────────────────────────┐
+  │  DFRobot Gravity MCP23017 #1 (0x20)        │   │  DFRobot Gravity MCP23017 #2 (0x21)        │
+  │  DIP: A2=0, A1=0, A0=0                     │   │  DIP: A2=0, A1=0, A0=1                     │
+  │  Gravity I2C: +=3.3V  -=GND  D=G7  C=G8    │   │  Gravity I2C: +=3.3V  -=GND  D=G7  C=G8    │
+  │  Interrupt:   IA -> GPIO 2  (IB = NC)      │   │  Interrupt:   IA -> GPIO 3  (IB = NC)      │
+  ├────────────────────────────────────────────┤   ├────────────────────────────────────────────┤
+  │  PA0..PA7 : ENC 1..4  (S1/S2 phase pairs)  │   │  PA0..PA3 : ENC 9..10 (S1/S2 phase pairs)  │
+  │  PB0..PB7 : ENC 5..8  (S1/S2 phase pairs)  │   │  PA4..PA7 : ENC 1..4  (KEY push-switches)  │
+  └────────────────────────────────────────────┘   │  PB0..PB5 : ENC 5..10 (KEY push-switches)  │
+                                                   │  PB6..PB7 : 2 SPARE DIGITAL PINS           │
+                                                   └────────────────────────────────────────────┘
 ```
+
+> **Shared I²C Bus (`MCP1` + `MCP2` in parallel):** Both `MCP23017 #1 (0x20)` and `MCP23017 #2 (0x21)` connect in parallel to **`3.3V` (`+`)**, **`GND` (`-`)**, **`GPIO 7` (`D` / `SDA`)**, and **`GPIO 8` (`C` / `SCL`)** — only their DIP switches differ (`0x20` vs `0x21`).
+>
+> **Interrupts (`IA` only, leave `IB` unconnected):** The MCP23017 supports **interrupt mirroring (`IOCON.MIRROR = 1`)**, which ORs both Port A and Port B onto `IA`, so `IB` is never needed. The current Layer 1 driver polls both MCP23017 chips directly over I²C, so wiring `IA → GPIO 2 / GPIO 3` is optional today (recommended to future-proof for interrupt-driven wake).
 
 > **Why `GPIO 22` & `GPIO 23` for the Faders?** On ESP32-P4, `ADC1_CH0..3` (`GPIO 16–19`) are occupied by the onboard ESP32-C6 4-bit SDIO Wi-Fi link. **`GPIO 22` (`ADC1_CH6`)** and **`GPIO 23` (`ADC1_CH7`)** are 100% free on the Waveshare 40-pin header.
 
