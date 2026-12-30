@@ -314,6 +314,14 @@ float p4_ctrl_get_value(uint16_t id)
     return (idx >= 0) ? s_slots[idx].value : 0.0f;
 }
 
+void p4_ctrl_set_adc_cal(uint16_t id, uint16_t adc_min, uint16_t adc_max)
+{
+    int idx = find_slot(id);
+    if (idx < 0) return;
+    s_slots[idx].desc.hw.adc_min = adc_min;
+    s_slots[idx].desc.hw.adc_max = adc_max;
+}
+
 void p4_ctrl_set_led(uint16_t id, uint8_t level)
 {
     int idx = find_slot(id);
@@ -427,12 +435,17 @@ static void hw_scanner_task(void *arg)
             } else if (hw->type == P4_HW_ADC && s_adc1 && hw->adc_channel >= 0) {
                 int raw = 0;
                 if (adc_oneshot_read(s_adc1, (adc_channel_t)hw->adc_channel, &raw) == ESP_OK) {
-                    float norm = (float)raw / 4095.0f;
+                    int lo = (int)hw->adc_min;
+                    int hi = (hw->adc_max != 0) ? (int)hw->adc_max : 4095;
+                    float norm = (hi != lo) ? (float)(raw - lo) / (float)(hi - lo) : 0.0f;
                     if (norm < 0.0f) norm = 0.0f;
                     if (norm > 1.0f) norm = 1.0f;
                     s->hw_adc_smooth += 0.25f * (norm - s->hw_adc_smooth);
-                    if (fabsf(s->hw_adc_smooth - s->value) > 0.008f) {
-                        p4_ctrl_set_value(s->desc.id, s->hw_adc_smooth, P4_CTRL_SRC_HARDWARE);
+                    float out = s->hw_adc_smooth;
+                    if (norm == 0.0f && out < 0.01f) out = 0.0f;
+                    if (norm == 1.0f && out > 0.99f) out = 1.0f;
+                    if (fabsf(out - s->value) > 0.008f || ((out == 0.0f || out == 1.0f) && out != s->value)) {
+                        p4_ctrl_set_value(s->desc.id, out, P4_CTRL_SRC_HARDWARE);
                     }
                 }
             } else if (hw->type == P4_HW_FSR_PAD && s_adc1 && hw->adc_channel >= 0) {

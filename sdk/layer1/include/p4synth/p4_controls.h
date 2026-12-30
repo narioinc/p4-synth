@@ -69,6 +69,8 @@ typedef struct {
     int8_t adc_channel;     /*!< ADC channel for pots/faders/FSR pads (-1 if unused) */
     uint8_t mux_addr;       /*!< Analog MUX address (0..15) or MCP23017 7-bit I2C addr (0x20..0x27) */
     uint16_t threshold;     /*!< Trigger threshold for FSR/piezo pressure pads */
+    uint16_t adc_min;       /*!< Optional calibrated 0% ADC raw value (0 = default 0) */
+    uint16_t adc_max;       /*!< Optional calibrated 100% ADC raw value (0 = default 4095) */
     float (*custom_read)(uint16_t ctrl_id, void *ctx); /*!< Custom HW driver hook */
     void *custom_ctx;
 } p4_hw_binding_t;
@@ -134,6 +136,11 @@ void p4_ctrl_set_value(uint16_t id, float value, p4_ctrl_source_t src);
  * @brief Get a control's current normalized value.
  */
 float p4_ctrl_get_value(uint16_t id);
+
+/**
+ * @brief Update an ADC control's raw calibration endpoints at runtime (0 = default 0..4095).
+ */
+void p4_ctrl_set_adc_cal(uint16_t id, uint16_t adc_min, uint16_t adc_max);
 
 /**
  * @brief Set a control's LED brightness (0..255) — mirrors to physical LED GPIO AND Web UI!
