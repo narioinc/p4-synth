@@ -41,6 +41,18 @@ No soldering required to start making music. Plug in a USB-C cable and any USB-M
 
 ---
 
+## 🎸 New in Release `synths-v0.4.0`: Live USB Guitar Synthesizer (**P4-STRATA** & UAC 1.0/2.0 Host)
+
+Turn your ~$30 ESP32-P4 into a **studio-grade live guitar synthesizer & multi-FX workstation** — **no MIDI pickup, no pitch-to-MIDI tracking glitches, and no PC required**:
+
+- **Plug-and-Play USB Audio Host (`p4_usb_audio_host.h`)**: Native USB 2.0 High-Speed (`480 Mbps`) **UAC 1.0 & UAC 2.0** capture streams 48 kHz dry guitar directly from class-compliant interfaces (verified with **NUX Mighty Plug Pro** in `Dry Out` mode, Behringer UMC, Focusrite, iRig HD) through a lock-free SPSC ring and PI-controlled 4-point Hermite drift-compensating resampler (`~11–12 ms` round-trip).
+- **56 Guitar-Synth Engines across 7 Banks ([P4-STRATA](https://narioinc.github.io/p4-synth/synths/p4-guitarsynth))**: `ANALOG`, `FILTER`, `PITCH`, `MOD/FX`, `CHIP`, `AMBIENT`, and `INDUST` — complete with touch rotary knobs, always-on Studio Tape Delay + 4×4 Hadamard FDN Reverb, global stereo **`FREEZE`**, low-string anti-buzz conditioning, and gate-aware Auto-Makeup AGC.
+- **Built-In 16-Voice × 16-Step Backing Drum Machine**: Dedicated `DRUMS` page with 7 genre-matched kits and `SYNC KIT` mode so you can jam with full synth + beats from one box.
+
+👉 **[Explore P4-STRATA Guitar Synth →](https://narioinc.github.io/p4-synth/synths/p4-guitarsynth)** • **[USB Audio Host & Guitar DSP SDK Guide →](https://narioinc.github.io/p4-synth/layer1/usb-audio-guitar)**
+
+---
+
 ## 🚀 Build Your Own Synth in Minutes (Layer 1 SDK)
 
 Stop writing boilerplate I2S DMA drivers, USB-MIDI parsers, and Wi-Fi UIs. The **Layer 1 Native SDK (`sdk/layer1`)** gives you a single-header foundation where **declaring a parameter automatically generates a real-time Web UI knob/slider/button *and* optional physical hardware binding**:
@@ -77,7 +89,8 @@ void app_main(void) {
 - **Unified Physical + Virtual Controls (`p4_controls.h`)**: `KNOB`, `SLIDER`, `SWITCH`, `BUTTON`, `ENCODER`, `PAD`, `LED` — build a hardware enclosure with real pots/encoders/pads later *or* control everything immediately in the browser.
 - **microSD Sample Banks & Direct-to-SD Tape Recorder (`p4_sdcard.h`)**: Auto-scaffolds `/samples`, `/drums`, `/projects`, `/recordings` on FAT32 microSD; loads WAVs straight into 32 MB PSRAM and records 48 kHz stereo master stems lock-free to SD.
 - **Pluggable Display Engine (`p4_display.h`)**: 240×240 RGB565 2D graphics streamed to the browser at 30 Hz via PackBits Hybrid RLE over 4-bit SDIO (31–67 ms full-screen refresh), ready for SPI/MIPI-DSI LCDs later.
-- **Class-Compliant USB-MIDI 1.0 Host (`p4_usb_midi.h`)**: Hot-plug any class-compliant USB-MIDI controller on the Waveshare USB-A port (verified with **Akai MPK Mini Mk4**).
+- **Class-Compliant USB-MIDI 1.0 Host (`p4_usb_midi.h`)**: Hot-plug any class-compliant USB-MIDI controller on the Waveshare USB-A port (verified with **Akai MPK Mini Mk4** and **M-VAVE SMC-PAD** with RGB LED feedback).
+- **USB Audio Class 1.0/2.0 Host (`p4_usb_audio_host.h`)**: Stream live 48 kHz dry guitar/instrument audio over native High-Speed USB into Core 1 DSP with automatic PI Hermite clock-drift compensation.
 
 ---
 
@@ -94,6 +107,9 @@ Flash the default firmware (`firmware/p4-base`, also available as a standalone e
 ### More Ready-to-Flash Example Synths (`examples/`)
 Every example below is a standalone Layer 1 SDK firmware that can coexist across your board's **3 OTA slots** (`ota_0`, `ota_1`, `ota_2`):
 
+- **[P4-STRATA](https://narioinc.github.io/p4-synth/synths/p4-guitarsynth)** ([`examples/p4-guitarsynth/`](examples/p4-guitarsynth/)) — 56-engine live USB Audio Guitar Synthesizer (7 banks: `ANALOG`, `FILTER`, `PITCH`, `MOD/FX`, `CHIP`, `AMBIENT`, `INDUST`), Studio Tape Delay + FDN Reverb, global stereo `FREEZE`, and a 16-voice × 16-step backing drum machine.
+- **[P4-PRISM](https://narioinc.github.io/p4-synth/synths/p4-prism)** ([`examples/p4-prism/`](examples/p4-prism/)) — Dual live-editable wavetable workstation (`OSC A` + `OSC B` + `Sub`, up to `7×` unison) with 3D isometric cascade, freehand/FFT harmonic editors, 10 warps, cross-osc FM, and `.wav` export.
+- **[P4-DRUMS](https://narioinc.github.io/p4-synth/synths/p4-drums)** ([`examples/p4-drums/`](examples/p4-drums/)) — 16-voice zero-sample analog/FM drum machine with 8 drum kit patches, dedicated 16-step `SEQ` page, velocity tracking, and M-VAVE SMC-PAD RGB LED feedback.
 - **[P4-CHOP](https://narioinc.github.io/p4-synth/synths/p4-chop)** ([`examples/p4-chop/`](examples/p4-chop/)) — SP-404/MPC-style sample slicer, independent WSOLA time-stretch & pitch, touch-scrubbable waveform, stutter/tape-stop FX, live bus resampling, 4 factory loops + `/sdcard/samples/*.wav`, and optional **M-VAVE SMC-PAD** support.
 - **[P4-Granular](https://narioinc.github.io/p4-synth/synths/p4-granular)** ([`examples/p4-granular/`](examples/p4-granular/)) — 16-grain Hann-windowed stereo PSRAM cloud synth with auto-loaded microSD WAVs, Touch XY grain scrubber, `HOLD` drone, and stereo feedback reverb.
 - **[P4-FM8](https://narioinc.github.io/p4-synth/synths/p4-fm8)** ([`examples/p4-fm8/`](examples/p4-fm8/)) — 6-voice × 8-operator (48-Op) polyphonic DX/FM synthesizer with 4 selectable topologies, live operator block diagram, and Touch XY Mod-Index & Feedback pad.

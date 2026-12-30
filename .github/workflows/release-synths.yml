@@ -81,6 +81,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
           name: "P4-1 Synth Firmwares (${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }})"
+          generate_release_notes: true
           body: |
             Pre-built ESP32-P4 & ESP32-C6 binaries for **P4-1 Synth**:
 
