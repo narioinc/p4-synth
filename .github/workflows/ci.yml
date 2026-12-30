@@ -7,6 +7,15 @@ on:
   workflow_dispatch:
 
 jobs:
+  unit-tests:
+    name: SDK & Tools Unit / Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run Layer 1/2 C, Rust p4-tools & Python tools tests
+        run: python3 scripts/run_tests.py
+
   build-web-and-docs:
     name: Build Web UI & Docusaurus
     runs-on: ubuntu-latest

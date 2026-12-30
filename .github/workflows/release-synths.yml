@@ -60,7 +60,7 @@ jobs:
             (
               cd "$dir"
               idf.py -DIDF_TARGET=esp32p4 build
-              bin=$(find build -maxdepth 1 -name '*.bin' ! -name 'bootloader.bin' ! -name 'partition-table.bin' ! -name 'ota_data_initial.bin' | head -n 1)
+              bin=$(find build -maxdepth 1 -name '*.bin' ! -name 'bootloader.bin' ! -name 'partition-table.bin' ! -name 'ota_data_initial.bin' ! -name '*_flashed.bin' | head -n 1)
               if [ -n "$bin" ]; then
                 outname=$(echo "$name" | tr '-' '_')
                 cp "$bin" "../../release_out/sdcard_firmwares/${outname}.bin"
