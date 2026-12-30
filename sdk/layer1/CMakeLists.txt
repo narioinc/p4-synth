@@ -4,6 +4,7 @@ idf_component_register(
         "audio/es8311_codec.c"
         "audio/p4_audio.c"
         "audio/p4_usb_audio.c"
+        "audio/p4_usb_audio_host.c"
         "dsp/p4_dsp_poly.c"
         "dsp/p4_fastmath.c"
         "dsp/p4_fx.c"

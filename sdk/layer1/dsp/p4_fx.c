@@ -404,14 +404,26 @@ void p4_bitcrusher_process_block(p4_bitcrusher_t *bc, float *left, float *right,
     const float inv_lvl = 1.0f / levels;
     const float dry = 1.0f - bc->mix;
     const float wet = bc->mix;
+    const uint16_t ds = bc->downsample ? bc->downsample : 1;
+    /* Warm DAC reconstruction filter removes razor-sharp Dirac pops while preserving crunch */
+    float lp_coef = 2.2f / ((float)ds + 2.0f);
+    if (lp_coef > 0.65f) lp_coef = 0.65f;
+    if (lp_coef < 0.14f) lp_coef = 0.14f;
+    if (bc->hold_cnt >= ds) bc->hold_cnt = 0;
+
     for (size_t i = 0; i < n; i++) {
         if (bc->hold_cnt == 0) {
-            bc->hold_l = floorf(left[i]  * levels + 0.5f) * inv_lvl;
-            bc->hold_r = floorf(right[i] * levels + 0.5f) * inv_lvl;
+            /* Mid-tread truncation eliminates random +-1 LSB crackles on quiet note tails */
+            float ql = truncf(left[i]  * levels) * inv_lvl;
+            float qr = truncf(right[i] * levels) * inv_lvl;
+            bc->hold_l = ql;
+            bc->hold_r = qr;
         }
-        if (++bc->hold_cnt >= bc->downsample) bc->hold_cnt = 0;
-        left[i]  = left[i]  * dry + bc->hold_l * wet;
-        right[i] = right[i] * dry + bc->hold_r * wet;
+        if (++bc->hold_cnt >= ds) bc->hold_cnt = 0;
+        bc->lp_l += lp_coef * (bc->hold_l - bc->lp_l);
+        bc->lp_r += lp_coef * (bc->hold_r - bc->lp_r);
+        left[i]  = left[i]  * dry + bc->lp_l * wet;
+        right[i] = right[i] * dry + bc->lp_r * wet;
     }
 }
 

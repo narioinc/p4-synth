@@ -8,7 +8,7 @@ title: Layer 1 SDK Overview (p4synth.h)
 The **Layer 1 Native SDK** (`sdk/layer1`) is a modular C/C++20 ESP-IDF component that exposes the full hardware capabilities of the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Blue PCB, Rev 1.2)** for building ultra-low-latency, multi-track synthesizers.
 
 Use the dedicated **Layer 1 SDK** sidebar on the left to inspect every module's per-argument DSP, mathematical, and hardware rationale:
-- **Audio & DSP Core**: [Audio Engine (`p4_audio.h`)](./audio-engine) • [Lock-Free Ring Buffer (`p4_ringbuf.h`)](./ringbuf-events) • [ESP-DSP Poly Synth (`p4_dsp.h`)](./dsp-poly)
+- **Audio & DSP Core**: [Audio Engine (`p4_audio.h`)](./audio-engine) • [USB Audio Host & Live Guitar DSP (`p4_usb_audio_host.h`)](./usb-audio-guitar) • [Lock-Free Ring Buffer (`p4_ringbuf.h`)](./ringbuf-events) • [ESP-DSP Poly Synth (`p4_dsp.h`)](./dsp-poly)
 - **Controls, Display & Touch**: [Control Surface & Widgets (`p4_controls.h`)](./controls-widgets) • [Physical Hardware Wiring](./controls-hardware) • [Display & Sinks (`p4_display.h`)](./display-graphics) • [Touch Input (`p4_touch.h`)](./touch-input)
 - **MIDI, Storage & System**: [USB-MIDI & TRS UART MIDI](./usb-midi) • [microSD & Tape Recorder (`p4_sdcard.h`)](./sdcard-storage) • [4-Bit SDIO Link (`p4_sdio_link.h`)](./sdio-link) • [Multi-Slot Launcher & OTA (`p4_ota.h`)](./multi-slot-ota) • [Starter CLI & Examples](./starter-and-examples)
 
@@ -18,6 +18,7 @@ Use the dedicated **Layer 1 SDK** sidebar on the left to inspect every module's 
 | :--- | :--- | :--- |
 | `p4synth/p4synth.h` | Core Runtime | Board pinout constants, `p4synth_config_t`, SDK initialization |
 | `p4synth/p4_audio.h` | Real-Time Audio | Core 1 I2S DMA engine, ES8311 codec, NS4150B speaker PA, stats |
+| `p4synth/p4_usb_audio_host.h` | USB Audio Host | Native HS UAC 1.0/2.0 dry guitar/instrument capture + PI Hermite ASRC |
 | `p4synth/p4_ringbuf.h` | Cross-Core IPC | Lock-free SPSC `p4_event_t` queue (Core 0 → Core 1) |
 | `p4synth/p4_dsp.h` | DSP & Poly Synth | ESP-DSP PIE 128-bit SIMD PolyBLEP synth, biquad, PSRAM delay |
 | `p4synth/p4_controls.h` | Control Surface | Unified physical hardware + Web UI widgets + LED feedback |

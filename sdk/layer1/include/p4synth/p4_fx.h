@@ -175,6 +175,7 @@ typedef struct {
     float    mix;        /* 0.0 .. 1.0 */
     uint16_t hold_cnt;
     float    hold_l, hold_r;
+    float    lp_l, lp_r; /* Anti-click DAC reconstruction smoother */
 } p4_bitcrusher_t;
 
 /** @brief Initialize lo-fi bitcrusher and sample-rate decimator. */
