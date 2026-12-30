@@ -712,6 +712,7 @@ static void sdio_link_task(void *arg)
         }
 
         /* 1. Drain ALL pending incoming C6 Web UI packets FIRST (non-blocking, <5 ms latency!) */
+        bool got_rx = false;
         for (int rx_i = 0; rx_i < 16; rx_i++) {
             size_t rx_len = 0;
             esp_err_t rerr = ESP_ERR_TIMEOUT;
@@ -720,6 +721,7 @@ static void sdio_link_task(void *arg)
                 xSemaphoreGive(s_tx_mux);
             }
             if (rerr == ESP_OK && rx_len > 0) {
+                got_rx = true;
                 s_consec_err = 0;
                 handle_rx_packet(s_rx_buf, rx_len);
             } else if (rerr == ESP_ERR_NOT_FOUND || rerr == ESP_ERR_TIMEOUT) {
@@ -783,7 +785,11 @@ static void sdio_link_task(void *arg)
 
         /* While wireless P4 OTA or SD upload is streaming, skip display/telemetry traffic to maximize speed */
         if (p4_ota_is_active() || p4_ota_sd_upload_is_active()) {
-            vTaskDelay(pdMS_TO_TICKS(1));
+            if (got_rx) {
+                taskYIELD();
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(1));
+            }
             continue;
         }
 

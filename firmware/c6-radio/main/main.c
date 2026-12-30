@@ -855,6 +855,25 @@ static bool p4_ota_send_and_wait(uint8_t cmd, uint8_t slot, uint16_t seq,
     return p4_ota_send_and_wait_type(P4_LINK_MSG_P4_OTA, cmd, slot, seq, total_size, data, len);
 }
 
+static int recv_full_chunk(httpd_req_t *req, uint8_t *buf, int target_len)
+{
+    int got = 0;
+    int timeouts = 0;
+    while (got < target_len) {
+        int r = httpd_req_recv(req, (char *)(buf + got), target_len - got);
+        if (r > 0) {
+            got += r;
+            timeouts = 0;
+        } else if (r == HTTPD_SOCK_ERR_TIMEOUT) {
+            if (++timeouts >= 6) return -1;
+            continue;
+        } else {
+            return -1;
+        }
+    }
+    return got;
+}
+
 static esp_err_t sd_fw_upload_post_handler(httpd_req_t *req)
 {
     if (req->content_len <= 288 || req->content_len > 2 * 1024 * 1024) {
@@ -874,6 +893,8 @@ static esp_err_t sd_fw_upload_post_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
     uint16_t seq = 1;
     if (!p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_BEGIN, 0, seq++,
                                    (uint32_t)req->content_len, fname, strlen(fname))) {
@@ -885,9 +906,8 @@ static esp_err_t sd_fw_upload_post_handler(httpd_req_t *req)
     int rem = req->content_len;
     while (rem > 0) {
         int to_read = rem > (int)sizeof(rxbuf) ? (int)sizeof(rxbuf) : rem;
-        int r = httpd_req_recv(req, (char *)rxbuf, to_read);
+        int r = recv_full_chunk(req, rxbuf, to_read);
         if (r <= 0) {
-            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
             p4_ota_send_and_wait_type(P4_LINK_MSG_SD_FW_UPLOAD, P4_OTA_CMD_ABORT, 0, seq++, 0, NULL, 0);
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "HTTP recv failed");
             return ESP_FAIL;
@@ -932,6 +952,8 @@ static esp_err_t ota_p4_post_handler(httpd_req_t *req)
         }
     }
 
+    esp_wifi_set_ps(WIFI_PS_NONE);
+
     uint16_t seq = 1;
     if (!p4_ota_send_and_wait(P4_OTA_CMD_BEGIN, slot, seq++, (uint32_t)req->content_len, NULL, 0)) {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "P4 OTA begin failed");
@@ -942,9 +964,8 @@ static esp_err_t ota_p4_post_handler(httpd_req_t *req)
     int rem = req->content_len;
     while (rem > 0) {
         int to_read = rem > (int)sizeof(rxbuf) ? (int)sizeof(rxbuf) : rem;
-        int r = httpd_req_recv(req, (char *)rxbuf, to_read);
+        int r = recv_full_chunk(req, rxbuf, to_read);
         if (r <= 0) {
-            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
             p4_ota_send_and_wait(P4_OTA_CMD_ABORT, slot, seq++, 0, NULL, 0);
             httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "HTTP recv failed");
             return ESP_FAIL;
@@ -1059,6 +1080,8 @@ static void start_http_server(void)
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 16;
     cfg.stack_size = 6144;
+    cfg.recv_wait_timeout = 15;
+    cfg.send_wait_timeout = 15;
     ESP_ERROR_CHECK(httpd_start(&s_httpd, &cfg));
 
     static const httpd_uri_t u_idx    = { .uri = "/",                 .method = HTTP_GET,  .handler = index_get_handler };
