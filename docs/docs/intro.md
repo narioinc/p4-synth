@@ -15,7 +15,7 @@ title: Introduction
 - **Layer 1 Native SDK (`sdk/layer1`)**: Core 1 hard-real-time ES8311 audio (`48 kHz`, 64-frame DMA, `~1.33 ms` latency), ESP-DSP PIE 128-bit SIMD synthesis & FX, unified physical hardware + Web UI controls, class-compliant USB-MIDI 1.0 host, native **7" Waveshare DSI Touch LCD (`1280 × 720`)** + Browser Virtual Display, and multi-slot OTA.
 - **Layer 2 Universal M-VAVE FM-1 Compatibility (`sdk/layer2-fm1`)**: Zero-modification cross-compilation via `tools/p4-port/p4_port.py` (`felucca-bsp`, `sloop3-hal`, `fm1-open`).
 - **ESP32-C6 Companion & Web Portal (`firmware/c6-radio`, `webui/`)**: SoftAP Captive Portal (`P4-1-Synth-Setup`) → STA mDNS (`http://p4-synth.local`), 4-bit SDIO link, live Web UI controls, Virtual Piano, software reboot, and wireless OTA.
-- **Hardware & Enclosures**: Full **[Bill of Materials, Wiring Diagrams & Pinouts](./hardware/overview)** plus 3D-printable STLs and FreeCAD assemblies for both **P4-One (v1/v2)** and **P4-One Lite**.
+- **Hardware & Enclosures**: Full **[Bill of Materials, Wiring Diagrams & Pinouts](./hardware/overview)** plus 3D-printable enclosure models for **P4-One (v1/v2)** and **P4-One Lite** on **[Printables](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)** and **[MakerWorld](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)**.
 
 ## Verified Live Hardware Matrix
 

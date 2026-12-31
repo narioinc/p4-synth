@@ -8,6 +8,7 @@ Usage:
 """
 
 import argparse
+import os
 import pathlib
 import re
 import shutil
@@ -39,7 +40,7 @@ def main() -> None:
     # Compute relative path from out_dir to sdk/layer1
     try:
         rel_l1 = pathlib.Path(
-            pathlib.os.path.relpath(ROOT / "sdk" / "layer1", out_dir)
+            os.path.relpath(ROOT / "sdk" / "layer1", out_dir)
         ).as_posix()
     except ValueError:
         rel_l1 = (ROOT / "sdk" / "layer1").as_posix()

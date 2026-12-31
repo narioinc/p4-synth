@@ -7,6 +7,12 @@ title: Hardware, BOM & Wiring
 
 Everything needed to source, 3D-print, assemble, and wire both **P4-One** desktop console variants around the **Waveshare ESP32-P4-WIFI6-DEV-KIT (Rev 1.2)** and **Waveshare 7" DSI Touch LCD Type A (`1280 × 720`)**.
 
+:::tip Download the 3D-Printable Enclosure
+Grab the ready-to-print STL / 3MF files and print profiles for the **P4-One** enclosure from:
+- **[Printables — P4-One Modular Synth](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)**
+- **[MakerWorld — P4-One Synth](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)**
+:::
+
 ## Variant Overview
 
 | Feature | **P4-One (v1)** | **P4-One (v2 — Touch)** | **P4-One Lite** |

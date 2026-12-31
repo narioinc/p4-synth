@@ -10,8 +10,10 @@
 [![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.1-e7352c?style=for-the-badge&logo=espressif&logoColor=white)](https://narioinc.github.io/p4-synth/building)
 [![Target](https://img.shields.io/badge/Board-Waveshare%20ESP32--P4%20(~%2430)-22c55e?style=for-the-badge)](https://narioinc.github.io/p4-synth/hardware-setup)
 [![Audio](https://img.shields.io/badge/Audio-48kHz%20%7C%201.33ms%20DMA-8b5cf6?style=for-the-badge)](https://narioinc.github.io/p4-synth/layer1/audio-engine)
+[![Printables](https://img.shields.io/badge/3D%20Print-Printables-fa6831?style=for-the-badge&logo=printables&logoColor=white)](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)
+[![MakerWorld](https://img.shields.io/badge/3D%20Print-MakerWorld-00ae42?style=for-the-badge)](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)
 
-**[Read the Full SDK Docs](https://narioinc.github.io/p4-synth/)** • **[Layer 1 Native SDK](https://narioinc.github.io/p4-synth/layer1/overview)** • **[P4-NOVA Flagship Synth](https://narioinc.github.io/p4-synth/p4-nova/overview)** • **[1-Command FM-1 Porter](https://narioinc.github.io/p4-synth/layer2/p4-port-cli)**
+**[Read the Full SDK Docs](https://narioinc.github.io/p4-synth/)** • **[Layer 1 Native SDK](https://narioinc.github.io/p4-synth/layer1/overview)** • **[P4-NOVA Flagship Synth](https://narioinc.github.io/p4-synth/p4-nova/overview)** • **[3D-Printable Enclosure (Printables / MakerWorld)](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)** • **[1-Command FM-1 Porter](https://narioinc.github.io/p4-synth/layer2/p4-port-cli)**
 
 </div>
 
@@ -180,6 +182,7 @@ open http://p4-synth.local
 Every SDK module, C function signature, hardware pinout, and porting detail is documented in the live Docusaurus portal:
 
 - **[Hardware Setup & Pinout (Waveshare Rev 1.2)](https://narioinc.github.io/p4-synth/hardware-setup)**
+- **[Hardware BOM, Wiring & 3D-Printable Enclosure](https://narioinc.github.io/p4-synth/hardware/overview)** — Download ready-to-print STL/3MF files on **[Printables](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)** or **[MakerWorld](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)**
 - **[Layer 1 Native SDK Reference (10 Module Guides)](https://narioinc.github.io/p4-synth/layer1/overview)**
 - **[P4-NOVA Showcase Synth Internals](https://narioinc.github.io/p4-synth/p4-nova/overview)**
 - **[Layer 2 FM-1 Porting & `p4-port` CLI](https://narioinc.github.io/p4-synth/layer2/overview)**

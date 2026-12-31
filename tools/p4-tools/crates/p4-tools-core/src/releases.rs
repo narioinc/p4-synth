@@ -79,26 +79,19 @@ pub fn list_device_firmwares(host: &str) -> Result<Vec<DeviceSdFirmware>, String
     Ok(parsed.firmwares)
 }
 
-/// Fetch the latest `synths-v*` GitHub Release and optionally compare against `host`'s installed SD firmwares.
-pub fn fetch_latest_synth_release(host: Option<&str>) -> Result<SynthReleaseInfo, String> {
-    let resp = http_agent()
-        .get(GITHUB_RELEASES_URL)
-        .set("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| format!("GitHub Releases API failed: {e}"))?;
-    let releases: Vec<GhRelease> = resp
-        .into_json()
+/// Parse a GitHub Releases API JSON array, pick the latest `synths-v*` release,
+/// filter to `p4_*.bin` assets, and diff sizes against `installed` SD firmwares.
+pub fn parse_synth_release_json(
+    json_str: &str,
+    installed: &[DeviceSdFirmware],
+) -> Result<SynthReleaseInfo, String> {
+    let releases: Vec<GhRelease> = serde_json::from_str(json_str)
         .map_err(|e| format!("Failed parsing GitHub Releases JSON: {e}"))?;
 
     let rel = releases
         .into_iter()
         .find(|r| r.tag_name.starts_with("synths-v"))
         .ok_or_else(|| "No synths-v* release found on GitHub".to_string())?;
-
-    let installed = host
-        .filter(|h| !h.trim().is_empty())
-        .and_then(|h| list_device_firmwares(h).ok())
-        .unwrap_or_default();
 
     let mut assets = Vec::new();
     for a in rel.assets {
@@ -127,6 +120,25 @@ pub fn fetch_latest_synth_release(host: Option<&str>) -> Result<SynthReleaseInfo
         body: rel.body.unwrap_or_default(),
         assets,
     })
+}
+
+/// Fetch the latest `synths-v*` GitHub Release and optionally compare against `host`'s installed SD firmwares.
+pub fn fetch_latest_synth_release(host: Option<&str>) -> Result<SynthReleaseInfo, String> {
+    let resp = http_agent()
+        .get(GITHUB_RELEASES_URL)
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| format!("GitHub Releases API failed: {e}"))?;
+    let json_str = resp
+        .into_string()
+        .map_err(|e| format!("Failed reading GitHub Releases body: {e}"))?;
+
+    let installed = host
+        .filter(|h| !h.trim().is_empty())
+        .and_then(|h| list_device_firmwares(h).ok())
+        .unwrap_or_default();
+
+    parse_synth_release_json(&json_str, &installed)
 }
 
 /// Upload raw binary bytes (firmware, WAV sample, SF2, or .p4patch) to the synth over Wi-Fi.

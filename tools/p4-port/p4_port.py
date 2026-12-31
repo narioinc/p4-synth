@@ -69,7 +69,7 @@ def discover_custom_sections(scan_dirs: list[pathlib.Path]) -> tuple[list[str], 
     """Scan upstream C/H sources for __attribute__((section(...))) so ESP-IDF ldgen
     automatically places any JieLi custom sections with zero manual .lf maintenance."""
     sec_re = re.compile(r'section\s*\(\s*"([^"]+)"\s*\)')
-    std_prefixes = (".text", ".rodata", ".data", ".bss", ".noinit", ".iram", ".dram", ".flash", ".rtc", ".init", ".fini")
+    std_prefixes = (".text", ".rodata", ".data", ".bss", ".noinit", ".iram", ".iram0", ".dram", ".dram0", ".flash", ".rtc", ".init", ".fini")
     text_secs: set[str] = set()
     bss_secs: set[str] = set()
 

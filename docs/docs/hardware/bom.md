@@ -90,6 +90,8 @@ Because **P4-One Lite** prints as a single piece (`204 × 165 mm`), there are **
 
 ## 4. 3D-Printed Enclosure Parts
 
+Download the ready-to-print 3D enclosure files and slicer profiles from **[Printables](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)** or **[MakerWorld](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)**.
+
 All STLs are pre-oriented with their build-plate face on `Z = 0` and engineered for **100% support-free FDM printing** (`0.4 mm` nozzle, `0.20 mm` layer height, `4–6` perimeters, `20%` gyroid infill, PLA+ / PETG / ASA).
 
 ### Full P4-One (`enclosure/output/p4-one/`)

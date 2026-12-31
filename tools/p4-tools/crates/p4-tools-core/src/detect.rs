@@ -19,7 +19,7 @@ pub struct DetectedDevice {
     pub appears_stuck: bool,
 }
 
-fn classify_usb(vid: u16, pid: u16, product: &str) -> (TargetChip, bool) {
+pub fn classify_usb(vid: u16, pid: u16, product: &str) -> (TargetChip, bool) {
     let prod_low = product.to_lowercase();
     match (vid, pid) {
         // Waveshare ESP32-P4-WIFI6-DEV-KIT CH343 USB-UART bridge
@@ -101,18 +101,24 @@ pub fn passive_health_check(port_name: &str, listen_ms: u64) -> (bool, String, S
     }
 
     let text = String::from_utf8_lossy(&buf).to_string();
+    let (stuck, hint) = analyze_serial_log(&text);
+    (stuck, hint, text)
+}
+
+/// Analyze captured serial log output for crash loops, corrupt images, WDT timeouts, or healthy P4-1 logs.
+pub fn analyze_serial_log(text: &str) -> (bool, String) {
     let low = text.to_lowercase();
     if low.contains("guru meditation") || low.contains("assert failed") || low.contains("abort() was called") {
-        return (true, "Crash loop detected (Guru Meditation / assert) — Recovery recommended".into(), text);
+        return (true, "Crash loop detected (Guru Meditation / assert) — Recovery recommended".into());
     }
     if low.contains("invalid header") || low.contains("no bootable app") {
-        return (true, "Corrupt firmware / invalid header — Recovery recommended".into(), text);
+        return (true, "Corrupt firmware / invalid header — Recovery recommended".into());
     }
     if low.contains("task_wdt") {
-        return (true, "Watchdog timeout detected — Firmware may be stalled".into(), text);
+        return (true, "Watchdog timeout detected — Firmware may be stalled".into());
     }
     if text.contains("p4_nova") || text.contains("p4_sdio_link") || text.contains("p4synth") {
-        return (false, "Healthy P4-1 Synth firmware running".into(), text);
+        return (false, "Healthy P4-1 Synth firmware running".into());
     }
-    (false, "Connected (idle serial)".into(), text)
+    (false, "Connected (idle serial)".into())
 }
