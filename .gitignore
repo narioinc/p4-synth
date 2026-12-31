@@ -27,6 +27,7 @@ __pycache__/
 
 # Internal non-committed planning / architecture notes
 INTERNAL_ARCHITECTURE_AND_PLANNING.md
+design-docs/
 
 # OS / Editor
 .DS_Store
