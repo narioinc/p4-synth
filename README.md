@@ -13,7 +13,7 @@
 [![Printables](https://img.shields.io/badge/3D%20Print-Printables-fa6831?style=for-the-badge&logo=printables&logoColor=white)](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)
 [![MakerWorld](https://img.shields.io/badge/3D%20Print-MakerWorld-00ae42?style=for-the-badge)](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107)
 
-**[Read the Full SDK Docs](https://narioinc.github.io/p4-synth/)** • **[Layer 1 Native SDK](https://narioinc.github.io/p4-synth/layer1/overview)** • **[P4-NOVA Flagship Synth](https://narioinc.github.io/p4-synth/p4-nova/overview)** • **[3D-Printable Enclosure (Printables / MakerWorld)](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35)** • **[1-Command FM-1 Porter](https://narioinc.github.io/p4-synth/layer2/p4-port-cli)**
+**[Read the Full SDK Docs](https://narioinc.github.io/p4-synth/)** • **[Layer 1 Native SDK](https://narioinc.github.io/p4-synth/layer1/overview)** • **[P4-NOVA Flagship Synth](https://narioinc.github.io/p4-synth/p4-nova/overview)** • **3D Enclosure ([Printables](https://www.printables.com/model/1983748-p4-one-the-modular-powerful-synth-based-on-the-35) / [MakerWorld](https://makerworld.com/en/models/3942996-p4-one-synth#profileId-4590107))** • **[1-Command FM-1 Porter](https://narioinc.github.io/p4-synth/layer2/p4-port-cli)**
 
 </div>
 
