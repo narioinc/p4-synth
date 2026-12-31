@@ -45,6 +45,11 @@ Because **P4-One Lite** drops the 6-encoder matrix and 2 slide faders, **all 4 E
 | :--- | :---: | :---: | :--- |
 | **MCP1** | `0x20` | `OFF, OFF, OFF` (`0, 0, 0`) | Quadrature `A/B` for **ENC 1 – ENC 4** (`PA0..PA7`) + Push-Switches (`PB0..PB3`) + `4` spare pins (`PB4..PB7`) |
 
+> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`):**
+> - The side labeled **`ON`** (marked **`KE`**, the switch brand) is the **ON (`1`)** position.
+> - The opposite side labeled **`1 2 3`** (switch numbers) is the **OFF (`0`)** position.
+> - **MCP1 (`0x20`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`1 2 3` (OFF)** side.
+
 ---
 
 ## 3. System Connection Diagram

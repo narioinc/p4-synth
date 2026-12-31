@@ -50,6 +50,12 @@ Complete conflict-free wiring guide for the full **P4-One** desktop console: **1
 | **MCP1** | `0x20` | `OFF, OFF, OFF` (`0, 0, 0`) | Quadrature `A/B` for **ENC 1 – ENC 8** (`16` pins) |
 | **MCP2** | `0x21` | `OFF, OFF, ON` (`0, 0, 1`) | Quadrature `A/B` for **ENC 9 – ENC 10** (`4` pins) + Push-Switches for **ENC 1 – ENC 10** (`10` pins) + `2` spare |
 
+> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`):**
+> - The side labeled **`ON`** (marked **`KE`**, the switch brand) is the **ON (`1`)** position.
+> - The opposite side labeled **`1 2 3`** (switch numbers) is the **OFF (`0`)** position.
+> - **MCP1 (`0x20`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`1 2 3` (OFF)** side.
+> - **MCP2 (`0x21`):** slide **only `A0`** (check the PCB silkscreen next to switch `1`) toward the **`ON / KE`** side, and leave `A1` and `A2` on the **`1 2 3` (OFF)** side.
+
 ---
 
 ## 3. Control Surface Connection Diagram
@@ -111,6 +117,15 @@ Complete conflict-free wiring guide for the full **P4-One** desktop console: **1
 ---
 
 ## 5. 10 × EC11 Rotary Encoder Pinout (`MCP1` & `MCP2`)
+
+Front-panel physical numbering (looking at the synth face):
+
+```text
+  [ Left 2×3 Matrix (next to faders) ]        [ 7" DSI Display ]
+       ENC 5      ENC 6
+       ENC 7      ENC 8
+       ENC 9      ENC 10                  ENC 1   ENC 2   ENC 3   ENC 4
+```
 
 Enable internal `100 kΩ` pull-ups (`GPPUA = 0xFF`, `GPPUB = 0xFF`) on both MCP23017 boards — **no external pull-up resistors needed**.
 
