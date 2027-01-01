@@ -9,32 +9,49 @@ Four flagship synthesis and multisampling engines in **Layer 1 (`sdk/layer1`)** 
 
 | Header | Core / Memory | Responsibility |
 | :--- | :--- | :--- |
-| [`p4_granular.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_granular.h) | Init/Load Core 0 • Process Core 1 (`96 KB/s` PSRAM) | Live circular PSRAM granular cloud & freeze engine (`16` overlapping windowed stereo grains) |
+| [`p4_granular.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_granular.h) | Init/Load Core 0 • Process Core 1 (`96–192 KB/s` PSRAM) | Mono/Stereo PSRAM granular cloud (`32` grains, 6 windows + tilt, 8-scale pitch quantizer, micro-loop, auto-scan, 6-voice poly MIDI, lock-free visualizer telemetry) |
 | [`p4_fm_ops.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_fm_ops.h) | Core 1 (`< 320 B` SRAM/voice) | 6-operator DX7-style FM/PM voice with all 32 classic algorithms, custom 6×6 matrix, 4-stage DX envelopes, & 2-sample feedback |
 | [`p4_additive.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_additive.h) | Core 1 (`< 512 B` SRAM/voice) | 32-partial phase-coherent additive synthesizer with Nyquist rolloff, inharmonicity, comb sculpting, & 3-band vocal formants |
 | [`p4_sf2.h`](https://github.com/narioinc/p4-synth/blob/main/sdk/layer1/include/p4synth/p4_sf2.h) | Load Core 0 • Render Core 1 (PSRAM pool) | Standard RIFF/`sfbk` SoundFont 2 (`.sf2`) multisample player (`128` zones, `16` voices, 4-point Hermite, sustain loops) |
 
 ---
 
-## 1. Granular Cloud & Live Freeze (`p4_granular.h`)
+## 1. Granular Cloud, Polyphonic Synth & Live Freeze (`p4_granular.h`)
 
-### Constants, Enum & Structs
+### Constants, Enums & Structs
 ```c
-#define P4_GRANULAR_MAX_GRAINS 16
+#define P4_GRANULAR_MAX_GRAINS   32
+#define P4_GRANULAR_VIS_BINS     256
+#define P4_GRANULAR_POLY_VOICES  6
 
 typedef enum {
     P4_GRAIN_WIN_HANN = 0,   /* 0.5*(1 - cos(2*pi*u)), smooth spectral sidelobes */
-    P4_GRAIN_WIN_TUKEY,      /* Flat-top alpha=0.5: preserves transient energy */
+    P4_GRAIN_WIN_TUKEY,      /* Flat-top alpha=0.5: preserves transient punch */
     P4_GRAIN_WIN_TRIANGLE,   /* Bartlett triangle: lowest CPU, constant-sum @ 50% overlap */
-    P4_GRAIN_WIN_EXP_DECAY,  /* Fast-attack exponential-decay percussive clouds */
+    P4_GRAIN_WIN_EXP_DECAY,  /* Fast-attack exponential-decay percussive grain */
+    P4_GRAIN_WIN_GAUSSIAN,   /* Bell-curve Gaussian window: ultra-clean harmonic purity */
+    P4_GRAIN_WIN_REV_EXP,    /* Slow-swell reverse-exponential ambient grain */
+    P4_GRAIN_WIN_COUNT,
 } p4_grain_window_t;
 
+typedef enum {
+    P4_GRAIN_SCALE_OFF = 0,  /* Continuous unquantized pitch jitter */
+    P4_GRAIN_SCALE_CHROM,    /* Chromatic semitones */
+    P4_GRAIN_SCALE_OCTAVES,  /* Pure octaves (-24, -12, 0, +12, +24) */
+    P4_GRAIN_SCALE_FIFTHS,   /* Open fifths & octaves (0, 7, 12, 19, 24) */
+    P4_GRAIN_SCALE_MIN_PENT, /* Minor Pentatonic (0, 3, 5, 7, 10) */
+    P4_GRAIN_SCALE_MAJOR,    /* Major / Ionian (0, 2, 4, 5, 7, 9, 11) */
+    P4_GRAIN_SCALE_DORIAN,   /* Dorian mode (0, 2, 3, 5, 7, 9, 10) */
+    P4_GRAIN_SCALE_LYDIAN,   /* Dreamy Lydian mode (0, 2, 4, 6, 7, 9, 11) */
+    P4_GRAIN_SCALE_COUNT,
+} p4_grain_scale_t;
+
 typedef struct {
-    float             position;        /* Normalized readhead [0.0=newest .. 1.0=oldest] */
+    float             position;        /* Normalized readhead [0.0 .. 1.0] */
     float             grain_ms;        /* Grain duration in ms [5.0 .. 500.0] */
-    float             density_hz;      /* Grain spawn rate in grains/sec [1.0 .. 80.0] */
+    float             density_hz;      /* Grain spawn rate in grains/sec [0.5 .. 80.0] */
     float             pitch_semitones; /* Transposition [-24.0 .. +24.0] */
-    float             pitch_jitter;    /* Random per-grain pitch scatter [0.0 .. 12.0 st] */
+    float             pitch_jitter;    /* Random per-grain pitch deviation [0.0 .. 12.0 st] */
     float             spray;           /* Random per-grain position scatter [0.0 .. 1.0] */
     float             stereo_spread;   /* Equal-power random stereo pan width [0.0 .. 1.0] */
     float             reverse_prob;    /* Probability a grain plays backwards [0.0 .. 1.0] */
@@ -42,19 +59,61 @@ typedef struct {
     float             mix;             /* Dry/wet blend [0.0 .. 1.0] */
     p4_grain_window_t window;          /* Envelope window shape */
     bool              freeze;          /* Halts buffer writes to sustain current cloud indefinitely */
+    /* Extended v2 parameters (zero-init safe for legacy callers) */
+    float             window_tilt;     /* Window skew [0.05..0.95] (0 = default 0.5 symmetric) */
+    p4_grain_scale_t  scale;           /* Harmonic pitch quantizer scale for pitch_jitter */
+    float             octave_prob;     /* Probability of +12/-12 st harmonic shimmer grain [0.0 .. 1.0] */
+    float             loop_start;      /* Micro-loop region start [0.0 .. 1.0] */
+    float             loop_end;        /* Micro-loop region end [0.0 .. 1.0] (<= loop_start means 1.0) */
+    float             scan_speed;      /* Auto-scrub playhead rate [-2.0 .. +2.0] cycles/4s (0 = manual) */
+    float             overdub_mix;     /* Sound-on-sound live overdub retention [0.0 .. 0.95] */
 } p4_granular_params_t;
+
+typedef struct {
+    float   pos_norm;   /* [0..1] inside active content */
+    float   age_norm;   /* [0..1] envelope progress */
+    float   pan;        /* [0..1] L..R */
+    float   pitch_norm; /* [-1..+1] */
+    bool    reverse;
+} p4_grain_vis_item_t;
+
+typedef struct {
+    uint8_t             active_count;
+    float               playhead_norm;
+    float               loop_start;
+    float               loop_end;
+    p4_grain_vis_item_t grains[P4_GRANULAR_MAX_GRAINS];
+    uint8_t             wave_peaks[P4_GRANULAR_VIS_BINS]; /* Precomputed envelope [0..127] */
+} p4_granular_vis_t;
 ```
 
-### Functions
+### Core Engine, Sample Loading & Telemetry Functions
 
 | Function | Core | Arguments & Behavior |
 | :--- | :-: | :--- |
 | `esp_err_t p4_granular_init(p4_granular_t *g, float sample_rate, float max_seconds)` | Core 0 | Allocates mono `int16_t` circular buffer (`96 KB/s` @ `48 kHz`) in PSRAM (SRAM fallback). Returns `ESP_OK` or `ESP_ERR_NO_MEM`. |
-| `void p4_granular_free(p4_granular_t *g)` | Core 0 | Releases PSRAM capture buffer. |
-| `void p4_granular_reset(p4_granular_t *g)` | Core 0/1 | Zeroes buffer contents and silences all 16 grains without reallocating memory. |
-| `void p4_granular_load_pcm(p4_granular_t *g, const int16_t *pcm, uint32_t num_frames)` | Core 0 | Copies external mono `int16_t` sample (`clamped to g->buf_frames`) into the cloud buffer and enables `freeze = true`. |
-| `void p4_granular_set_params(p4_granular_t *g, const p4_granular_params_t *params)` | Core 0/1 | Copies and clamps all parameters to safe BIBO-stable ranges (`feedback <= 0.85f`). |
-| `void p4_granular_process(p4_granular_t *g, const float *in_l, const float *in_r, float *out_l, float *out_r, uint32_t frames)` | Core 1 | Records `(in_l + in_r)*0.5 + fb` when `!freeze` (`in_l`/`in_r` may be `NULL` for pure frozen playback) and renders up to 16 active grains into `out_l`/`out_r`. |
+| `esp_err_t p4_granular_init_stereo(p4_granular_t *g, float sample_rate, float max_seconds)` | Core 0 | Allocates dual-channel L/R `int16_t` PSRAM buffers (`192 KB/s` @ `48 kHz`) for true stereo granular playback. |
+| `void p4_granular_free(p4_granular_t *g)` | Core 0 | Releases PSRAM mono/stereo capture buffers. |
+| `void p4_granular_reset(p4_granular_t *g)` | Core 0/1 | Zeroes buffer contents and silences all 32 grains without reallocating memory. |
+| `void p4_granular_load_pcm(p4_granular_t *g, const int16_t *pcm, uint32_t num_frames)` | Core 0 | Copies mono `int16_t` sample (clamped to `g->buf_frames`) into the cloud buffer, sets `content_frames`, enables `freeze = true`, and rebuilds `wave_peaks[256]`. |
+| `void p4_granular_load_stereo_pcm(p4_granular_t *g, const int16_t *pcm_l, const int16_t *pcm_r, uint32_t num_frames)` | Core 0 | Loads separate L/R `int16_t` buffers (`pcm_r` optional), sets `freeze = true`, and rebuilds `wave_peaks[256]`. |
+| `void p4_granular_load_float(p4_granular_t *g, const float *pcm_l, const float *pcm_r, uint32_t num_frames)` | Core 0 | Quantizes normalized float `[-1.0, +1.0]` L/R audio (e.g. from `p4_sd_scan_wav_dir()`) into `int16_t` PSRAM buffers and rebuilds `wave_peaks[256]`. |
+| `void p4_granular_rebuild_peaks(p4_granular_t *g)` | Core 0 | Recomputes the 256-bin waveform envelope (`wave_peaks[256]`, `[0..127]`) across `content_frames`. |
+| `void p4_granular_set_params(p4_granular_t *g, const p4_granular_params_t *params)` | Core 0/1 | Copies and clamps all parameters to safe BIBO-stable ranges (`feedback <= 0.85f`, `overdub_mix <= 0.95f`). |
+| `void p4_granular_process(p4_granular_t *g, const float *in_l, const float *in_r, float *out_l, float *out_r, uint32_t frames)` | Core 1 | Records live input + sound-on-sound overdub when `!freeze` (`in_l`/`in_r` may be `NULL` for frozen playback), advances auto-scan playhead, and renders up to 32 active stereo grains into `out_l`/`out_r`. |
+| `void p4_granular_get_vis(const p4_granular_t *g, p4_granular_vis_t *out)` | Core 0 | Lock-free snapshot of active grain particles (`pos_norm`, `age_norm`, `pan`, `pitch_norm`, `reverse`), `playhead_norm`, loop bounds, and `wave_peaks[256]` for 30 FPS UIs. |
+
+### Polyphonic 6-Voice Granular Wrapper (`p4_granular_poly_t`)
+
+| Function | Core | Arguments & Behavior |
+| :--- | :-: | :--- |
+| `void p4_granular_poly_init(p4_granular_poly_t *poly, p4_granular_t *shared_engine)` | Core 0 | Binds up to 6 polyphonic MIDI voices to a shared mono/stereo `p4_granular_t` PSRAM buffer. |
+| `void p4_granular_poly_set_adsr(p4_granular_poly_t *poly, float attack_s, float decay_s, float sustain_lvl, float release_s)` | Core 0/1 | Sets per-voice amplitude ADSR envelope times (seconds) and sustain level (`0.0..1.0`). |
+| `void p4_granular_poly_set_hold(p4_granular_poly_t *poly, bool hold)` | Core 0/1 | Enables/disables continuous Drone Hold spawning at base transposition. |
+| `void p4_granular_poly_note_on(p4_granular_poly_t *poly, uint8_t note, float velocity)` | Core 1 | Allocates a voice (stealing oldest if all 6 busy), computes pitch ratio relative to Middle C (`60`), and triggers an instant grain spawn. |
+| `void p4_granular_poly_note_off(p4_granular_poly_t *poly, uint8_t note)` | Core 1 | Transitions matching active voice(s) into ADSR release stage while active grains ring out naturally. |
+| `void p4_granular_poly_all_notes_off(p4_granular_poly_t *poly)` | Core 1 | Releases all 6 voices immediately (MIDI Panic). |
+| `void p4_granular_poly_process(p4_granular_poly_t *poly, const float *live_in_l, const float *live_in_r, float *out_l, float *out_r, uint32_t frames)` | Core 1 | Steps all 6 voice envelopes & schedulers, spawns grains tagged with `voice_id`, and renders the combined polyphonic stereo cloud into `out_l`/`out_r`. |
 
 ---
 

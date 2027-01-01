@@ -5,8 +5,8 @@
 ## Highlights
 - **Multi-Engine Architecture**: `VA-Poly` (PolyBLEP + SVF), `FM-4Op`, PSRAM WAV Sampler (`/sdcard/samples`), Hybrid Drums (`/sdcard/drums`), `Acid-303`, `Pluck-KS`, `Chord-PD`, and `Perc-FM`.
 - **Sequencer & Performance**: 16-step per-track sequencer, Euclidean pattern generator (`GEN`), Arpeggiator (`ARP`), Swing, Live `REC`, and **Direct-to-SD 48 kHz Stereo Tape Recorder** (`TAPE SD`).
-- **Master Stereo FX**: PSRAM Ping-Pong Delay + Stereo Reverb.
-- **Native 7" DSI Touch UI (`1280×720`) + Web UI**: Interactive touch screens, physical P4-One encoder/fader/HTTM support, and 31 real-time controls at `http://p4-synth.local`.
+- **6-Slot / 48-Algorithm Modular Synth FX Rack**: Live signal chain (`Filter/Pitch`, `Dynamics`, `Gain`, `Modulation`, `Delay`, `Reverb`) with 8 synth-tailored algorithms per slot and 4 hardware-aligned `ENC 1–4` macro cards.
+- **Native 7" DSI Touch UI (`1280×720`) + Web UI**: Interactive 6-page touch screens, interrupt-driven dual-MCP23017 10× EC11 encoders + dual 92 mm slide faders (`Volume` + `Drive`), and real-time WebUI at `http://p4-synth.local`.
 
 ## Build & Flash
 

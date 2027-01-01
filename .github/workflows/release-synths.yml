@@ -68,12 +68,18 @@ jobs:
             )
           done
 
+      - name: Generate companion WAV samples for P4-Granular Pro
+        run: |
+          python3 scripts/gen_granular_samples.py
+          mkdir -p release_out
+          (cd dist/granular_samples && zip -r ../../release_out/p4-granular-samples-wav.zip *.wav)
+
       - name: Package release ZIPs & SHA256SUMS
         run: |
           cd release_out
           (cd sdcard_firmwares && zip -r ../p4-synth-sample-synths-sdcard.zip .)
           (cd base && zip -r ../p4-synth-base-and-c6-firmware.zip .)
-          sha256sum p4-synth-sample-synths-sdcard.zip p4-synth-base-and-c6-firmware.zip > SHA256SUMS.txt
+          sha256sum p4-synth-sample-synths-sdcard.zip p4-synth-base-and-c6-firmware.zip p4-granular-samples-wav.zip > SHA256SUMS.txt
           ls -lh *.zip SHA256SUMS.txt
 
       - name: Publish to GitHub Release
@@ -82,14 +88,11 @@ jobs:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
           name: "P4-1 Synth Firmwares (${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }})"
           generate_release_notes: true
-          body: |
-            Pre-built ESP32-P4 & ESP32-C6 binaries for **P4-1 Synth**:
-
-            - **`p4-synth-sample-synths-sdcard.zip`**: Extract into `/sdcard/firmwares/` on your microSD card (or upload via the WebUI microSD Library).
-            - **`p4-synth-base-and-c6-firmware.zip`**: Factory recovery images (`P4-NOVA` + `c6-radio` + bootloaders + partition tables) for flashing via **`p4-tools`**.
+          body_path: .github/RELEASE_NOTES.md
           files: |
             release_out/p4-synth-sample-synths-sdcard.zip
             release_out/p4-synth-base-and-c6-firmware.zip
+            release_out/p4-granular-samples-wav.zip
             release_out/SHA256SUMS.txt
             release_out/base/*.bin
             release_out/sdcard_firmwares/*.bin
