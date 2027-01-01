@@ -764,6 +764,7 @@ void nova_engine_init(uint32_t sample_rate)
         }
     }
     load_factory_groove();
+    nova_fx_rack_init(s_sr);
 
     /* Initialize Extended Layer 1 SDK Modules */
     p4_granular_init(&s_gran, (float)s_sr, 3.0f);
@@ -1206,10 +1207,22 @@ void nova_engine_handle_ctrl(uint16_t id, float value)
     case NOVA_CTRL_TRK_VOL: tc->volume  = value; break;
     case NOVA_CTRL_BPM:     s_proj.bpm  = 60.0f + value * 140.0f; mark_settings_dirty(); break;
     case NOVA_CTRL_SWING:   s_proj.swing = value * 0.5f; mark_settings_dirty(); break;
-    case NOVA_CTRL_DLY_MIX: s_proj.delay_mix = value; break;
-    case NOVA_CTRL_DLY_FB:  s_proj.delay_fb  = value * 0.85f; break;
-    case NOVA_CTRL_REV_MIX: s_proj.reverb_mix = value; break;
-    case NOVA_CTRL_DRIVE:   s_proj.drive = value; break;
+    case NOVA_CTRL_DLY_MIX:
+        s_proj.delay_mix = value;
+        nova_fx_rack_set_param(NOVA_FX_SLOT_DELAY, 3, value);
+        break;
+    case NOVA_CTRL_DLY_FB:
+        s_proj.delay_fb  = value * 0.85f;
+        nova_fx_rack_set_param(NOVA_FX_SLOT_DELAY, 1, value);
+        break;
+    case NOVA_CTRL_REV_MIX:
+        s_proj.reverb_mix = value;
+        nova_fx_rack_set_param(NOVA_FX_SLOT_REVERB, 3, value);
+        break;
+    case NOVA_CTRL_DRIVE:
+        s_proj.drive = value;
+        nova_fx_rack_set_param(NOVA_FX_SLOT_GAIN, 0, value);
+        break;
     case NOVA_CTRL_GAIN:
         s_master_gain = value;
         p4_audio_set_gain(1.0f + value * 4.0f);
@@ -1357,6 +1370,7 @@ void nova_engine_get_snapshot(nova_ui_snapshot_t *out)
     snprintf(out->toast, sizeof(out->toast), "%s", s_toast);
     out->toast_ticks = s_toast_ticks;
     if (s_toast_ticks > 0) s_toast_ticks--;
+    nova_fx_rack_get_snapshot(&out->fx_rack);
     for (int i = 0; i < NOVA_NUM_TRACKS; i++) {
         out->trk_peak[i] = s_trk_peak[i];
         s_trk_peak[i] *= 0.80f;
@@ -1803,68 +1817,18 @@ void nova_engine_render(
             float a7 = fabsf(s7); if (a7 > pk7) pk7 = a7;
         }
 
-        /* Stereo Pan Mix (All 8 Tracks) */
-        float mix_l = s0 * 0.85f + s1 * 0.65f + s2 * 0.90f + s3 * 0.85f + s4 * 0.82f + s5 * 0.65f + s6 * 0.90f + s7 * 0.72f;
-        float mix_r = s0 * 0.75f + s1 * 0.90f + s2 * 0.65f + s3 * 0.85f + s4 * 0.82f + s5 * 0.90f + s6 * 0.65f + s7 * 0.88f;
+        /* Stereo Pan Mix (All 8 Tracks) -> fed into 6-Slot Modular FX Rack */
+        left[i]  = s0 * 0.85f + s1 * 0.65f + s2 * 0.90f + s3 * 0.85f + s4 * 0.82f + s5 * 0.65f + s6 * 0.90f + s7 * 0.72f;
+        right[i] = s0 * 0.75f + s1 * 0.90f + s2 * 0.65f + s3 * 0.85f + s4 * 0.82f + s5 * 0.90f + s6 * 0.65f + s7 * 0.88f;
+    }
 
-        /* Stereo Ping-Pong Delay (PSRAM, soft-clipped feedback loop prevents runaway) */
-        if (s_dly_l && s_dly_r && s_proj.delay_mix > 0.01f) {
-            uint32_t ridx = (s_dly_idx + DELAY_MAX_SAMPLES - dly_samples) % DELAY_MAX_SAMPLES;
-            float dl = flush_denormal(s_dly_l[ridx]);
-            float dr = flush_denormal(s_dly_r[ridx]);
-            s_dly_l[s_dly_idx] = p4_fast_tanhf(mix_l + dr * s_proj.delay_fb);
-            s_dly_r[s_dly_idx] = p4_fast_tanhf(mix_r + dl * s_proj.delay_fb);
-            s_dly_idx = (s_dly_idx + 1u) % DELAY_MAX_SAMPLES;
-            mix_l += dl * s_proj.delay_mix;
-            mix_r += dr * s_proj.delay_mix;
-        }
+    /* Process 6-Slot Modular Synth FX Rack (Filter/Pitch -> Dyn -> Gain -> Mod -> Delay -> Reverb) */
+    nova_fx_rack_process(left, right, num_frames, s_proj.bpm, pk3);
 
-        /* Stereo Schroeder Reverb (PSRAM, denormal-safe) */
-        if (s_proj.reverb_mix > 0.01f && s_comb_l[0].buf) {
-            float in_m = 0.5f * (mix_l + mix_r);
-            float rl = 0.0f, rr = 0.0f;
-            const float g = 0.78f;
-            for (int c = 0; c < REV_COMBS; c++) {
-                float yl = flush_denormal(s_comb_l[c].buf[s_comb_l[c].idx]);
-                s_comb_l[c].lp = flush_denormal(yl * 0.72f + s_comb_l[c].lp * 0.28f);
-                s_comb_l[c].buf[s_comb_l[c].idx] = in_m + s_comb_l[c].lp * g;
-                if (++s_comb_l[c].idx >= s_comb_l[c].len) s_comb_l[c].idx = 0;
-                rl += yl;
-
-                float yr = flush_denormal(s_comb_r[c].buf[s_comb_r[c].idx]);
-                s_comb_r[c].lp = flush_denormal(yr * 0.72f + s_comb_r[c].lp * 0.28f);
-                s_comb_r[c].buf[s_comb_r[c].idx] = in_m + s_comb_r[c].lp * g;
-                if (++s_comb_r[c].idx >= s_comb_r[c].len) s_comb_r[c].idx = 0;
-                rr += yr;
-            }
-            rl *= 0.25f; rr *= 0.25f;
-            for (int a = 0; a < REV_APS; a++) {
-                float dl = flush_denormal(s_ap_l[a].buf[s_ap_l[a].idx]);
-                float vl = flush_denormal(rl + dl * 0.5f);
-                s_ap_l[a].buf[s_ap_l[a].idx] = vl;
-                rl = dl - vl * 0.5f;
-                if (++s_ap_l[a].idx >= s_ap_l[a].len) s_ap_l[a].idx = 0;
-
-                float dr = flush_denormal(s_ap_r[a].buf[s_ap_r[a].idx]);
-                float vr = flush_denormal(rr + dr * 0.5f);
-                s_ap_r[a].buf[s_ap_r[a].idx] = vr;
-                rr = dr - vr * 0.5f;
-                if (++s_ap_r[a].idx >= s_ap_r[a].len) s_ap_r[a].idx = 0;
-            }
-            mix_l += rl * s_proj.reverb_mix * 0.75f;
-            mix_r += rr * s_proj.reverb_mix * 0.75f;
-        }
-
-        /* Master Drive + Soft-Clip */
-        float drv = 1.0f + s_proj.drive * 2.2f;
-        float out_l = p4_fast_tanhf(mix_l * drv);
-        float out_r = p4_fast_tanhf(mix_r * drv);
-        left[i]  = out_l;
-        right[i] = out_r;
-
-        /* Capture oscilloscope @ 1/4 decimation */
+    /* Capture post-FX oscilloscope @ 1/4 decimation */
+    for (size_t i = 0; i < num_frames; i++) {
         if ((++s_scope_decim & 3) == 0) {
-            s_scope[s_scope_pos] = (int8_t)((out_l + out_r) * 60.0f);
+            s_scope[s_scope_pos] = (int8_t)((left[i] + right[i]) * 60.0f);
             if (++s_scope_pos >= NOVA_SCOPE_LEN) s_scope_pos = 0;
         }
     }

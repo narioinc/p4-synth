@@ -38,8 +38,7 @@ void nova_ui_register_controls(void)
         /* Synth & Filter (270-deg Rotary Knobs) */
         { .id = NOVA_CTRL_SHAPE,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Synth",     .label = "Shape",   .def = 0.65f,.midi_cc = 70, .midi_note = -1 },
         { .id = NOVA_CTRL_TIMBRE,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Synth",     .label = "Timbre",  .def = 0.35f,.midi_cc = 1,  .midi_note = -1 },
-        { .id = NOVA_CTRL_CUTOFF,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Synth",     .label = "Cutoff",  .def = 0.58f,.midi_cc = 74, .midi_note = -1,
-          .hw = { .type = P4_HW_ADC, .gpio_a = -1, .gpio_b = -1, .gpio_push = -1, .led_gpio = -1, .adc_channel = 6, .adc_min = 20, .adc_max = 3400 } },
+        { .id = NOVA_CTRL_CUTOFF,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Synth",     .label = "Cutoff",  .def = 0.58f,.midi_cc = 74, .midi_note = -1 },
         { .id = NOVA_CTRL_RESO,     .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Synth",     .label = "Reso",    .def = 0.42f,.midi_cc = 71, .midi_note = -1 },
         { .id = NOVA_CTRL_ATTACK,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Envelope",  .label = "Attack",  .def = 0.02f,.midi_cc = 73, .midi_note = -1 },
         { .id = NOVA_CTRL_DECAY,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "Envelope",  .label = "Decay",   .def = 0.28f,.midi_cc = 75, .midi_note = -1 },
@@ -52,7 +51,8 @@ void nova_ui_register_controls(void)
         { .id = NOVA_CTRL_DLY_MIX,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Delay",   .def = 0.28f,.midi_cc = 94, .midi_note = -1 },
         { .id = NOVA_CTRL_DLY_FB,   .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Dly FB",  .def = 0.49f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_REV_MIX,  .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Reverb",  .def = 0.25f,.midi_cc = 91, .midi_note = -1 },
-        { .id = NOVA_CTRL_DRIVE,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Drive",   .def = 0.18f,.midi_cc = -1, .midi_note = -1 },
+        { .id = NOVA_CTRL_DRIVE,    .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Drive",   .def = 0.18f,.midi_cc = -1, .midi_note = -1,
+          .hw = { .type = P4_HW_ADC, .gpio_a = -1, .gpio_b = -1, .gpio_push = -1, .led_gpio = -1, .adc_channel = 6, .adc_min = 20, .adc_max = 3400 } },
         { .id = NOVA_CTRL_GRAN_MIX, .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "Granular",.def = 0.00f,.midi_cc = 92, .midi_note = -1 },
         { .id = NOVA_CTRL_GRAN_PIT, .type = P4_CTRL_POT,     .widget = P4_WIDGET_KNOB,    .group = "FX & Mix",  .label = "GrPitch", .def = 0.50f,.midi_cc = -1, .midi_note = -1 },
         { .id = NOVA_CTRL_GRAN_FRZ, .type = P4_CTRL_BUTTON,  .widget = P4_WIDGET_BUTTON,  .group = "FX & Mix",  .label = "FREEZE",  .def = 0.0f, .midi_cc = -1, .midi_note = -1 },
@@ -369,49 +369,164 @@ static void hd_draw_page_synth(const nova_ui_snapshot_t *snap)
 
 static void hd_draw_page_fx(const nova_ui_snapshot_t *snap)
 {
-    p4_gfx_text(28, 76, "MASTER FX, GRANULAR CLOUD & X/Y PATCH MORPH", C_CYAN, C_BG, 2);
-
-    const float vals[6] = {
-        snap->delay_mix, snap->delay_fb / 0.85f, snap->reverb_mix,
-        snap->drive, snap->gran_mix, snap->sc_duck
+    const uint16_t slot_cols[NOVA_FX_NUM_SLOTS] = {
+        C_CYAN,                        /* 1: Filter / Pitch */
+        C_GREEN,                       /* 2: Dynamics */
+        C_AMBER,                       /* 3: Gain */
+        C_VIOLET,                      /* 4: Modulation */
+        p4_rgb565(56, 189, 248),       /* 5: Delay */
+        p4_rgb565(45, 212, 191),       /* 6: Reverb */
     };
-    static const char *fx_lbl[6] = {
-        "DELAY MIX", "DELAY FEEDBACK", "REVERB", "MASTER DRIVE", "GRANULAR CLOUD", "SIDECHAIN DUCK"
-    };
-    const uint16_t cols[6] = { C_CYAN, C_VIOLET, C_GREEN, C_AMBER, C_CYAN, C_RED };
 
-    /* Left Column (x = 24..770): 6 Master FX & Granular Sliders */
-    for (int i = 0; i < 6; i++) {
-        int y = 104 + i * 86;
-        p4_gfx_text(28, y, fx_lbl[i], C_WHITE, C_BG, 2);
-        char pct[8];
-        snprintf(pct, sizeof(pct), "%3d%%", (int)(vals[i] * 100.0f));
-        p4_gfx_text(690, y, pct, cols[i], C_BG, 2);
-        draw_bar(28, y + 24, 738, 48, vals[i], cols[i], 18);
+    const nova_fx_rack_snapshot_t *rk = &snap->fx_rack;
+    uint8_t sel = (rk->selected_slot < NOVA_FX_NUM_SLOTS) ? rk->selected_slot : 0;
+
+    int active_cnt = 0;
+    for (int i = 0; i < NOVA_FX_NUM_SLOTS; i++) {
+        if (rk->slots[i].enabled) active_cnt++;
     }
 
-    /* Right Column (x = 796..1256): Interactive Layer 1 X/Y Patch Morph Pad + Granular Freeze & Pitch */
-    p4_ui_xypad_t xypad = {
-        .rect       = { 796, 104, 460, 320 },
-        .x_val      = snap->morph_x,
-        .y_val      = snap->morph_y,
-        .label_x    = "MORPH X (ANALOG -> ACID)",
-        .label_y    = "MORPH Y (BELL / SUB)",
-        .accent_col = C_VIOLET,
-    };
-    p4_ui_draw_xypad(&xypad);
+    p4_gfx_text(28, 72, "MODULAR SYNTH FX RACK  //  6-SLOT SIGNAL CHAIN", C_CYAN, C_BG, 2);
+    char badge[24];
+    snprintf(badge, sizeof(badge), "%d/6 ACTIVE", active_cnt);
+    p4_gfx_text(1118, 72, badge, active_cnt > 0 ? C_GREEN : C_MUTED, C_BG, 2);
 
-    draw_btn(796, 440, 460, 68,
-             snap->gran_freeze ? "GRANULAR FREEZE: ACTIVE" : "GRANULAR CLOUD FREEZE", 2,
-             snap->gran_freeze ? C_CYAN : C_PANEL2,
-             snap->gran_freeze ? C_BG : C_WHITE,
-             snap->gran_freeze ? C_WHITE : C_CYAN);
+    /* ---- TOP SIGNAL-CHAIN RACK (y = 96..264, sleek 168px tall) ---- */
+    /* IN jack on left */
+    p4_gfx_fill_rect(10, 165, 32, 30, C_PANEL2);
+    p4_gfx_rect(10, 165, 32, 30, C_CYAN);
+    p4_gfx_text(15, 173, "IN", C_CYAN, C_PANEL2, 2);
+    p4_gfx_fill_rect(42, 178, 10, 4, C_CYAN);
 
-    p4_gfx_text(796, 526, "GRANULAR PITCH", C_WHITE, C_BG, 2);
-    char pit_s[16];
-    snprintf(pit_s, sizeof(pit_s), "%+3d ST", (int)((snap->gran_pitch - 0.5f) * 24.0f));
-    p4_gfx_text(1152, 526, pit_s, C_AMBER, C_BG, 2);
-    draw_bar(796, 554, 460, 56, snap->gran_pitch, C_AMBER, 18);
+    for (int i = 0; i < NOVA_FX_NUM_SLOTS; i++) {
+        const nova_fx_slot_state_t *st = &rk->slots[i];
+        const nova_fx_slot_meta_t  *mt = nova_fx_rack_get_meta((uint8_t)i);
+        uint16_t col = slot_cols[i];
+        bool is_sel  = (i == sel);
+        int x = 52 + i * 198;
+        int y = 96;
+        int w = 180;
+        int h = 168;
+
+        /* Patch cable connector to next slot */
+        if (i < NOVA_FX_NUM_SLOTS - 1) {
+            uint16_t cable_col = st->enabled ? col : C_BORDER;
+            p4_gfx_fill_rect(x + w, 178, 18, 4, cable_col);
+            p4_gfx_fill_rect(x + w + 12, 174, 4, 12, cable_col);
+        }
+
+        /* Module card body */
+        uint16_t bg = is_sel ? C_PANEL2 : C_PANEL;
+        p4_gfx_fill_rect(x, y, w, h, bg);
+        p4_gfx_fill_rect(x, y, w, 7, st->enabled ? col : C_BORDER);
+        p4_gfx_rect(x, y, w, h, is_sel ? C_WHITE : (st->enabled ? col : C_BORDER));
+        if (is_sel) {
+            p4_gfx_rect(x + 1, y + 1, w - 2, h - 2, col);
+        }
+
+        /* Slot number + category */
+        char hdr[20];
+        snprintf(hdr, sizeof(hdr), "%02d %s", i + 1, mt->slot_short);
+        p4_gfx_text(x + 10, y + 14, hdr, st->enabled ? col : C_MUTED, bg, 2);
+
+        /* Active effect type name */
+        const char *tname = mt->type_names[st->type < NOVA_FX_NUM_TYPES ? st->type : 0];
+        p4_gfx_text(x + 10, y + 40, tname, st->enabled ? C_WHITE : C_MUTED, bg, 2);
+
+        /* Mini 4-bar visual parameter telemetry (P1..P4) */
+        for (int p = 0; p < NOVA_FX_NUM_PARAMS; p++) {
+            int bx = x + 14 + p * 40;
+            int by = y + 70;
+            int bh = 46;
+            int fill = (int)(st->p[p] * (float)(bh - 4));
+            if (fill < 2) fill = 2;
+            p4_gfx_fill_rect(bx, by, 26, bh, C_BG);
+            p4_gfx_rect(bx, by, 26, bh, C_BORDER);
+            p4_gfx_fill_rect(bx + 2, by + bh - 2 - fill, 22, fill, st->enabled ? col : C_MUTED);
+        }
+
+        /* Tactile ON / BYPASS toggle pill */
+        draw_btn(x + 12, y + 124, w - 24, 34,
+                 st->enabled ? "ACTIVE" : "BYPASS", 2,
+                 st->enabled ? col : C_BG,
+                 st->enabled ? C_BG : C_MUTED,
+                 st->enabled ? C_WHITE : C_BORDER);
+    }
+
+    /* OUT jack on right */
+    p4_gfx_fill_rect(1222, 178, 10, 4, C_GREEN);
+    p4_gfx_fill_rect(1232, 165, 38, 30, C_PANEL2);
+    p4_gfx_rect(1232, 165, 38, 30, C_GREEN);
+    p4_gfx_text(1235, 173, "OUT", C_GREEN, C_PANEL2, 2);
+
+    /* ---- BOTTOM SELECTED-MODULE INSPECTOR (y = 274..622) ---- */
+    const nova_fx_slot_state_t *sst = &rk->slots[sel];
+    const nova_fx_slot_meta_t  *smt = nova_fx_rack_get_meta(sel);
+    uint16_t scol = slot_cols[sel];
+
+    p4_gfx_fill_rect(24, 274, 1232, 348, C_PANEL);
+    p4_gfx_rect(24, 274, 1232, 348, scol);
+    p4_gfx_fill_rect(24, 274, 1232, 6, sst->enabled ? scol : C_BORDER);
+
+    /* Inspector Header: Slot Title + ON/OFF Pill */
+    char title[48];
+    snprintf(title, sizeof(title), "SLOT %02d // %s  (8 FX TYPES)", sel + 1, smt->slot_title);
+    p4_gfx_text(44, 294, title, scol, C_PANEL, 2);
+
+    draw_btn(1044, 286, 192, 36,
+             sst->enabled ? "SLOT: ON" : "SLOT: OFF", 2,
+             sst->enabled ? C_GREEN : C_RED,
+             C_BG, C_WHITE);
+
+    /* 2x4 Effect Type Selector Grid (all 8 types visible at once!) */
+    for (int t = 0; t < NOVA_FX_NUM_TYPES; t++) {
+        int row = t / 4;
+        int col_i = t % 4;
+        bool tsel = (sst->type == t);
+        int tx = 44 + col_i * 300;
+        int ty = 330 + row * 44;
+        draw_btn(tx, ty, 280, 38,
+                 smt->type_names[t], 2,
+                 tsel ? scol : C_PANEL2,
+                 tsel ? C_BG : C_WHITE,
+                 tsel ? C_WHITE : C_BORDER);
+    }
+
+    /* 4 Hardware-Aligned Encoder Parameter Cards (y = 424..592, directly above physical ENC 1..4!) */
+    uint8_t cur_type = (sst->type < NOVA_FX_NUM_TYPES) ? sst->type : 0;
+    for (int p = 0; p < NOVA_FX_NUM_PARAMS; p++) {
+        int px = 44 + p * 300;
+        int py = 424;
+        int pw = 280;
+        int ph = 166;
+
+        p4_gfx_fill_rect(px, py, pw, ph, C_BG);
+        p4_gfx_rect(px, py, pw, ph, sst->enabled ? scol : C_BORDER);
+
+        /* Hardware Encoder badge */
+        char enc_lbl[12];
+        snprintf(enc_lbl, sizeof(enc_lbl), "ENC %d", p + 1);
+        p4_gfx_fill_rect(px + 12, py + 10, 76, 26, sst->enabled ? scol : C_PANEL2);
+        p4_gfx_text(px + 20, py + 15, enc_lbl, sst->enabled ? C_BG : C_MUTED,
+                    sst->enabled ? scol : C_PANEL2, 2);
+
+        /* Parameter Name */
+        p4_gfx_text(px + 100, py + 15, smt->param_names[cur_type][p], C_WHITE, C_BG, 2);
+
+        /* Big Formatted Value Readout */
+        char val_s[16];
+        nova_fx_rack_format_param(sel, cur_type, (uint8_t)p, sst->p[p], val_s, sizeof(val_s));
+        p4_gfx_text(px + 24, py + 52, val_s, sst->enabled ? scol : C_MUTED, C_BG, 4);
+
+        /* Touch-Draggable Synth Parameter Bar */
+        draw_bar(px + 16, py + 108, pw - 32, 46, sst->p[p],
+                 sst->enabled ? scol : C_MUTED, 16);
+    }
+
+    /* Hardware Encoder Shortcut Legend */
+    p4_gfx_text(44, 598,
+                "ENC 1-4: TURN PARAMS   |   TAP SLOT: SELECT / ON-OFF   |   TAP ANY OF 8 FX TYPES",
+                C_MUTED, C_PANEL, 2);
 }
 
 static void hd_draw_page_sd(const nova_ui_snapshot_t *snap, const p4_sd_status_t *sdt)
@@ -763,7 +878,10 @@ void nova_ui_render(const nova_ui_snapshot_t *snap,
                        (snap->toast_ticks != s_prev_snap.toast_ticks) ||
                        (memcmp(&snap->tracks[snap->active_track],
                                &s_prev_snap.tracks[snap->active_track],
-                               sizeof(nova_track_cfg_t)) != 0);
+                               sizeof(nova_track_cfg_t)) != 0) ||
+                       (memcmp(&snap->fx_rack,
+                               &s_prev_snap.fx_rack,
+                               sizeof(nova_fx_rack_snapshot_t)) != 0);
         if (!changed) {
             if ((s_frame_cnt % 10U) == 0U) {
                 hd_draw_header(snap, ast, mst, sdt);
@@ -828,11 +946,14 @@ typedef enum {
     DRAG_XY_FILTER,
     DRAG_XY_ADSR,
     DRAG_BPM,
+    DRAG_FX_PARAM,
 } touch_drag_mode_t;
 
 static touch_drag_mode_t s_drag_mode = DRAG_NONE;
 static uint8_t           s_drag_ptr  = 0;
 static uint16_t          s_drag_ctrl = 0;
+static uint8_t           s_drag_fx_slot  = 0;
+static uint8_t           s_drag_fx_param = 0;
 static int16_t           s_drag_x0   = 0;
 static int16_t           s_drag_w    = 1;
 static int16_t           s_drag_y0   = 0;
@@ -850,6 +971,9 @@ static void apply_drag(const p4_touch_event_t *ev)
         p4_ctrl_set_value(NOVA_CTRL_SUSTAIN, 1.0f - p4_touch_slider_norm(ev->y, s_drag_y0, s_drag_h), P4_CTRL_SRC_HARDWARE);
     } else if (s_drag_mode == DRAG_BPM) {
         p4_ctrl_set_value(NOVA_CTRL_BPM, p4_touch_slider_norm(ev->x, s_drag_x0, s_drag_w), P4_CTRL_SRC_HARDWARE);
+    } else if (s_drag_mode == DRAG_FX_PARAM) {
+        nova_fx_rack_set_param(s_drag_fx_slot, s_drag_fx_param,
+                               p4_touch_slider_norm(ev->x, s_drag_x0, s_drag_w));
     }
 }
 
@@ -979,37 +1103,53 @@ static void handle_touch_hd(const p4_touch_event_t *ev, nova_page_t page)
                 }
             }
         } else if (page == NOVA_PAGE_FX) {
-            if (ev->x < 780) {
-                static const uint16_t fx_ctrls[6] = {
-                    NOVA_CTRL_DLY_MIX, NOVA_CTRL_DLY_FB, NOVA_CTRL_REV_MIX,
-                    NOVA_CTRL_DRIVE, NOVA_CTRL_GRAN_MIX, NOVA_CTRL_SC_DUCK
-                };
-                for (int i = 0; i < 6; i++) {
-                    int y = 100 + i * 86;
-                    if (ev->y >= y && ev->y < y + 80) {
-                        s_drag_mode = DRAG_SLIDER;
-                        s_drag_ctrl = fx_ctrls[i];
-                        s_drag_x0 = 28; s_drag_w = 738;
+            nova_fx_rack_snapshot_t rk;
+            nova_fx_rack_get_snapshot(&rk);
+            uint8_t sel = (rk.selected_slot < NOVA_FX_NUM_SLOTS) ? rk.selected_slot : 0;
+
+            /* 1. Top 6-Slot Modular Chain (y = 96..268) */
+            if (ev->y >= 96 && ev->y <= 268) {
+                for (int i = 0; i < NOVA_FX_NUM_SLOTS; i++) {
+                    int x = 52 + i * 198;
+                    if (ev->x >= x && ev->x < x + 180) {
+                        nova_fx_rack_select_slot((uint8_t)i);
+                        if (ev->y >= 216) {
+                            nova_fx_rack_toggle_slot((uint8_t)i);
+                        }
+                        return;
+                    }
+                }
+            }
+            /* 2. Inspector Header ON/OFF Pill (y = 282..326) */
+            if (ev->y >= 282 && ev->y <= 326 && ev->x >= 1044 && ev->x <= 1236) {
+                nova_fx_rack_toggle_slot(sel);
+                return;
+            }
+            /* 3. 2x4 Effect Type Selector Grid (y = 328..418) */
+            if (ev->y >= 328 && ev->y <= 418) {
+                int row = (ev->y >= 372) ? 1 : 0;
+                for (int c = 0; c < 4; c++) {
+                    int tx = 44 + c * 300;
+                    if (ev->x >= tx && ev->x < tx + 280) {
+                        nova_fx_rack_set_type(sel, (uint8_t)(row * 4 + c));
+                        return;
+                    }
+                }
+            }
+            /* 4. Bottom 4 Hardware-Aligned Parameter Cards (y = 422..594) */
+            if (ev->y >= 422 && ev->y <= 594) {
+                for (int p = 0; p < NOVA_FX_NUM_PARAMS; p++) {
+                    int px = 44 + p * 300;
+                    if (ev->x >= px && ev->x < px + 280) {
+                        s_drag_mode     = DRAG_FX_PARAM;
+                        s_drag_fx_slot  = sel;
+                        s_drag_fx_param = (uint8_t)p;
+                        s_drag_x0       = (int16_t)(px + 16);
+                        s_drag_w        = 248;
                         apply_drag(ev);
                         return;
                     }
                 }
-            } else if (p4_touch_in_rect(ev, 796, 104, 460, 320)) {
-                p4_ui_xypad_t pad = { .rect = { 796, 104, 460, 320 } };
-                if (p4_ui_touch_xypad(&pad, ev->x, ev->y)) {
-                    p4_ctrl_set_value(NOVA_CTRL_MORPH_X, pad.x_val, P4_CTRL_SRC_HARDWARE);
-                    p4_ctrl_set_value(NOVA_CTRL_MORPH_Y, pad.y_val, P4_CTRL_SRC_HARDWARE);
-                }
-                return;
-            } else if (p4_touch_in_rect(ev, 796, 440, 460, 68)) {
-                p4_ctrl_set_value(NOVA_CTRL_GRAN_FRZ, 1.0f, P4_CTRL_SRC_HARDWARE);
-                return;
-            } else if (p4_touch_in_rect(ev, 796, 520, 460, 96)) {
-                s_drag_mode = DRAG_SLIDER;
-                s_drag_ctrl = NOVA_CTRL_GRAN_PIT;
-                s_drag_x0 = 796; s_drag_w = 460;
-                apply_drag(ev);
-                return;
             }
         } else if (page == NOVA_PAGE_SD) {
             if (p4_touch_in_rect(ev, 652, 84, 604, 216)) {

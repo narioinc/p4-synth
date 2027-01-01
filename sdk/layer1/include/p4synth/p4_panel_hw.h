@@ -49,8 +49,9 @@ typedef struct {
 typedef void (*p4_panel_evt_cb_t)(const p4_panel_event_t *evt, void *user_ctx);
 
 typedef struct {
-    uint8_t mcp_addr_0;                         /*!< First MCP23017 I2C address (default 0x20) */
-    uint8_t mcp_addr_1;                         /*!< Second MCP23017 I2C address (default 0x21) */
+    uint8_t mcp_addr_0;                         /*!< First MCP23017 I2C address (default 0x20; auto-falls back to 0x27) */
+    uint8_t mcp_addr_1;                         /*!< Second MCP23017 I2C address (default 0x21; auto-falls back to 0x26) */
+    int8_t  mcp_int_gpio[2];                    /*!< ESP32-P4 GPIOs for MCP1/MCP2 IA interrupts (default {2, 3}; -1 = poll) */
     int8_t  fader_adc_ch[P4_PANEL_NUM_FADERS];  /*!< ESP32-P4 ADC channels for Fader 1 & 2 (-1 = disabled) */
     int8_t  httm_gpio[P4_PANEL_NUM_HTTM];       /*!< GPIOs for PLAY, PAUSE, REC, MUTE, SHIFT (-1 = disabled) */
     bool    httm_active_high;                   /*!< HTTM modules output HIGH on touch by default (true) */
@@ -61,6 +62,7 @@ typedef struct {
 #define P4_PANEL_HW_CONFIG_DEFAULT() {            \
     .mcp_addr_0 = 0x20,                           \
     .mcp_addr_1 = 0x21,                           \
+    .mcp_int_gpio = { 2, 3 },                     \
     .fader_adc_ch = { -1, -1 },                   \
     .httm_gpio = { -1, -1, -1, -1, -1 },          \
     .httm_active_high = true,                     \

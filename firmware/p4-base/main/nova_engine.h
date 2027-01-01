@@ -6,6 +6,7 @@
 #include "p4synth/p4_ringbuf.h"
 #include "p4synth/p4_sdcard.h"
 #include "nova_presets.h"
+#include "nova_fx_rack.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -168,6 +169,7 @@ typedef struct {
     int         toast_ticks;
     int8_t      scope[NOVA_SCOPE_LEN];
     nova_track_cfg_t tracks[NOVA_NUM_TRACKS];
+    nova_fx_rack_snapshot_t fx_rack;
 } nova_ui_snapshot_t;
 
 void nova_engine_init(uint32_t sample_rate);

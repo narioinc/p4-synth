@@ -28,6 +28,8 @@ typedef struct {
     uint8_t hw_last_state;
     uint8_t hw_debounce;
     float   hw_adc_smooth;
+    float   hw_adc_last_sent;
+    bool    hw_adc_primed;
     bool    hw_pad_active;
 } ctrl_slot_t;
 
@@ -619,12 +621,21 @@ static void hw_scanner_task(void *arg)
                     float norm = (hi != lo) ? (float)(raw - lo) / (float)(hi - lo) : 0.0f;
                     if (norm < 0.0f) norm = 0.0f;
                     if (norm > 1.0f) norm = 1.0f;
-                    s->hw_adc_smooth += 0.25f * (norm - s->hw_adc_smooth);
-                    float out = s->hw_adc_smooth;
-                    if (norm == 0.0f && out < 0.01f) out = 0.0f;
-                    if (norm == 1.0f && out > 0.99f) out = 1.0f;
-                    if (fabsf(out - s->value) > 0.008f || ((out == 0.0f || out == 1.0f) && out != s->value)) {
-                        p4_ctrl_set_value(s->desc.id, out, P4_CTRL_SRC_HARDWARE);
+                    if (!s->hw_adc_primed) {
+                        /* Seed fader baseline on first read so a stationary fader never fights encoders/touch */
+                        s->hw_adc_smooth    = norm;
+                        s->hw_adc_last_sent = norm;
+                        s->hw_adc_primed    = true;
+                    } else {
+                        s->hw_adc_smooth += 0.25f * (norm - s->hw_adc_smooth);
+                        float out = s->hw_adc_smooth;
+                        if (norm == 0.0f && out < 0.01f) out = 0.0f;
+                        if (norm == 1.0f && out > 0.99f) out = 1.0f;
+                        if (fabsf(out - s->hw_adc_last_sent) > 0.012f ||
+                            ((out == 0.0f || out == 1.0f) && out != s->hw_adc_last_sent)) {
+                            s->hw_adc_last_sent = out;
+                            p4_ctrl_set_value(s->desc.id, out, P4_CTRL_SRC_HARDWARE);
+                        }
                     }
                 }
             } else if (hw->type == P4_HW_FSR_PAD && s_adc1 && hw->adc_channel >= 0) {

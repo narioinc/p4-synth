@@ -45,10 +45,23 @@ Switch pages instantly from the bottom tab bar (`1.MIX`, `2.SEQ`, `3.SYN`, `4.FX
 - Browse **16 cryptic synth voices per track** (128 total across all 8 tracks) with **`BANK A/B`** and **`< PREV` / `NEXT >`**.
 - Drag directly inside the **ADSR Envelope** (`Decay × Sustain`) and **SVF Filter** (`Cutoff × Resonance`) curves, or sweep the 4 full-width touch sliders (`SHAPE`, `TIMBRE`, `CUTOFF`, `RESO`).
 
-### 4. `FX` — Master FX Bus, Granular Cloud & 2D X/Y Patch Morph
+### 4. `FX` — 6-Slot Modular Synth FX Rack (48 Studio FX Algorithms)
 ![P4-NOVA FX Page](/img/synths/p4-nova-fx.png)
-- Left column: **Delay Mix**, **Delay Feedback**, **Reverb**, **Master Drive**, **Granular Cloud**, and **Sidechain Duck** touch sliders.
-- Right column: Interactive **2D X/Y Patch Morph Pad** (`p4_preset_morph`) blending 4 corner timbres in real time, plus **`GRANULAR CLOUD FREEZE`** and **`GRANULAR PITCH`** (`-12 .. +12 st`).
+- **Live 6-Slot Signal Chain (`IN ──► [01] ──► [02] ──► [03] ──► [04] ──► [05] ──► [06] ──► OUT`)**: Any slot can be individually added (`ACTIVE`) or bypassed (`BYPASS`, zero CPU overhead) by tapping its card.
+- **8 Synth-Tailored Algorithms per Slot (48 Total)** selectable from the 2×4 inspector grid:
+  1. **Filter / Pitch**: `AUTO-WAH`, `RESO SVF`, `SUB OCTAVE`, `HPF SWEEP`, `FORMANT`, `COMB RESO`, `STEP FLT`, `PITCH SHFT`
+  2. **Dynamics**: `OPTO COMP`, `PUMP DUCK`, `TRANSIENT`, `OTT CRUSH`, `NOISE GATE`, `BRICK LIM`, `LO-FI COMP`, `STEREO WID`
+  3. **Gain**: `TAPE WARM`, `TUBE DIST`, `SYNTH FUZZ`, `BITCRUSH`, `WAVEFOLD`, `ACID CLIP`, `RECTIFIER`, `SCREAMER`
+  4. **Modulation**: `JUNO CHOR`, `JET FLANG`, `PHASER 6S`, `RING MOD`, `AUTO-PAN`, `ROTARY`, `VIBRATO`, `TRANCE GT`
+  5. **Delay**: `PING-PONG`, `TAPE ECHO`, `DUB SLAP`, `MULTI-TAP`, `REVERSE`, `PITCH DLY`, `LO-FI DLY`, `FREEZE DLY`
+  6. **Reverb**: `HALL`, `SHIMMER`, `CLOUD`, `PLATE`, `DARK CAVE`, `SPRING`, `GATED REV`, `BLACKHOLE`
+- **Hardware-Aligned 4-Encoder Control**: When on the `FX` page, the 4 bottom EC11 encoders (`ENC 1`–`ENC 4`) directly drive the 4 live parameters of the selected FX slot (matching the 4 cards directly above them on the 7" touchscreen).
+
+## P4-One Physical Hardware Mapping (10× EC11 + 2× Slide Faders)
+- **Interrupt-Driven EC11 Encoders** (`p4_panel_hw`, zero idle I²C polling via `MCP1 IA → GPIO 2` and `MCP2 IA → GPIO 3`):
+  - **ENC 1–4 (Bottom Row)**: Filter Cutoff, Resonance, Shape, Timbre — or **FX Slot Params 1–4** when on the `FX` page.
+  - **ENC 5–10 (Left 2×3 Matrix)**: Track Select (`1`–`8`), Voice/Preset Select, BPM (`60`–`200`), Active Track Volume, Delay Mix, Reverb Mix.
+- **Dual 92 mm Slide Faders**: **Fader 1 (`GPIO 21`)** = Master Volume, **Fader 2 (`GPIO 22`)** = Master Drive / Saturation.
 
 ### 5. `SD` — microSD Studio, Direct-to-SD Tape Recorder & 8 Project Slots
 ![P4-NOVA SD Page](/img/synths/p4-nova-sd.png)

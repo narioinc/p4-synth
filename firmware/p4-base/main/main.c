@@ -21,11 +21,71 @@
 
 static const char *TAG = "p4_nova_main";
 
+static inline float clamp01f(float v)
+{
+    return (v < 0.0f) ? 0.0f : ((v > 1.0f) ? 1.0f : v);
+}
+
 static void on_panel_hw_event(const p4_panel_event_t *evt, void *ctx)
 {
     (void)ctx;
     if (!evt) return;
-    if (evt->type == P4_PANEL_EVT_HTTM_PRESS) {
+
+    if (evt->type == P4_PANEL_EVT_ENC_TURN) {
+        static nova_ui_snapshot_t s;
+        nova_engine_get_snapshot(&s);
+        const nova_track_cfg_t *t = &s.tracks[s.active_track];
+        float step = evt->value * 0.025f; /* 2.5% per detent, velocity-accelerated on fast turns */
+        float click = (evt->value > 0.0f) ? 1.0f : -1.0f;
+
+        /* On FX page: bottom 4 encoders (ENC 1..4) control the 4 params of the selected FX slot! */
+        if (s.page == NOVA_PAGE_FX && evt->index < 4) {
+            nova_fx_rack_step_param(s.fx_rack.selected_slot, evt->index, step);
+            return;
+        }
+
+        switch (evt->index) {
+        /* Bottom row under 7" display (ENC 1..4): Sound Sculpting */
+        case 0: /* ENC 1: Filter Cutoff */
+            p4_ctrl_set_value(NOVA_CTRL_CUTOFF, clamp01f(t->cutoff + step), P4_CTRL_SRC_HARDWARE);
+            break;
+        case 1: /* ENC 2: Filter Resonance */
+            p4_ctrl_set_value(NOVA_CTRL_RESO,   clamp01f(t->reso + step),   P4_CTRL_SRC_HARDWARE);
+            break;
+        case 2: /* ENC 3: Osc Shape / Wave */
+            p4_ctrl_set_value(NOVA_CTRL_SHAPE,  clamp01f(t->shape + step),  P4_CTRL_SRC_HARDWARE);
+            break;
+        case 3: /* ENC 4: Timbre / FM Index */
+            p4_ctrl_set_value(NOVA_CTRL_TIMBRE, clamp01f(t->timbre + step), P4_CTRL_SRC_HARDWARE);
+            break;
+        /* Left 2x3 Matrix (ENC 5..10): Navigation, Mix & FX */
+        case 4: /* ENC 5: Active Track Select (1..8) */
+            p4_ctrl_set_value(NOVA_CTRL_TRK_ENC, click, P4_CTRL_SRC_HARDWARE);
+            break;
+        case 5: /* ENC 6: Voice / Preset Select */
+            p4_ctrl_set_value(NOVA_CTRL_SMP_ENC, click, P4_CTRL_SRC_HARDWARE);
+            break;
+        case 6: { /* ENC 7: BPM Tempo (60..200 BPM -> 0..1) */
+            float bpm_norm = (s.bpm - 60.0f) / 140.0f;
+            p4_ctrl_set_value(NOVA_CTRL_BPM, clamp01f(bpm_norm + evt->value * (1.0f / 140.0f)), P4_CTRL_SRC_HARDWARE);
+            break;
+        }
+        case 7: /* ENC 8: Active Track Volume */
+            p4_ctrl_set_value(NOVA_CTRL_TRK_VOL, clamp01f(t->volume + step), P4_CTRL_SRC_HARDWARE);
+            break;
+        case 8: /* ENC 9: Stereo Delay Mix */
+            p4_ctrl_set_value(NOVA_CTRL_DLY_MIX, clamp01f(s.delay_mix + step), P4_CTRL_SRC_HARDWARE);
+            break;
+        case 9: /* ENC 10: Stereo Reverb Mix */
+            p4_ctrl_set_value(NOVA_CTRL_REV_MIX, clamp01f(s.reverb_mix + step), P4_CTRL_SRC_HARDWARE);
+            break;
+        default:
+            break;
+        }
+    } else if (evt->type == P4_PANEL_EVT_ENC_PUSH) {
+        /* Encoder push-clicks disabled for now (rotation-only mode) */
+        return;
+    } else if (evt->type == P4_PANEL_EVT_HTTM_PRESS) {
         switch (evt->index) {
         case P4_HTTM_PLAY:  p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); break;
         case P4_HTTM_PAUSE: p4_ctrl_set_value(NOVA_CTRL_PLAY, 1.0f, P4_CTRL_SRC_HARDWARE); break;
@@ -34,7 +94,7 @@ static void on_panel_hw_event(const p4_panel_event_t *evt, void *ctx)
         default: break;
         }
     } else if (evt->type == P4_PANEL_EVT_FADER_MOVE) {
-        p4_ctrl_set_value(evt->index == 0 ? NOVA_CTRL_VOLUME : NOVA_CTRL_CUTOFF,
+        p4_ctrl_set_value(evt->index == 0 ? NOVA_CTRL_VOLUME : NOVA_CTRL_DRIVE,
                           evt->value, P4_CTRL_SRC_HARDWARE);
     }
 }

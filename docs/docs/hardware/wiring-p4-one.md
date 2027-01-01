@@ -45,16 +45,15 @@ Complete conflict-free wiring guide for the full **P4-One** desktop console: **1
 
 ## 2. DFRobot Gravity MCP23017 (`DFR0626`) DIP Switch Setup
 
-| Board | I²C Address | DIP Switch (`A2, A1, A0`) | Role |
-| :--- | :---: | :---: | :--- |
-| **MCP1** | `0x20` | `OFF, OFF, OFF` (`0, 0, 0`) | Quadrature `A/B` for **ENC 1 – ENC 8** (`16` pins) |
-| **MCP2** | `0x21` | `OFF, OFF, ON` (`0, 0, 1`) | Quadrature `A/B` for **ENC 9 – ENC 10** (`4` pins) + Push-Switches for **ENC 1 – ENC 10** (`10` pins) + `2` spare |
+| Board | I²C Address | Address Bits (`A2, A1, A0`) | DIP Switch (`A2, A1, A0`) | Role |
+| :--- | :---: | :---: | :---: | :--- |
+| **MCP1** | `0x20` | `0, 0, 0` | `ON, ON, ON` | Quadrature `A/B` for **ENC 1 – ENC 8** (`16` pins) |
+| **MCP2** | `0x21` | `0, 0, 1` | `ON, ON, OFF` | Quadrature `A/B` for **ENC 9 – ENC 10** (`4` pins) + Push-Switches for **ENC 1 – ENC 10** (`10` pins) + `2` spare |
 
-> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`):**
-> - The side labeled **`ON`** (marked **`KE`**, the switch brand) is the **ON (`1`)** position.
-> - The opposite side labeled **`1 2 3`** (switch numbers) is the **OFF (`0`)** position.
-> - **MCP1 (`0x20`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`1 2 3` (OFF)** side.
-> - **MCP2 (`0x21`):** slide **only `A0`** (check the PCB silkscreen next to switch `1`) toward the **`ON / KE`** side, and leave `A1` and `A2` on the **`1 2 3` (OFF)** side.
+> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`) — Active-Low on `DFR0626`:**
+> - On the DFRobot Gravity `DFR0626` board, each DIP switch pulls its address pin (`A0`/`A1`/`A2`) to **GND (`0`)** when slid to **`ON`** (the side marked **`ON / KE`**), and leaves it pulled **HIGH (`1`)** when slid to **`1 2 3` (OFF)**.
+> - **MCP1 (`0x20` = `0, 0, 0`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`ON / KE`** side.
+> - **MCP2 (`0x21` = `0, 0, 1`):** slide **`A1` and `A2`** toward **`ON / KE`**, and leave **`A0`** on the **`1 2 3` (OFF)** side.
 
 ---
 

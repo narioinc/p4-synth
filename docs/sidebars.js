@@ -135,6 +135,7 @@ const sidebars = {
       items: [
         'layer1/controls-widgets',
         'layer1/controls-hardware',
+        'layer1/peripheral-utils',
         'layer1/display-graphics',
         'layer1/touch-input',
       ],

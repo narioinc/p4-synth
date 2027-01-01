@@ -41,14 +41,13 @@ Because **P4-One Lite** drops the 6-encoder matrix and 2 slide faders, **all 4 E
 
 ## 2. DFRobot Gravity MCP23017 (`DFR0626`) DIP Switch Setup
 
-| Board | I²C Address | DIP Switch (`A2, A1, A0`) | Role |
-| :--- | :---: | :---: | :--- |
-| **MCP1** | `0x20` | `OFF, OFF, OFF` (`0, 0, 0`) | Quadrature `A/B` for **ENC 1 – ENC 4** (`PA0..PA7`) + Push-Switches (`PB0..PB3`) + `4` spare pins (`PB4..PB7`) |
+| Board | I²C Address | Address Bits (`A2, A1, A0`) | DIP Switch (`A2, A1, A0`) | Role |
+| :--- | :---: | :---: | :---: | :--- |
+| **MCP1** | `0x20` | `0, 0, 0` | `ON, ON, ON` | Quadrature `A/B` for **ENC 1 – ENC 4** (`PA0..PA7`) + Push-Switches (`PB0..PB3`) + `4` spare pins (`PB4..PB7`) |
 
-> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`):**
-> - The side labeled **`ON`** (marked **`KE`**, the switch brand) is the **ON (`1`)** position.
-> - The opposite side labeled **`1 2 3`** (switch numbers) is the **OFF (`0`)** position.
-> - **MCP1 (`0x20`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`1 2 3` (OFF)** side.
+> **Reading the 3-Position DIP Switch (`ON KE` vs `1 2 3`) — Active-Low on `DFR0626`:**
+> - On the DFRobot Gravity `DFR0626` board, each DIP switch pulls its address pin (`A0`/`A1`/`A2`) to **GND (`0`)** when slid to **`ON`** (the side marked **`ON / KE`**), and leaves it pulled **HIGH (`1`)** when slid to **`1 2 3` (OFF)**.
+> - **MCP1 (`0x20` = `0, 0, 0`):** slide all 3 switches (`A0`, `A1`, `A2`) toward the **`ON / KE`** side.
 
 ---
 
