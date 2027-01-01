@@ -7,3 +7,240 @@
   --ifm-color-primary-lighter: #7dd3fc;
   --ifm-color-primary-lightest: #bae6fd;
 }
+
+/* ============================================================
+ * Landing Showcase Banners (4 Developer Pillars)
+ * ============================================================ */
+.p4-banners-section {
+  margin: 1.75rem 0 2.25rem;
+}
+
+.p4-banners-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+@media (max-width: 960px) {
+  .p4-banners-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.p4-banner-card {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 1.6rem 1.65rem 1.5rem;
+  border-radius: 16px;
+  background: linear-gradient(150deg, #0b1224 0%, #111b33 60%, #0d1629 100%);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.28);
+  color: #f1f5f9;
+  transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.p4-banner-card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 18px 40px rgba(2, 6, 23, 0.42);
+}
+
+.p4-banner-glow {
+  position: absolute;
+  top: -70px;
+  right: -70px;
+  width: 220px;
+  height: 220px;
+  border-radius: 999px;
+  filter: blur(55px);
+  opacity: 0.34;
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.p4-banner-card:hover .p4-banner-glow {
+  opacity: 0.52;
+}
+
+/* Per-banner accent palettes */
+.banner-cyan {
+  --p4-accent: #38bdf8;
+  --p4-accent-soft: rgba(56, 189, 248, 0.16);
+  --p4-accent-border: rgba(56, 189, 248, 0.45);
+}
+.banner-cyan .p4-banner-glow { background: radial-gradient(circle, #38bdf8 0%, transparent 70%); }
+.banner-cyan:hover { border-color: rgba(56, 189, 248, 0.7); }
+
+.banner-violet {
+  --p4-accent: #a78bfa;
+  --p4-accent-soft: rgba(167, 139, 250, 0.16);
+  --p4-accent-border: rgba(167, 139, 250, 0.45);
+}
+.banner-violet .p4-banner-glow { background: radial-gradient(circle, #a78bfa 0%, transparent 70%); }
+.banner-violet:hover { border-color: rgba(167, 139, 250, 0.7); }
+
+.banner-emerald {
+  --p4-accent: #34d399;
+  --p4-accent-soft: rgba(52, 211, 153, 0.16);
+  --p4-accent-border: rgba(52, 211, 153, 0.45);
+}
+.banner-emerald .p4-banner-glow { background: radial-gradient(circle, #34d399 0%, transparent 70%); }
+.banner-emerald:hover { border-color: rgba(52, 211, 153, 0.7); }
+
+.banner-amber {
+  --p4-accent: #fbbf24;
+  --p4-accent-soft: rgba(251, 191, 36, 0.16);
+  --p4-accent-border: rgba(251, 191, 36, 0.45);
+}
+.banner-amber .p4-banner-glow { background: radial-gradient(circle, #f59e0b 0%, transparent 70%); }
+.banner-amber:hover { border-color: rgba(251, 191, 36, 0.7); }
+
+.p4-banner-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+  position: relative;
+  z-index: 1;
+}
+
+.p4-banner-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--p4-accent);
+  background: var(--p4-accent-soft);
+  border: 1px solid var(--p4-accent-border);
+}
+
+.p4-banner-icon-wrap {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--p4-accent);
+  background: var(--p4-accent-soft);
+  border: 1px solid var(--p4-accent-border);
+  flex-shrink: 0;
+}
+
+.p4-banner-svg {
+  width: 26px;
+  height: 26px;
+}
+
+.p4-banner-title {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 0.55rem !important;
+  font-size: 1.38rem !important;
+  line-height: 1.25 !important;
+  font-weight: 800;
+  color: #f8fafc;
+  border: none !important;
+}
+
+.p4-banner-desc {
+  position: relative;
+  z-index: 1;
+  margin: 0 0 0.95rem;
+  font-size: 0.93rem;
+  line-height: 1.55;
+  color: #cbd5e1;
+  flex-grow: 1;
+}
+
+.p4-banner-code {
+  position: relative;
+  z-index: 1;
+  margin-bottom: 0.95rem;
+  padding: 0.55rem 0.78rem;
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow-x: auto;
+}
+
+.p4-banner-code code {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  font-size: 0.78rem;
+  color: var(--p4-accent);
+  white-space: nowrap;
+}
+
+.p4-banner-pills {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.42rem;
+  margin-bottom: 1.15rem;
+}
+
+.p4-banner-pill {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.12);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.p4-banner-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: auto;
+}
+
+.p4-banner-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.52rem 1rem;
+  border-radius: 9px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  background: var(--p4-accent);
+  color: #070b14 !important;
+  text-decoration: none !important;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+
+.p4-banner-btn-primary:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+}
+
+.p4-banner-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.52rem 0.95rem;
+  border-radius: 9px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  background: rgba(255, 255, 255, 0.06);
+  color: #f1f5f9 !important;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  text-decoration: none !important;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.p4-banner-btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: var(--p4-accent-border);
+}
