@@ -45,13 +45,17 @@ Instead of rewriting upstream synths, `tools/p4-port/p4_port.py` detects which F
 
 ---
 
-## Supported Adapter Families
+## 3-Tier Porting Hierarchy & Supported Adapter Families
 
-| Adapter | Auto-Detection Signature | Verified Upstream Firmwares | Documentation |
-| :--- | :--- | :--- | :--- |
-| **`felucca-bsp`** | `firmware/src/felucca.c` or `firmware/hal/fm1_audio.h` | **SLOOP 1**, **JIANT FM v10.9.28**, **Skiff v2.8** | [Felucca BSP Adapter](./adapters-felucca) |
-| **`sloop3-hal`** | `hal/fm1/audio.h` or `fw/main.c` + `engine/` | **SLOOP 3** (`isod89/sloop3-fm1`) | [SLOOP 3 & FM-1 Open Adapters](./adapters-sloop3-open) |
-| **`fm1-open`** | `include/fm1_engine_control.h` or `main/fm1_open.c` | **M-VAVE `fm1_open`** | [SLOOP 3 & FM-1 Open Adapters](./adapters-sloop3-open) |
+`p4-port` automatically selects the highest-performance porting level available for a repository, clearly prints which level is being used, and only falls back to **Level 3 (WAMR)** with your explicit consent (interactive `[y/N]` prompt or `--allow-wasm`):
+
+| Porting Level | Adapter | Auto-Detection Signature | Verified Upstream Firmwares | Performance & Behavior |
+| :--- | :--- | :--- | :--- | :--- |
+| **Level 2 (Portable Host)** | **`fm1-base`** | `app/fm1.toml` | Portable FM-1 TOML apps | Native RISC-V C/C++, cleanest host boundary |
+| **Level 2 (Portable Host)** | **`sloop3-hal`** | `hal/fm1/board.h`, `fw/main.c` | **SLOOP 3** (`isod89/sloop3-fm1`) | Native RISC-V C/C++ via `hal/fm1/` host shim ([docs](./adapters-sloop3-open)) |
+| **Level 1 (BSP Shim)** | **`felucca-bsp`** | `firmware/src/felucca.c`, `firmware/hal/fm1_lcd_hw.h` | **SLOOP 1**, **JIANT FM v10.9.28**, **Skiff v2.8** | Native RISC-V C99 via 21 pure-C99 `fm1_*.h` BSP shims ([docs](./adapters-felucca)) |
+| **Level 1 (BSP Shim)** | **`fm1-open`** | `sdk/include/fm1_engine_control.h`, `app/board` | **M-VAVE `fm1_open`** | Native RISC-V C/C++ via `fm1_engine_control.h` bridge ([docs](./adapters-sloop3-open)) |
+| **Level 3 (WAMR AOT Catch-All)** | **`wasm-vibe`** | `.wasm` / `.aot` file or Firmware Hub fallback | Universal WebAssembly FM-1 builds | Flash-XIP WAMR AOT runtime (`vibe_wasm_p4.c`); opt-in prompt when Level 1/2 are unavailable |
 
 ---
 

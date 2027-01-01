@@ -32,6 +32,38 @@ ADAPTER_SIGNATURES = [
     ("fm1-open", ["sdk/include/fm1_engine_control.h", "app/board"]),
 ]
 
+ADAPTER_TIERS = {
+    "fm1-base":    ("Level 2", "Portable Host",      "Native C/C++ via portable FM-1 TOML host API"),
+    "sloop3-hal":  ("Level 2", "Portable Host",      "Native C/C++ via SLOOP 3 hal/fm1/ portable host API"),
+    "felucca-bsp": ("Level 1", "BSP Shim",           "Native C99 via pure-C99 fm1_*.h JieLi BSP shims"),
+    "fm1-open":    ("Level 1", "BSP Shim",           "Native C/C++ via M-VAVE fm1_engine_control.h bridge"),
+    "wasm-vibe":   ("Level 3", "WAMR AOT Catch-All", "Universal WebAssembly Flash-XIP AOT host (.wasm / .aot / Hub)"),
+}
+
+
+def format_adapter_tier(adapter: str) -> str:
+    info = ADAPTER_TIERS.get(adapter)
+    if not info:
+        return "Unknown (no Level 1 or Level 2 signature matched)"
+    return f"{info[0]} ({info[1]})"
+
+
+def prompt_level3_fallback(app_name: str, reason: str) -> bool:
+    """Ask the user interactively if they want to fall back to Level 3 (WAMR)."""
+    print(f"\n[p4-port] {reason}")
+    print("  Level 1 (BSP Shim) and Level 2 (Portable Host) are not available for this target.")
+    print("  Level 3 (WAMR) runs the universal WebAssembly (.wasm/.aot) build on ESP32-P4 via")
+    print("  Flash-XIP AOT (slightly higher CPU overhead than native Level 1/2 ports).")
+    if not sys.stdin.isatty():
+        print("  Non-interactive session detected: pass --allow-wasm (or --adapter wasm-vibe) to opt in.")
+        return False
+    try:
+        ans = input(f"  Proceed with Level 3 (WAMR) fallback for '{app_name}'? [y/N]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return False
+    return ans in ("y", "yes")
+
 
 def find_idf_activate_script() -> str | None:
     if os.environ.get("IDF_ACTIVATE_SCRIPT"):
@@ -1101,15 +1133,20 @@ def main() -> int:
     p_build.add_argument("--adapter", choices=["auto", "fm1-base", "felucca-bsp", "sloop3-hal", "fm1-open", "wasm-vibe"], default="auto")
     p_build.add_argument("--fw-id", default="", help="Firmware Hub ID (used for Level 3 WASM catch-all lookup)")
     p_build.add_argument("--wasm", default=None, help="Explicit .wasm/.aot path or URL for Level 3")
-    p_build.add_argument("--allow-wasm", action="store_true", help="Enable experimental Level 3 WAMR catch-all fallback (off by default)")
+    p_build.add_argument("--allow-wasm", action="store_true", help="Auto-approve Level 3 WAMR catch-all fallback without prompting")
+    p_build.add_argument("--no-wasm", action="store_true", help="Never prompt or fall back to Level 3 WAMR (CI / native-only mode)")
     p_build.add_argument("--flash", "-p", default=None, help="Optional serial port to flash immediately (e.g. /dev/ttyACM0)")
 
     args = parser.parse_args()
 
     if args.cmd == "list-adapters":
+        print("Layer 2 FM-1 Porting Tiers & Adapters:")
         for name, markers in ADAPTER_SIGNATURES:
-            print(f"  {name:14s}  markers: {', '.join(markers)}")
-        print("  wasm-vibe       Level 3 universal WAMR catch-all (.wasm / .aot / Firmware Hub)")
+            lvl, kind, desc = ADAPTER_TIERS[name]
+            print(f"  [{lvl}: {kind:14s}]  {name:12s}  {desc}")
+            print(f"                             markers: {', '.join(markers)}")
+        lvl, kind, desc = ADAPTER_TIERS["wasm-vibe"]
+        print(f"  [{lvl}: {kind:14s}]  {'wasm-vibe':12s}  {desc}")
         return 0
 
     src_path = pathlib.Path(args.source)
@@ -1122,6 +1159,10 @@ def main() -> int:
     if args.cmd == "detect":
         print(f"Repo:    {repo_dir}")
         print(f"Adapter: {adapter}")
+        print(f"Tier:    {format_adapter_tier(adapter)}")
+        if adapter == "unknown":
+            print("Hint:    No Level 1 or Level 2 native adapter matched. You can still try Level 3")
+            print("         (WAMR) during `build` (interactive prompt, --allow-wasm, or --adapter wasm-vibe).")
         return 0 if adapter != "unknown" else 2
 
     if args.cmd == "build":
@@ -1132,7 +1173,7 @@ def main() -> int:
 
         # Tier 1 (Level 2: fm1-base / sloop3-hal) & Tier 2 (Level 1: felucca-bsp / fm1-open)
         if adapter in ("fm1-base", "sloop3-hal", "felucca-bsp", "fm1-open"):
-            tier = "Level 2 (Portable Host)" if adapter in ("fm1-base", "sloop3-hal") else "Level 1 (BSP Shim)"
+            tier = format_adapter_tier(adapter)
             print(f"=== p4-port [{tier}]: porting '{app_name}' (adapter={adapter}, zero upstream edits) ===")
             if adapter == "fm1-base":
                 generate_fm1_base_project(repo_dir, proj_dir, app_name)
@@ -1144,12 +1185,27 @@ def main() -> int:
                 generate_fm1_open_project(repo_dir, proj_dir, app_name)
             rc = run_idf_build(proj_dir, args.flash)
 
-        # Tier 3 (Level 3: Experimental WAMR Catch-All) ONLY when explicitly requested via --allow-wasm or --adapter wasm-vibe
-        if rc != 0 and (adapter == "wasm-vibe" or (args.adapter == "auto" and args.allow_wasm)):
+        # Tier 3 (Level 3: WAMR Catch-All) — explicit, --allow-wasm, or interactive confirmation
+        try_level3 = False
+        if rc != 0:
+            if adapter == "wasm-vibe":
+                try_level3 = True
+            elif args.adapter == "auto" and not args.no_wasm:
+                if args.allow_wasm:
+                    try_level3 = True
+                else:
+                    reason = (
+                        f"No Level 1/2 native adapter matched '{app_name}'."
+                        if adapter == "unknown"
+                        else f"Native {format_adapter_tier(adapter)} build failed for '{app_name}'."
+                    )
+                    try_level3 = prompt_level3_fallback(app_name, reason)
+
+        if rc != 0 and try_level3:
             fw_key = args.fw_id or app_name
             wasm_file = repo_dir if is_direct_wasm else resolve_wasm_for_firmware(fw_key, args.wasm)
             if wasm_file:
-                print(f"\n=== p4-port [Level 3 Catch-All]: native port failed/unknown -> building WAMR host for '{app_name}' ===")
+                print(f"\n=== p4-port [{format_adapter_tier('wasm-vibe')}]: building WAMR host for '{app_name}' ===")
                 used_adapter = "wasm-vibe"
                 l3_proj = BUILD_ROOT / "projects" / f"{app_name}_l3"
                 generate_wasm_vibe_project(wasm_file, l3_proj, app_name)
@@ -1157,7 +1213,7 @@ def main() -> int:
                 if rc == 0:
                     proj_dir = l3_proj
             else:
-                print(f"p4-port L3: no universal .wasm found for '{fw_key}'", file=sys.stderr)
+                print(f"p4-port [Level 3 WAMR]: no universal .wasm/.aot found for '{fw_key}' (pass --wasm <path-or-url>)", file=sys.stderr)
 
         if rc != 0:
             return rc
@@ -1168,7 +1224,7 @@ def main() -> int:
         if src_bin.exists():
             dst_bin = DIST / f"p4-{app_name}.bin"
             shutil.copy2(src_bin, dst_bin)
-            print(f"\nSUCCESS [{used_adapter}]! '{app_name}' compiled for ESP32-P4 -> {dst_bin}")
+            print(f"\nSUCCESS [{format_adapter_tier(used_adapter)} / {used_adapter}]! '{app_name}' compiled for ESP32-P4 -> {dst_bin}")
         return 0
 
     return 0
