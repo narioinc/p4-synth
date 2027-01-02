@@ -68,6 +68,7 @@ idf_component_register(
         "system/p4_ota_sd.c"
         "system/p4_diag.c"
         "system/p4_profiler.c"
+        "system/p4_battery.c"
     INCLUDE_DIRS
         "include"
         "../common"

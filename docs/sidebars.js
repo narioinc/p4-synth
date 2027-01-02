@@ -151,6 +151,7 @@ const sidebars = {
         'layer1/sdcard-storage',
         'layer1/sdio-link',
         'layer1/multi-slot-ota',
+        'layer1/battery-telemetry',
         'layer1/starter-and-examples',
       ],
     },
