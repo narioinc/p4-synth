@@ -31,17 +31,46 @@ Every synthesizer under [`examples/`](https://github.com/narioinc/p4-synth/tree/
 ![P4-CHOP Sample Workstation](/img/synths/p4-chop-main.png)
 *Touch-scrubbable RGB565 waveform with slice markers, labeled 4×4 MPC pad grid (`S01`–`S16`), independent WSOLA stretch & pitch, live stutter/tape-stop FX, `< SMP` / `SMP >` selector, and optional M-VAVE SMC-PAD controller.*
 
-### [P4-Granular](./p4-granular) • [P4-FM8](./p4-fm8) • [P4-STUDIO](./p4-studio) • [P4-Groovebox](./p4-groovebox)
+### [P4-PRISM](./p4-prism) • [P4-STRATA](./p4-guitarsynth) • [P4-DRUMS](./p4-drums) • [P4-Granular Pro](./p4-granular)
 
-| **P4-Granular** — 16-Grain Stereo Cloud | **P4-FM8** — 48-Operator Polyphonic FM |
+| **P4-PRISM** — Dual 3D Wavetable Workstation | **P4-STRATA** — 56-Engine Live Guitar Synth |
 | :---: | :---: |
-| ![P4-Granular](/img/synths/p4-granular-main.png) | ![P4-FM8](/img/synths/p4-fm8-main.png) |
-| Live PSRAM waveform, cyan scanhead & 16 violet stereo grain particles | 8-operator block diagram (`OP1–OP2` carriers, `OP3–OP8` modulators) |
+| ![P4-PRISM](/img/synths/p4-prism-main.png) | ![P4-STRATA](/img/synths/p4-guitarsynth-main.png) |
+| Dual 3D isometric wavetable cascades (`OSC A/B`) + Wave Lab + 14-key touch keyboard | Direct UAC 1.0/2.0 USB guitar input (zero MIDI pickup) + 56 engines + 16×16 drum sequencer |
 
-| **P4-STUDIO** — 4-Engine DSP + 64-Band FFT | **P4-Groovebox** — 808 + Sampler + Euclidean Grid |
+| **P4-DRUMS** — 16-Voice Drum Machine & Sequencer | **P4-Granular Pro** — 32-Grain Polyphonic Cloud |
 | :---: | :---: |
-| ![P4-STUDIO](/img/synths/p4-studio-main.png) | ![P4-Groovebox](/img/synths/p4-groovebox-main.png) |
-| Real-time 64-band PIE FFT spectrum + 4 touch sliders (`MORPH`/`CUTOF`/`RESO`/`REV`) | 4-track × 16-step Euclidean rhythm grid (`BD`/`SD`/`HH`/`EP`) + `12-TET` / microtonal tunings |
+| ![P4-DRUMS](/img/synths/p4-drums-main.png) | ![P4-Granular Pro](/img/synths/p4-granular-main.png) |
+| 16 analog/FM drum voices, 4× 16-step patterns & M-VAVE SMC-PAD RGB feedback | Live 256-bin PSRAM waveform, 32 stereo grains, 6 windows, 8 scales & 4-page HD UI |
+
+### [P4-FM8](./p4-fm8) • [P4-STUDIO](./p4-studio) • [P4-Groovebox](./p4-groovebox)
+
+| **P4-FM8** — 48-Operator Polyphonic FM | **P4-STUDIO** — 4-Engine DSP + 64-Band FFT |
+| :---: | :---: |
+| ![P4-FM8](/img/synths/p4-fm8-main.png) | ![P4-STUDIO](/img/synths/p4-studio-main.png) |
+| 8-operator block diagram (`OP1–OP2` carriers, `OP3–OP8` modulators) | Real-time 64-band PIE FFT spectrum + 4 touch sliders (`MORPH`/`CUTOF`/`RESO`/`REV`) |
+
+| **P4-Groovebox** — 808 + Sampler + Euclidean Grid | **P4-NOVA FX** — 6-Slot / 48-Algorithm Modular FX Rack |
+| :---: | :---: |
+| ![P4-Groovebox](/img/synths/p4-groovebox-main.png) | ![P4-NOVA FX Rack](/img/synths/p4-nova-fx.png) |
+| 4-track × 16-step Euclidean rhythm grid (`BD`/`SD`/`HH`/`EP`) + microtonal tunings | 6-slot modular synth FX rack (48 algorithms) with hardware-aligned `ENC 1–4` macro cards |
+
+### Vintage-Inspired Poly & Semi-Modular Synths (`examples/`)
+
+| **P4-PATCH26** — 4-Voice Semi-Modular Patchbay | **P4-DISCIPLE5** — 5-Voice Poly Analog |
+| :---: | :---: |
+| ![P4-PATCH26](/img/synths/p4-patch26-main.png) | ![P4-DISCIPLE5](/img/synths/p4-disciple5-main.png) |
+| Interactive draggable patch cords across 12 classic semi-modular synth blocks | Classic 5-voice dual-VCO polyphonic analog synth with Poly-Mod & unison |
+
+| **P4-HERA106** — 6-Voice DCO + Sub + BBD Chorus | **P4-MARS8** — 8-Voice Dual-Layer Analog |
+| :---: | :---: |
+| ![P4-HERA106](/img/synths/p4-hera106-main.png) | ![P4-MARS8](/img/synths/p4-mars8-main.png) |
+| Iconic 6-voice DCO poly with HPF, lush stereo BBD chorus & tactile fader bank | 8-voice dual-layer polyphonic synth with cross-mod & split/dual voice modes |
+
+| **P4-ORION** — 8-Voice Dual-Osc Poly & Arpeggiator | **P4-STRATA DRUMS** — 16×16 Backing Drum Grid |
+| :---: | :---: |
+| ![P4-ORION](/img/synths/p4-orion-main.png) | ![P4-STRATA DRUMS](/img/synths/p4-guitarsynth-drums.png) |
+| Warm 8-voice polyphonic analog with stereo voice panning & arpeggiator | 16-voice × 16-step guitar backing drum sequencer with 7 genre-matched kits |
 
 ---
 

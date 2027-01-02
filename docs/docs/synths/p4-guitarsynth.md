@@ -7,6 +7,10 @@ sidebar_position: 8
 
 Located at `examples/p4-guitarsynth`, **P4-STRATA** turns your **P4-One / Waveshare ESP32-P4** into a studio-grade **live guitar synthesizer, multi-FX rack, and backing drum workstation**. Plug any class-compliant USB Audio interface (such as a **NUX Mighty Plug Pro** in `Dry Out` mode, **Behringer UMC**, **Focusrite Scarlett**, or **iRig HD**) straight into the ESP32-P4 USB-OTG Host port — no MIDI pickup, no pitch-to-MIDI latency, and zero PC required.
 
+| **SYNTH Page — 56 Engines & Touch Rotary Knobs** | **DRUMS Page — 16-Voice × 16-Step Sequencer** |
+| :---: | :---: |
+| ![P4-STRATA Guitar Synth UI](/img/synths/p4-guitarsynth-main.png) | ![P4-STRATA 16x16 Drum Sequencer](/img/synths/p4-guitarsynth-drums.png) |
+
 Unlike pitch-to-MIDI guitar converters that mis-track bends, vibrato, and double-stops, **P4-STRATA** processes your raw 48 kHz dry guitar waveform directly in real time on **Core 1** using waveshaping, analog-modeled sub-octave dividers, Zero-Delay Feedback (ZDF) 24 dB/oct ladder filters, dual-formant vocal banks, polyphonic pitch shifters, quadrature frequency shifters, classic 8-bit/16-bit silicon engines, and lush granular/cathedral clouds.
 
 ---

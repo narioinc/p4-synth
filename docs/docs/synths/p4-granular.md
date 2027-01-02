@@ -32,7 +32,13 @@ title: P4-Granular Pro (32-Grain Polyphonic Cloud)
 
 ## 4-Page Native 1280×720 HD UI & Hardware Controls
 
-![P4-Granular 1280x720 HD Grain Cloud Display](/img/synths/p4-granular-main.png)
+| **Page 1 — `CLOUD` (Waveform + 32 Grains)** | **Page 2 — `GRAIN` (6 Windows + 8 Scales)** |
+| :---: | :---: |
+| ![P4-Granular Pro CLOUD Page](/img/synths/p4-granular-main.png) | ![P4-Granular Pro GRAIN Page](/img/synths/p4-granular-grain.png) |
+
+| **Page 3 — `MOD` (Stereo SVF + ADSR + 2 LFOs)** | **Page 4 — `SRC & FX` (8 Sources + SD WAVs + Space)** |
+| :---: | :---: |
+| ![P4-Granular Pro MOD Page](/img/synths/p4-granular-mod.png) | ![P4-Granular Pro SRC & FX Page](/img/synths/p4-granular-srcfx.png) |
 
 Switch pages from the top header bar (**`CLOUD`**, **`GRAIN`**, **`MOD`**, **`SRC & FX`**), or tap **`SET`** for the shared Layer 1 Settings & Multi-Slot OTA Launcher:
 

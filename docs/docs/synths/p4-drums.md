@@ -7,6 +7,8 @@ sidebar_position: 6
 
 Located at `examples/p4-drums`, **P4-DRUMS** is a standalone Layer 1 SDK drum machine and step sequencer with **16 zero-sample analog/FM drum voices**, **4 switchable 16-step patterns (`A/B/C/D`)**, live pad overdub recording, and plug-and-play USB drum pad support for **M-VAVE SMC-PAD** and **Akai** pad controllers.
 
+![P4-DRUMS 1280x720 HD 16-Pad Drum Machine](/img/synths/p4-drums-main.png)
+
 ## 16 Drum Voices (Mapped 1:1 to Pads 1–16 / GM Notes `36–51`)
 
 | Pad | Label | Drum Voice | GM Note | Sound Character |

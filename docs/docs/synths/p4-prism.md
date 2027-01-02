@@ -28,6 +28,8 @@ title: P4-PRISM (Dual Wavetable Workstation)
 
 ## 3-Page Native 1280×720 Touch Workstation
 
+![P4-PRISM 1280x720 HD Dual 3D Wavetable Workstation](/img/synths/p4-prism-main.png)
+
 1. **`OSC / 3D`**: Side-by-side 3D Isometric Cascade viewers for `OSC A` and `OSC B` (drag `X = Warp`, `Y = Morph`), warp/unison/bank controls, dual live post-warp scopes, master oscilloscope + CPU/SRAM HUD, 6 Mix/Filter/FX sliders, `HOLD` drone button (hands-free sound while drawing waves!), and a playable 14-key touch keyboard.
 2. **`WAVE LAB`**: Full-width Dual-Mode Freehand & Parametric Section Editor, `H1..H32` FFT Harmonic/Phase bar painter, 16-frame keyframe filmstrip, and one-tap `OSC A/B`, `GUARD`, `SHAPE +`, `SEC TYPE`, `SPLIT SEC`, `SPECTRAL FILL`, `XFADE FILL`, and `SAVE .WAV` controls.
 3. **`MOD & FX`**: Interactive draggable `ADSR` envelope editor, stereo oscilloscope, and `LFO1 Rate/Depth`, `Chorus`, `Delay`, `Reverb`, and `Master Vol` sliders.
