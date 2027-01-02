@@ -1,0 +1,8 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+"RV1","10k_Linear","Potentiometer_Bourns_PTA6043_Single_Slide",17.400000,8.550000,90.000000,bottom
+"RV2","10k_Linear","Potentiometer_Bourns_PTA6043_Single_Slide",43.400000,8.550000,90.000000,bottom
+"C1","100nF","C_0805_2012Metric_Pad1.18x1.45mm_HandSolder",27.550000,72.550000,0.000000,top
+"C2","100nF","C_0805_2012Metric_Pad1.18x1.45mm_HandSolder",27.550000,18.550000,0.000000,top
+"J1","J_FAD1_JST","JST_PH_B3B-PH-K_1x03_P2.00mm_Vertical",27.550000,62.550000,90.000000,top
+"J2","J_FAD2_JST","JST_PH_B3B-PH-K_1x03_P2.00mm_Vertical",27.550000,32.550000,90.000000,top
+"J3","J_FAD_B2B","PinHeader_1x04_P2.54mm_Vertical",3.550000,49.110000,0.000000,top

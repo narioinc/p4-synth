@@ -1,0 +1,4 @@
+Refs,Value,Footprint,MPN,Manufacturer,Description,Qty
+C1,100nF,Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B104KBCNNNC,Samsung,100nF 50V X7R 0805 MLCC,1
+"J1,J2,J3,J4",ENC1_SOCKET / ENC2_SOCKET / ENC3_SOCKET / ENC4_SOCKET,Connector_PinSocket_2.54mm:PinSocket_1x05_P2.54mm_Vertical,PPTC051LFBN-RC,Sullins,1x05 2.54mm Female Header Socket (8.5mm height) for Round-PCB EC11,4
+J5,J_BOT_FFC14,p4_custom:FFC_1x14-1MP_P1.00mm_Horizontal_HandSolder,200528-0140,Molex,14-Pin 1.00mm Pitch Right-Angle Bottom-Contact FFC/FPC Connector,1

@@ -1,0 +1,6 @@
+.mcp-backups/
+*-backups/
+*.kicad_pcb-bak
+*.kicad_sch-bak
+*.lck
+*.FCBak

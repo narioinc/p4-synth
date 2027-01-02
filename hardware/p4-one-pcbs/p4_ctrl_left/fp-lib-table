@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "p4_custom")(type "KiCad")(uri "/home/narioinc/Documents/git-projects/p4-synth/hardware/p4-one-pcbs/p4_custom.pretty")(options "")(descr ""))
+)

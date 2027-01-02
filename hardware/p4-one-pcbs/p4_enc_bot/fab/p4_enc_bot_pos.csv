@@ -1,0 +1,7 @@
+Ref,Val,Package,PosX,PosY,Rot,Side
+"J1","ENC1_SOCKET","PinSocket_1x05_P2.54mm_Vertical",3.970000,3.090000,-90.000000,bottom
+"J2","ENC2_SOCKET","PinSocket_1x05_P2.54mm_Vertical",37.970000,3.090000,-90.000000,bottom
+"J3","ENC3_SOCKET","PinSocket_1x05_P2.54mm_Vertical",71.970000,3.090000,-90.000000,bottom
+"J4","ENC4_SOCKET","PinSocket_1x05_P2.54mm_Vertical",105.970000,3.090000,-90.000000,bottom
+"C1","100nF","C_0805_2012Metric_Pad1.18x1.45mm_HandSolder",40.550000,10.850000,0.000000,top
+"J5","J_BOT_FFC14","FFC_1x14-1MP_P1.00mm_Horizontal_HandSolder",26.050000,11.150000,180.000000,top

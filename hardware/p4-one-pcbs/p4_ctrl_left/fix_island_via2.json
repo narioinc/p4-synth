@@ -1,0 +1,8 @@
+{
+  "_comment": "Tie F.Cu GND island at (23.68, 56.68) to main B.Cu GND pour",
+  "via_size": 0.7,
+  "via_drill": 0.35,
+  "via": [
+    ["GND", 24.0, 57.0]
+  ]
+}

@@ -1,0 +1,5 @@
+Refs,Value,Footprint,MPN,Manufacturer,Description,Qty
+"C1,C2",100nF,Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder,CL21B104KBCNNNC,Samsung,100nF 50V X7R 0805 MLCC,2
+"J1,J2",J_FAD1_JST / J_FAD2_JST,Connector_JST:JST_PH_B3B-PH-K_1x03_P2.00mm_Vertical,B3B-PH-K-S,JST,3-Pin JST-PH 2.00mm Vertical Header (Fader 1 I/O),2
+J3,J_FAD_B2B,Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical,PREC004SAAN-RC,Sullins,1x04 2.54mm Vertical Male Pin Header (8.5mm B2B Mezzanine to P4-CTRL-LEFT),1
+"RV1,RV2",10k_Linear,Potentiometer_THT:Potentiometer_Bourns_PTA6043_Single_Slide,PTA6043-2015CPB103,Bourns,60mm Travel 10k Linear Slide Potentiometer (75mm body),2

@@ -1,0 +1,27 @@
+{
+  "_comment": "Seed GND return + GND vias + +3V3 bottom bus + HTTM_SHIFT before A* signal routing on P4-WAVESHARE-HAT",
+  "via_size": 0.7,
+  "via_drill": 0.35,
+  "replace_nets": [
+    "+3V3", "I2C_SDA", "I2C_SCL",
+    "FADER1_RAW", "FADER1_ADC", "FADER2_RAW", "FADER2_ADC",
+    "HTTM_SHIFT", "HTTM_MUTE", "HTTM_REC", "HTTM_PAUSE", "HTTM_PLAY",
+    "INT_MCP1", "INT_MCP2", "GND"
+  ],
+  "via": [
+    ["GND",        20.0, 7.8],
+    ["GND",        23.0, 7.8],
+    ["GND",        17.7, 11.4],
+    ["GND",        36.0, 3.2],
+    ["GND",        45.0, 11.0],
+    ["HTTM_SHIFT", 26.0, 8.2]
+  ],
+  "path": [
+    ["GND", "B", 1.5, [[6.7, 4.5], [6.7, 10.0], [7.45, 10.0], [7.45, 17.06]]],
+    ["GND", "F", 0.25, [[20.0, 6.25], [20.0, 7.8]]],
+    ["GND", "F", 0.25, [[23.0, 6.25], [23.0, 7.8]]],
+    ["+3V3", "B", 0.5, [[2.37, 19.6], [2.37, 22.3], [22.69, 22.3], [22.69, 19.6]]],
+    ["HTTM_SHIFT", "F", 0.25, [[26.0, 6.25], [26.0, 8.2]]],
+    ["HTTM_SHIFT", "B", 0.25, [[26.0, 8.2], [26.0, 14.2], [11.26, 14.2], [11.26, 18.33], [9.99, 19.6]]]
+  ]
+}

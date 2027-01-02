@@ -1,0 +1,192 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2027-01-02T10:51:33+0530",
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "9.0.8",
+    "schematic_parity": [],
+    "source": "p4_ctrl_left.kicad_pcb",
+    "unconnected_items": [],
+    "violations": [
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.1778 mm)",
+            "items": [
+                {
+                    "description": "PTH pad 2 [/ENC8_KEY] of J4",
+                    "pos": {
+                        "x": 135.46,
+                        "y": 117.46
+                    },
+                    "uuid": "2e4f2adf-ae30-40d6-abd8-2989cae02b73"
+                },
+                {
+                    "description": "Via [/ENC8_KEY] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 134.8,
+                        "y": 118.0
+                    },
+                    "uuid": "35327b2c-e364-42f4-8304-10af0749476f"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "Via [/ENC8_S2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 117.5
+                    },
+                    "uuid": "76163343-74f9-47b8-89fc-c14533baeb8e"
+                },
+                {
+                    "description": "PTH pad 3 [/ENC8_S2] of J4",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 117.46
+                    },
+                    "uuid": "a0496c5a-2ba2-4f1e-995e-5eec7d659e48"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.0331 mm)",
+            "items": [
+                {
+                    "description": "PTH pad 2 [/FADER1_WIPER] of J8",
+                    "pos": {
+                        "x": 148.5,
+                        "y": 91.0
+                    },
+                    "uuid": "8863dc61-dc42-493d-81b7-61396bdede9b"
+                },
+                {
+                    "description": "Via [/FADER1_WIPER] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 148.0,
+                        "y": 90.7
+                    },
+                    "uuid": "be9e94e8-c91c-4061-80e4-097f2bf6787c"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "Via [/INT_MCP2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 142.3,
+                        "y": 73.7
+                    },
+                    "uuid": "3f02a163-546d-4168-9f6e-0c53effb25ce"
+                },
+                {
+                    "description": "Via [/INT_MCP2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 142.2,
+                        "y": 73.6
+                    },
+                    "uuid": "6ef13629-30b2-42aa-8787-d1b9b2160a36"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.0331 mm)",
+            "items": [
+                {
+                    "description": "PTH pad 2 [/FADER1_WIPER] of J8",
+                    "pos": {
+                        "x": 148.5,
+                        "y": 91.0
+                    },
+                    "uuid": "8863dc61-dc42-493d-81b7-61396bdede9b"
+                },
+                {
+                    "description": "Via [/FADER1_WIPER] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 148.0,
+                        "y": 90.7
+                    },
+                    "uuid": "be9e94e8-c91c-4061-80e4-097f2bf6787c"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.1778 mm)",
+            "items": [
+                {
+                    "description": "PTH pad 2 [/ENC8_KEY] of J4",
+                    "pos": {
+                        "x": 135.46,
+                        "y": 117.46
+                    },
+                    "uuid": "2e4f2adf-ae30-40d6-abd8-2989cae02b73"
+                },
+                {
+                    "description": "Via [/ENC8_KEY] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 134.8,
+                        "y": 118.0
+                    },
+                    "uuid": "35327b2c-e364-42f4-8304-10af0749476f"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Drilled hole too close to other hole (board setup constraints min 0.2495 mm; actual 0.0000 mm)",
+            "items": [
+                {
+                    "description": "Via [/ENC8_S2] on F.Cu - B.Cu",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 117.5
+                    },
+                    "uuid": "76163343-74f9-47b8-89fc-c14533baeb8e"
+                },
+                {
+                    "description": "PTH pad 3 [/ENC8_S2] of J4",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 117.46
+                    },
+                    "uuid": "a0496c5a-2ba2-4f1e-995e-5eec7d659e48"
+                }
+            ],
+            "severity": "warning",
+            "type": "hole_to_hole"
+        },
+        {
+            "description": "Track has unconnected end",
+            "items": [
+                {
+                    "description": "Track [/INT_MCP2] on F.Cu, length 0.1581 mm",
+                    "pos": {
+                        "x": 136.65,
+                        "y": 73.65
+                    },
+                    "uuid": "88a126e3-ee53-4bc8-ba87-cefaa0e6c75e"
+                }
+            ],
+            "severity": "warning",
+            "type": "track_dangling"
+        }
+    ]
+}

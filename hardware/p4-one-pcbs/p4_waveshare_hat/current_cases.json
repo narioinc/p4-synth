@@ -1,0 +1,24 @@
+{
+  "note": "Computed worst-case DC load on P4-WAVESHARE-HAT (2.2A peak: 7-inch DSI LCD ~0.65A + ESP32-P4/C6 ~0.45A + USB-MIDI/Audio ~0.5A + margin, 1 oz outer copper)",
+  "cases": [
+    {
+      "name": "5V_EXT",
+      "net": "/+5V_EXT",
+      "ref": "J3.1",
+      "terminals": { "D1.2": -2.2 }
+    },
+    {
+      "name": "5V_HAT",
+      "net": "/+5V_HAT",
+      "ref": "D1.1",
+      "terminals": { "J1.2 J1.4": -1.1 }
+    },
+    {
+      "name": "GND_RET",
+      "net": "/GND",
+      "ref": "J3.2",
+      "current": 2.2,
+      "terminals": { "J1.6 J1.9 J1.14 J1.20": 0.55 }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+"Refs","Value","Footprint","MPN","Manufacturer","Description","Qty","DNP"
+"C1-C3","100nF","Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder","CL21B104KBCNNNC","Samsung","100nF 50V X7R 0805 MLCC (+3V3 Decoupling),100nF 50V X7R 0805 MLCC (Fader 1 ADC RC Filter),100nF 50V X7R 0805 MLCC (Fader 2 ADC RC Filter)","3",""
+"D1","SS54","Diode_SMD:D_SMA-SMB_Universal_Handsoldering","SS54"," Vishay","40V 5A Schottky Back-Feed Blocking Diode (SMA/SMB HandSolder)","1",""
+"J1","WAVESHARE_P4_40P","Connector_PinSocket_2.54mm:PinSocket_2x20_P2.54mm_Vertical","PPTC202LFBN-RC","Sullins","2x20 2.54mm Low-Profile Female Header Socket (Waveshare ESP32-P4 40-Pin)","1",""
+"J2","J_HAT_FFC14","p4_custom:FFC_1x14-1MP_P1.00mm_Horizontal_HandSolder","200528-0140","Molex","14-Pin 1.00mm Pitch Right-Angle Bottom-Contact FFC/FPC Connector","1",""
+"J3","J_PWR_5V","Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical","B2B-XH-A","JST","2-Pin JST-XH 2.50mm Vertical Power Entry Header (~5.3V from M19/Boost)","1",""
+"J4","J_QWIIC","Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal","SM04B-SRSS-TB","JST","4-Pin JST-SH 1.00mm Horizontal Qwiic / Stemma QT I2C Header","1",""
+"R1,R2","1k","Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder","RC0805FR-071KL","Yageo","1k 1% 0805 Resistor (Fader 1 ADC RC Filter),1k 1% 0805 Resistor (Fader 2 ADC RC Filter)","2",""

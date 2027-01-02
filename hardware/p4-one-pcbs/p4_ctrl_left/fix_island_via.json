@@ -1,0 +1,8 @@
+{
+  "_comment": "Tie U1.15-17 F.Cu GND island to main B.Cu GND pour",
+  "via_size": 0.7,
+  "via_drill": 0.35,
+  "via": [
+    ["GND", 30.0, 48.5]
+  ]
+}

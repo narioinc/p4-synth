@@ -1,0 +1,69 @@
+{
+  "note": "Worst-case P4-One 1S LiPo + Load-Sharing + 5V Boost currents (1 oz copper, computed DC): 1.0A charge + 1.8A peak 5V system load (Waveshare P4 + 7-inch DSI LCD + Speaker PA)",
+  "cases": [
+    {
+      "name": "5V_USB_IN",
+      "net": "/+5V_USB",
+      "ref": "J1.A9",
+      "current": 2.8,
+      "terminals": {
+        "U1.4": -1.0,
+        "D1.2": -1.8
+      }
+    },
+    {
+      "name": "VBAT_PACK",
+      "net": "/VBAT_PACK",
+      "ref": "J2.1",
+      "current": 2.0,
+      "terminals": {
+        "R11.2": -2.0
+      }
+    },
+    {
+      "name": "VBAT_SENSE",
+      "net": "/VBAT_SENSE",
+      "ref": "R11.1",
+      "current": 2.0,
+      "terminals": {
+        "Q1.3": -2.0
+      }
+    },
+    {
+      "name": "V_SYS",
+      "net": "/V_SYS",
+      "ref": "Q1.2",
+      "current": 2.0,
+      "terminals": {
+        "J5.1": -2.0
+      }
+    },
+    {
+      "name": "V_SYS_SW",
+      "net": "/V_SYS_SW",
+      "ref": "J5.2",
+      "current": 2.0,
+      "terminals": {
+        "L1.1": -2.0
+      }
+    },
+    {
+      "name": "BOOST_SW",
+      "net": "/BOOST_SW",
+      "ref": "L1.2",
+      "current": 2.0,
+      "terminals": {
+        "D4.2": -2.0
+      }
+    },
+    {
+      "name": "5V_OUT",
+      "net": "/+5V_OUT",
+      "ref": "D4.1",
+      "current": 1.8,
+      "terminals": {
+        "J3.1": -1.8
+      }
+    }
+  ]
+}
