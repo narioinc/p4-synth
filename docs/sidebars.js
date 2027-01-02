@@ -26,6 +26,16 @@ const sidebars = {
         'hardware/wiring-p4-one-lite',
       ],
     },
+    {
+      type: 'category',
+      label: 'Modular PCB Kit',
+      collapsed: false,
+      items: [
+        'hardware/pcb-overview',
+        'hardware/pcb-bom',
+        'hardware/pcb-connectors',
+      ],
+    },
   ],
 
   synthsSidebar: [

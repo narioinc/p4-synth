@@ -32,3 +32,6 @@ Grab the ready-to-print STL / 3MF files and print profiles for the **P4-One** en
 - **[Bill of Materials (BOM)](./bom)** — Complete parts list, unified `M2.5` screw / hex nut / brass heat-set insert schedules, 3D-printed STL checklists, and consumables for **P4-One (v1/v2)** and **P4-One Lite**.
 - **[P4-One (v1 & v2) Wiring & Pinouts](./wiring-p4-one)** — Power tree, `2× MCP23017` (`0x20`/`0x21`) bus diagram, `10× EC11` + `2× Slide Fader` + `5× HTTM` pinouts, and conflict-free Waveshare GPIO map.
 - **[P4-One Lite Wiring & Pinouts](./wiring-p4-one-lite)** — Compact power tree, single `MCP23017` (`0x20`) diagram, `4× EC11` pinout (`PA0..PA7` + `PB0..PB3` + 4 spare GPIOs), and conflict-free Waveshare GPIO map.
+- **[Modular PCB Kit Overview](./pcb-overview)** — 5-board DIY hand-solderable PCB kit (`p4_power_bms`, `p4_waveshare_hat`, `p4_ctrl_left`, `p4_enc_bot`, `p4_fader_dual`) with 3D renders and zero-case-modification fit.
+- **[PCB BOM & Cables](./pcb-bom)** — Consolidated SMD, THT, and FFC/JST cable shopping list across all 5 PCBs.
+- **[Connector Reference & Interconnects](./pcb-connectors)** — Every connector's purpose, exact pinout, and board-to-board cable pairing.
