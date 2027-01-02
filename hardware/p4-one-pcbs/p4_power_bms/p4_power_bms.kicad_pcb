@@ -6690,7 +6690,7 @@
 			(uuid "b01ef13b-f0bc-4155-991e-688f0fbf06ba")
 		)
 		(embedded_fonts no)
-		(model "${KICAD9_3DMODEL_DIR}/Inductor_SMD.3dshapes/L_6.3x6.3_H3.step"
+		(model "${KICAD9_3DMODEL_DIR}/Inductor_SMD.3dshapes/L_Changjiang_FNR6028S.step"
 			(offset
 				(xyz 0 0 0)
 			)

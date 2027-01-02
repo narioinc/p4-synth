@@ -558,7 +558,7 @@
 			(uuid "2f94f212-c1d4-4d98-b20d-96ba57dcd651")
 		)
 		(embedded_fonts no)
-		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/Molex_200528-0140_1x14-1MP_P1.00mm_Horizontal.step"
+		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/TE_1-84952-4_1x14-1MP_P1.0mm_Horizontal.step"
 			(offset
 				(xyz 0 0 0)
 			)

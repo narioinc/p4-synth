@@ -78,7 +78,7 @@
 	(pad "MP" smd roundrect (at -9.4 1.79) (size 2.3 1.7) (layers "F.Cu" "F.Mask" "F.Paste") (roundrect_rratio 0.15))
 	(pad "MP" smd roundrect (at 9.4 1.79) (size 2.3 1.7) (layers "F.Cu" "F.Mask" "F.Paste") (roundrect_rratio 0.15))
 	(embedded_fonts no)
-	(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/Molex_200528-0140_1x14-1MP_P1.00mm_Horizontal.step"
+	(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/TE_1-84952-4_1x14-1MP_P1.0mm_Horizontal.step"
 		(offset (xyz 0 0 0))
 		(scale (xyz 1 1 1))
 		(rotate (xyz 0 0 0))

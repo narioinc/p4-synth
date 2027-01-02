@@ -3010,7 +3010,7 @@
 			(uuid "279b939b-89c7-4692-86cd-eb9a2160cf02")
 		)
 		(embedded_fonts no)
-		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/Molex_200528-0140_1x14-1MP_P1.00mm_Horizontal.step"
+		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/TE_1-84952-4_1x14-1MP_P1.0mm_Horizontal.step"
 			(offset
 				(xyz 0 0 0)
 			)
@@ -3444,7 +3444,7 @@
 			(uuid "638cd941-ff89-4e4c-8360-38364259bfa3")
 		)
 		(embedded_fonts no)
-		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/Molex_200528-0140_1x14-1MP_P1.00mm_Horizontal.step"
+		(model "${KICAD9_3DMODEL_DIR}/Connector_FFC-FPC.3dshapes/TE_1-84952-4_1x14-1MP_P1.0mm_Horizontal.step"
 			(offset
 				(xyz 0 0 0)
 			)
